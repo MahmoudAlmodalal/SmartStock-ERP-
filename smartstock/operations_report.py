@@ -696,6 +696,12 @@ def _stocked_split_dispatch_cogs(company_id, order_id):
 
 def _restocked_installment_provenance(company_id, order_id, return_id):
     """Find one inspected split return and its actual restock on an opted-in fixture."""
+    sources = _restocked_installment_sources(company_id, order_id, return_id)
+    return {key: sources[key] for key in ("company_id", "order_id", "currency", "return_id",
+                                           "return_to_original", "restock_entry")}
+
+
+def _restocked_installment_sources(company_id, order_id, return_id):
     import json
 
     from smartstock.invoice import QUARANTINE
@@ -834,8 +840,97 @@ def _restocked_installment_provenance(company_id, order_id, return_id):
         (row.detail, row.item, warehouse, sign * int(row.quantity))
         for row in native_restock for warehouse, sign in ((quarantine, -1), (target, 1))
     ])
-    return {"company_id": access.company_id, "order_id": order_id, "currency": currency, "return_id": return_id,
-            "return_to_original": result, "restock_entry": restock}
+    return {"company_id": access.company_id, "native_company": company, "order_id": order_id, "currency": currency,
+            "return_id": return_id, "return_to_original": result, "restock_entry": restock,
+            "return_sources": native_returns}
+
+
+def _restocked_installment_cogs(company_id, order_id, return_id):
+    """Read actual returned cost from two native ledgers, not from the price credit or transfer."""
+    from decimal import localcontext
+
+    from smartstock.profitability import PostedDispatchGLRow, match_restocked_return_cogs
+
+    scope = _restocked_installment_sources(company_id, order_id, return_id)
+    ((voucher, original),) = scope["return_to_original"].items()
+    company, currency = scope["native_company"], scope["currency"]
+    result = {key: scope[key] for key in ("company_id", "order_id", "currency", "return_id")}
+    result["delivery_return"] = voucher
+
+    def unverified():
+        return AccessError("returned_cogs_unverified", 409, "The posted returned goods cost needs review.")
+
+    if frappe.db.exists("Repost Item Valuation", {"company": company, "docstatus": 1,
+                                                 "status": ["not in", ["Completed", "Skipped"]]}):
+        raise unverified()
+    known = {row.detail: (row.item, row.warehouse, -Decimal(row.quantity)) for row in scope["return_sources"]}
+    stock = frappe.get_all("Stock Ledger Entry", {"company": company, "voucher_type": "Delivery Note",
+                                                "voucher_no": voucher, "is_cancelled": 0},
+                           ["voucher_detail_no", "item_code", "warehouse", "actual_qty", "stock_value_difference"],
+                           order_by="name asc", limit_page_length=101)
+
+    def amount(value):
+        number = Decimal(str(value))
+        if not number.is_finite():
+            raise unverified()
+        return number.copy_abs() if number.is_zero() else number
+
+    seen = set()
+    with localcontext() as ctx:
+        ctx.prec = 80
+        inbound = Decimal(0)
+        try:
+            for row in stock:
+                if (not row.voucher_detail_no or row.voucher_detail_no in seen or
+                        known.get(row.voucher_detail_no) != (row.item_code, row.warehouse, amount(row.actual_qty))):
+                    raise unverified()
+                value = amount(row.stock_value_difference)
+                if value < 0:
+                    raise unverified()
+                seen.add(row.voucher_detail_no)
+                inbound += value
+        except (InvalidOperation, ValueError) as error:
+            raise unverified() from error
+    if seen != set(known):
+        return {**result, "returned_cogs": None, "missing_vouchers": (voucher,)}
+
+    note = frappe.get_doc("Delivery Note", voucher)
+    if (note.company != company or note.currency != currency or note.docstatus != 1
+            or not note.is_return or note.return_against != original or note.get("is_internal_customer") or note.packed_items):
+        raise unverified()
+    if len(note.items) != len(known) or {row.name for row in note.items} != set(known):
+        raise unverified()
+    expense_accounts, inventory_accounts = set(), set()
+    inventory_map = note.get_inventory_account_map()
+    for row in note.items:
+        if ((row.item_code, row.warehouse) != known[row.name][:2] or row.get("target_warehouse")
+                or row.get("serial_and_batch_bundle") or row.get("serial_no") or row.get("batch_no")
+                or not row.expense_account):
+            raise unverified()
+        inventory = note.get_inventory_account_dict(row, inventory_map, raise_error=False) or {}
+        if not inventory.get("account") or inventory.get("account_currency") != currency:
+            raise unverified()
+        expense_accounts.add(row.expense_account)
+        inventory_accounts.add(inventory["account"])
+    for accounts, category in ((expense_accounts, "Cost of Goods Sold"), (inventory_accounts, "Stock")):
+        enabled = frappe.get_all("Account", {"name": ["in", sorted(accounts)], "company": company, "account_type": category,
+                                            "account_currency": currency, "disabled": 0, "is_group": 0}, pluck="name")
+        if set(enabled) != accounts:
+            raise unverified()
+    ledger = frappe.get_all("GL Entry", {"company": company, "voucher_type": "Delivery Note",
+                                         "voucher_no": voucher, "is_cancelled": 0},
+                            ["name", "company", "voucher_no", "account", "account_currency", "debit", "credit"],
+                            order_by="name asc", limit_page_length=401)
+    try:
+        projected = match_restocked_return_cogs(
+            company, order_id, currency, original, voucher, stock_value_difference=format(inbound, "f"),
+            expense_accounts=sorted(expense_accounts), inventory_accounts=sorted(inventory_accounts),
+            entries=[PostedDispatchGLRow(row.name, row.company, row.voucher_no, row.account, row.account_currency,
+                                         format(amount(row.debit), "f"), format(amount(row.credit), "f")) for row in ledger],
+        )
+    except (InvalidOperation, ValueError) as error:
+        raise unverified() from error
+    return {**result, **projected}
 
 
 def audit(company_id, page=None, page_size=None):

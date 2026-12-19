@@ -420,6 +420,70 @@ class TestInvoice(IntegrationTestCase):
                 self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
         print("PASS internal return verifies approved restock and exact posted return movements without reading value", flush=True)
 
+    def test_internal_returned_cogs_matches_exact_native_return_not_restock_transfer_or_credit(self):
+        import re
+
+        from erpnext.selling.doctype.sales_order import sales_order
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _restocked_installment_cogs
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Returned cost verification requires the disposable SmartStock fixture.")
+        with signed_in_as(ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            (order,) = reserved_orders(f"SYNTH-RETURN-COST-{seed}\ti1\t2026-12-01\tRAM-001\t3")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+            expense = frappe.db.get_value("Account", {"company": company, "account_type": "Cost of Goods Sold",
+                                                      "account_currency": "EUR", "disabled": 0, "is_group": 0}, "name")
+            self.assertTrue(expense)
+            make = sales_order.make_delivery_note
+
+            def fixture_expense(*args, **kwargs):
+                draft = make(*args, **kwargs)
+                for row in draft.items:
+                    row.expense_account = expense
+                return draft
+
+            confirm_pick(params)
+            (line,) = shipment_options(COMPANY_A, order)["lines"]
+            with patch.object(sales_order, "make_delivery_note", side_effect=fixture_expense):
+                posted = dispatch_order({**params, "operation_reference": str(uuid4()),
+                                         "lines": [{"item_code": line["item_code"], "quantity": 2}]})
+                dispatch_order({**params, "operation_reference": str(uuid4())})
+            shipment = {**params, "shipment_id": posted["shipment_id"]}
+            issue_invoice({**shipment, "operation_reference": "return-cost-invoice"})
+            raw = return_shipment({**shipment, "operation_reference": "return-cost-receive",
+                                   "lines": [{"item_code": line["item_code"], "quantity": 1}]})
+            inspect_return({**shipment, "return_id": raw["return_id"], "operation_reference": "return-cost-restock",
+                            "disposition": "restock", "location_id": LOCATION_A1_A01})
+            kinds = ("Delivery Note", "Stock Entry", "Stock Ledger Entry", "GL Entry", "Sales Invoice")
+            before = tuple(frappe.db.count(kind) for kind in kinds)
+            real = frappe.get_all
+
+            def read():
+                return _restocked_installment_cogs(COMPANY_A, order, raw["return_id"])
+
+            def validate_query(kind, *args, **kwargs):
+                if kind == "GL Entry":
+                    self.assertEqual(args[0], {"company": company, "voucher_type": "Delivery Note",
+                                               "voucher_no": raw["delivery_return"], "is_cancelled": 0})
+                return real(kind, *args, **kwargs)
+
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                with patch.object(frappe, "get_all", side_effect=validate_query):
+                    exact = read()
+                    self.assertEqual((exact["delivery_return"], Decimal(exact["returned_cogs"]), exact["missing_vouchers"]),
+                                     (raw["delivery_return"], Decimal("10"), ()))
+                def omit_gl(kind, *args, **kwargs):
+                    return [] if kind == "GL Entry" else real(kind, *args, **kwargs)
+                with patch.object(frappe, "get_all", side_effect=omit_gl):
+                    unknown = read()
+                    self.assertIsNone(unknown["returned_cogs"])
+                    self.assertEqual(unknown["missing_vouchers"], (raw["delivery_return"],))
+            self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
+        print("PASS native accepted return reverses 10 COGS from its own posted ledgers, not its restock or price credit", flush=True)
+
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
         """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
         import re
