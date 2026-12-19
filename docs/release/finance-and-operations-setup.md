@@ -31,6 +31,18 @@ Configure `smartstock_supplier_payables` by SmartStock company ID. For each prof
 
 Record the bill after the order is fully received. Its lines use the recorded receipt valuation, and the submitted total must match the amount on the supplier's bill. A posted bill enables recording an already-made payment with a unique bank reference for part or all of the outstanding amount. The order shows posted allocations and the remaining balance. A goods return creates a linked ERPNext purchase return invoice. Reconcile any supplier refund or unapplied credit in ERPNext. Existing reference-only supplier invoices stay readable and need separate Finance review if they are to be migrated into the ledger.
 
+### Check a historical supplier balance in ERPNext
+
+Use a disposable site, one synthetic supplier, one company, and one currency. Match vouchers in ERPNext **Accounts Payable** and the Payment Ledger. This checklist does not describe a SmartStock payables screen or authorize a live payment.
+
+- At the first cutoff, compare two posted supplier invoices for 90 and 60. Use their due dates for ageing and leave future payments off.
+- On the later date, record one fixture payment of 30 against only the first invoice and a separate unallocated supplier advance of 15. Expect payable balances of 60 and 60. Keep the advance separate, without treating it as a payment against either bill.
+- Reopen the first cutoff. Expect the same balances of 90 and 60, with neither later transaction included. Match the company, party, currency, vouchers, and posting dates before recording a pass.
+
+[The dated native supplier fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50499500535) passed this example with synthetic documents. Repeat it on the exact candidate submitted for pilot review and record Finance acceptance separately.
+
+For the separate SmartStock read-only screen on the opted-in fixture, see [the supplier balance rehearsal](../pilot/supplier-invoice-reconciliation.md#rehearse-a-historical-supplier-balance-without-posting).
+
 ## Exercise the historical receivables cutoff
 
 Use only a disposable site and one synthetic customer, company and currency. This exercise checks ERPNext's own Accounts Receivable report and Payment Ledger, not a SmartStock receivables screen or a live accounting integration.
@@ -43,21 +55,22 @@ Use only a disposable site and one synthetic customer, company and currency. Thi
 
 In the native report, select the fixture company and customer, use the invoice due date as the ageing basis, and leave future payments off. Compare each invoice and allocation by its native voucher. The second report may omit already settled invoices. Reopen the day-1 report after the second payment without changing its date. Do not calculate that earlier balance from today's Sales Invoice outstanding field.
 
-Also record a separate day-2 advance of 25 without allocating it. It must appear as a standalone customer credit on day 2, not in day 1, and must not change either invoice's outstanding balance. After both invoices settle, the advance remains unused.
+Also record a separate day-2 advance of 25 without allocating it. It must appear as a separate unapplied receipt on day 2, not as a credit note, and must not appear on day 1 or change either invoice's outstanding balance. After both invoices settle, the advance remains unused.
 
 A separate non-stock credit of 110 can be tracked by its own voucher. In the fixture, offset it with one native refund of 110 and verify zero unused credit, 242 net applied receipts (352 less 110), no second refund against the exhausted credit, and no stock entry. The independent unapplied receipt of 25 is not part of these applied-receipt totals. This does not verify a SmartStock refund action or bank transfer.
 
-The disposable fixture test is `smartstock.test_invoice.TestInvoice.test_native_receivables_cutoff_survives_next_day_customer_payment`. Compare the eventual SmartStock report and export to the same dated test before operator acceptance. Customer refund, tax, destination matching and Finance sign-off are separate checks.
+The disposable fixture test is `smartstock.test_invoice.TestInvoice.test_native_receivables_cutoff_survives_next_day_customer_payment`. Before operator acceptance, compare the operator-facing SmartStock report and any proposed export with the same dated test. Customer refund, tax, destination matching and Finance sign-off are separate checks.
 
 ### Check the read-only SmartStock rehearsal panel
 
 Use the Finance panel only in an opted-in disposable company, with a user who has invoice permission. If it is not visible, check the fixture site, company and role. Do not enable it as a production workaround.
 
-1. Select the synthetic customer and the ERPNext site date for the historical cutoff. Select **Read receivables**.
-2. Record the invoice reference, due date, currency, billed amount, applied payments, applied credits and outstanding. Compare those exact amounts with ERPNext for the same company, customer, currency and cutoff.
-3. Check the separately displayed unapplied receipts and unused credit notes. They must not be netted into an unrelated invoice. This panel reads posted evidence; it does not post, allocate, refund or export funds.
-4. After a later synthetic payment, read today and then return to the identical earlier cutoff. The earlier balances must match the original evidence. Selecting another customer or date clears the old amounts until the new read succeeds.
-5. Record the tested candidate, site cutoff, fixture voucher IDs and reviewer decision. Automated rehearsal and Finance acceptance are separate. No real account, live document, production export or sign-off is needed for this fixture check.
+1. Search by synthetic customer name, narrow the search if more matches are available, and select the exact customer. Use the ERPNext site date for the cutoff and select **Read receivables**.
+2. When refining the search, a customer who is still in the results remains selected. If the customer no longer matches, select a new one. Submitting a new search, changing the customer or changing the date clears the previous amounts. The filter does not silently run a new financial read; select **Read receivables** again.
+3. Record the invoice reference, due date, currency, billed amount, applied payments, applied credits and outstanding. Compare those exact amounts with ERPNext for the same company, customer, currency and cutoff. Where age groups are enabled, check current, 1–30, 31–60, 61–90 and over 90 days against the selected cutoff, not today's date. Unapplied receipts and unused credit notes have separate voucher references and must not be netted into an unrelated invoice.
+4. For the small browser fixture, expect 80 before the later payment, 45 today after applying 35, and 80 again at the original cutoff. When rehearsing the separate advance of 25 and unused credit of 20, today's invoice must still show 45; each separate amount must have its own voucher, and the earlier view must show neither. Record those cases as verified only if they ran on the exact candidate.
+5. If the panel says entries need review, use ERPNext **Accounts Receivable** for that same company, customer and date; SmartStock does not show partial amounts. If the panel is unavailable, check the fixture and permissions rather than enabling it elsewhere.
+6. Record the candidate, site cutoff, fixture voucher IDs and reviewer decision. The panel reads posted evidence; it does not post, allocate, refund or export. Synthetic verification does not substitute for Finance acceptance, sign-off, or a production rollout.
 
 ## Partial customer returns
 
