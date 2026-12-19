@@ -4744,6 +4744,45 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
 }
 
+// Retry the Dashboard card without touching other reports or stock data.
+{
+  const dashboardPage = await open("admin");
+  const movementUrl = url => url.pathname.endsWith(".list_movements") && !url.searchParams.has("product_id");
+  const section = dashboardPage.locator('[data-test="dashboard-movements"]');
+  await dashboardPage.click('[data-test="nav-warehouse"]');
+  await section.waitFor({ state: "detached" });
+  await dashboardPage.locator('[data-test="warehouse-shelf"]').first().waitFor();
+  await dashboardPage.route(movementUrl, held => held.fulfill({ status: 503, json: {} }), { times: 1 });
+  await dashboardPage.click('[data-test="nav-home"]');
+  const retry = section.locator('[data-test="dashboard-movement-retry"]');
+  await retry.waitFor();
+  await dashboardPage.locator('[data-test="dashboard-report-period"]').waitFor();
+  const requests = [];
+  const count = request => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/method/smartstock.api.")) requests.push([request.method(), url]);
+  };
+  await dashboardPage.route(movementUrl, success => success.fulfill({ status: 200, json: { message: {
+    page: 1, page_size: 10, total: 1, movements: [{
+      movement_id: "SYNTHETIC-DASHBOARD-RECOVERY", product_id: "SYNTHETIC-ITEM", sku: "RECOVERED-DASHBOARD-SKU",
+      warehouse_id: "SYNTHETIC-WAREHOUSE", warehouse_name: "Fixture receiving warehouse", location_id: "SYNTHETIC-SHELF",
+      location_code: "A-01", posted_at: "2027-01-01T06:00:00Z", type: "receipt",
+      operation_ref: null, actor: null, unit: "pcs", quantity: "3",
+    }],
+  } } }), { times: 1 });
+  dashboardPage.on("request", count);
+  try {
+    await retry.click();
+    await section.getByText("RECOVERED-DASHBOARD-SKU", { exact: true }).waitFor();
+    check("Dashboard movement recovery reads only the movement list without reloading other figures",
+      requests.length === 1 && requests[0][0] === "GET" && movementUrl(requests[0][1]) &&
+      await retry.count() === 0);
+  } finally {
+    dashboardPage.off("request", count);
+    await dashboardPage.close();
+  }
+}
+
 // A large set of stored review rows is independently pageable.
 {
   const admin = await open("admin");

@@ -139,7 +139,16 @@ const dashboard = ref("overview");
 const saving = ref(false);
 const saveFailed = ref(false);
 const stockFailed = ref(false);
+const dashboardMovements = ref<Movement[]>([]);
 const dashboardMovementBusy = ref(false);
+const dashboardMovementFailed = ref(false);
+let dashboardMovementRequest = 0;
+
+function resetDashboardMovements() {
+  dashboardMovementRequest++;
+  dashboardMovements.value = [];
+  dashboardMovementBusy.value = dashboardMovementFailed.value = false;
+}
 const balanceTotal = ref(0);
 type InstallRequest=Event & {prompt:()=>Promise<void>};
 const installer=ref<InstallRequest>();
@@ -301,6 +310,7 @@ async function loadCompany() {
   locations.value = [];
   balances.value = [];
   resetMovementHistory();
+  resetDashboardMovements();
   pending.value = null;
   pendingSlotBlocked.value = false;
   filter.value = view.value === "stock" ? query.value.get("q") ?? "" : "";
@@ -553,6 +563,32 @@ async function refreshStockMovements(page = movementPage.value) {
   }
 }
 
+async function refreshDashboardMovements() {
+  if (view.value !== "home" || expired.value || offline.value) return;
+  const id = companyId.value;
+  const epoch = companyEpoch;
+  const token = ++dashboardMovementRequest;
+  const current = () => token === dashboardMovementRequest && isCurrentCompany(id, epoch) && view.value === "home";
+  dashboardMovementBusy.value = true;
+  dashboardMovementFailed.value = false;
+  dashboardMovements.value = [];
+  try {
+    const response = await api.movements(id);
+    if (!current()) return;
+    if (response?.page !== 1 || response.page_size !== 10 || !Array.isArray(response.movements)) {
+      throw new ApiError("server", 502, "Dashboard movements did not match the requested page.");
+    }
+    dashboardMovements.value = response.movements;
+  } catch (error) {
+    if (current()) {
+      noteSession(error);
+      dashboardMovementFailed.value = true;
+    }
+  } finally {
+    if (current()) dashboardMovementBusy.value = false;
+  }
+}
+
 async function refresh() {
   const id = companyId.value;
   const request = ++refreshId;
@@ -563,7 +599,7 @@ async function refresh() {
     (!stockView || view.value === "stock");
   stockFailed.value = false;
   if (stockView) stockUpdating.value = true;
-  if (dashboardRead) dashboardMovementBusy.value = true;
+  if (dashboardRead) void refreshDashboardMovements();
   const requestedPage = stockView ? stockPage.value : 1;
   const stockBalances = stockView
     ? readStockBalances(id, filter.value.trim(), requestedPage, current)
@@ -573,7 +609,7 @@ async function refresh() {
     canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
     locationsForCompany(id,token),
     stockBalances,
-    stockView ? Promise.resolve(null) : api.movements(id),
+    stockView || dashboardRead ? Promise.resolve(null) : api.movements(id),
   ]).catch((e) => {
     if (current()) { noteSession(e); stockFailed.value = true; }
     return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value, page: requestedPage }, null] as const;
@@ -597,7 +633,6 @@ async function refresh() {
     });
   }
   if (m && view.value !== "stock") movements.value = m.movements;
-  if (dashboardRead && view.value === "home") dashboardMovementBusy.value = false;
   if (products.value.length === 1 && !receiptProduct.value) receiptProduct.value = products.value[0];
 }
 
@@ -933,7 +968,7 @@ watch([productId, () => product.value?.tracking, () => product.value?.unit_code,
   serialText.value = batchNumber.value = "";
 }, { flush: "sync" });
 watch(view, (next, previous) => {
-  if (next !== "home") dashboardMovementBusy.value = false;
+  if (next !== "home") resetDashboardMovements();
   if (previous === "stock" && next !== "stock") {
     resetStockReport();
     resetMovementHistory();
@@ -1059,7 +1094,8 @@ const movementColumns=computed(()=>[
             data-test="open-pending-receipt">{{ t("openPendingReceipt") }}</a>
         </aside>
         <Dashboard v-if="view === 'home'" :key="companyId" :company-id="companyId" :role="current?.role ?? ''" :views="views" :selected="dashboard"
-          :movements="movements" :movement-busy="dashboardMovementBusy" :stock-failed="stockFailed" :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refresh" />
+          :movements="dashboardMovements" :movement-busy="dashboardMovementBusy" :movement-failed="dashboardMovementFailed"
+          :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refreshDashboardMovements" />
         <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }}
           <button type="button" class="underline" data-test="stock-read-retry" :disabled="expired || offline" @click="retryStockRead">{{ t("retry") }}</button>
         </div>

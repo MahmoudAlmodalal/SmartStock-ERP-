@@ -151,7 +151,7 @@ On the correct supplier order, open the preview for selected received lines. Cho
 
 In **Home**, check **Recent stock movements** for the SKU, warehouse, shelf, unit and signed quantity. A plus means stock was added at that shelf; a minus means it was removed. The cards are a short list, not your full movement history. For older entries, use **Stock** and open the movement history.
 
-If the warehouse and shelf are shown as a link, use it to open that exact shelf in the current company. This reads the shelf as it is now, not its historical balance when the movement posted. Two warehouses can both have an A-01, so check the warehouse name as well as the code. While the list is loading, wait for the read to finish. An empty result means that no movements were returned for the current company and assigned warehouses. A failed read is not an empty result; use **Retry** to reload the records you can see.
+If the warehouse and shelf are shown as a link, use it to open that exact shelf in the current company. This reads the shelf as it is now, not its historical balance when the movement posted. Two warehouses can both have an A-01, so check the warehouse name as well as the code. While the list is loading, wait for the read to finish. An empty result means that no movements were returned for the current company and assigned warehouses. A failed read is not an empty result. Use **Retry** on the movements card to reload only the recent movements you can see; the other Dashboard figures stay as they are.
 
 The [isolated ERPNext shelf exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50453669795) followed the assigned receiver's posted movement to the exact shelf without changing the receiver's permissions.
 

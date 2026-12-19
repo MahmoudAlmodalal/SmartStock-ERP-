@@ -40,7 +40,7 @@ describe("dashboard recent stock movements", () => {
     const root = document.createElement("div");
     app = createApp({ render: () => h(Dashboard, { companyId: "company-a", role: "Owner",
       views: canOpenWarehouse.value ? ["stock", "warehouse"] : ["stock"],
-      selected: "inventory", movements: movements.value, movementBusy: reading.value, stockFailed: failed.value,
+      selected: "inventory", movements: movements.value, movementBusy: reading.value, movementFailed: failed.value,
       saving: false, saveFailed: false, onRetry: retry }) });
     app.mount(root);
     await flush();
@@ -105,7 +105,7 @@ describe("waiting order preview", () => {
     vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
     const root = document.createElement("div");
     app = createApp(Dashboard, { companyId: "company-a", role: "Owner", views: ["orders", "reports"],
-      selected: "overview", movements: [], stockFailed: false, saving: false, saveFailed: false });
+      selected: "overview", movements: [], movementFailed: false, saving: false, saveFailed: false });
     app.mount(root);
     await flush();
     [...root.querySelectorAll("button")].find(button => button.textContent?.trim() === t("reportOpenOrders"))!.click();
@@ -138,7 +138,7 @@ describe("waiting order preview", () => {
     vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
     const root = document.createElement("div");
     app = createApp(Dashboard, { companyId: "company-a", role: "Owner", views: ["orders", "reports"],
-      selected: "overview", movements: [], stockFailed: false, saving: false, saveFailed: false });
+      selected: "overview", movements: [], movementFailed: false, saving: false, saveFailed: false });
     app.mount(root);
     await flush();
     const metric = [...root.querySelectorAll("button")].find(button => button.textContent?.trim() === t("reportOpenOrders"))!;
@@ -178,7 +178,7 @@ describe("dashboard layout recovery", () => {
     const write = vi.spyOn(api, "savePreference");
     const root = document.createElement("div");
     app = createApp(Dashboard, { companyId: "company-a", role: "Owner", views: ["orders", "reports"],
-      selected: "overview", movements: [], stockFailed: false, saving: false, saveFailed: false });
+      selected: "overview", movements: [], movementFailed: false, saving: false, saveFailed: false });
     app.mount(root);
     await flush();
     expect(root.querySelector("details")).toBeNull();

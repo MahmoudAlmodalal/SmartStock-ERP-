@@ -7,7 +7,7 @@ import { icons, label } from "./navigation";
 import { formatRoute, type View } from "./route";
 
 const props = defineProps<{ companyId: string; role: string; views: View[]; selected: string;
-  movements: Movement[]; movementBusy?: boolean; stockFailed: boolean; saving: boolean; saveFailed: boolean }>();
+  movements: Movement[]; movementBusy?: boolean; movementFailed: boolean; saving: boolean; saveFailed: boolean }>();
 defineEmits<{ select: [value: string]; retry: [] }>();
 const has = (v: View) => props.views.includes(v);
 function movementShelfLink(movement: Movement) {
@@ -233,7 +233,7 @@ async function persist(shared=false) {
       <section v-if="inventory" class="panel" data-test="dashboard-movements">
         <h3><Clock :size="19"/>{{ t("recentStockMovements") }}</h3>
         <p v-if="movementBusy" role="status" class="subtle">{{ t("loading") }}</p>
-        <button v-else-if="stockFailed" @click="$emit('retry')">{{ t("loadFailed") }} {{ t("retry") }}</button>
+        <button v-else-if="movementFailed" type="button" @click="$emit('retry')" data-test="dashboard-movement-retry">{{ t("loadFailed") }} {{ t("retry") }}</button>
         <p v-else-if="!movements.length" class="subtle">{{ t("noStockMovements") }}</p>
         <template v-else>
           <div v-for="m in movements.slice(0,5)" :key="m.movement_id" class="dash-row flex-wrap" data-test="dashboard-movement">

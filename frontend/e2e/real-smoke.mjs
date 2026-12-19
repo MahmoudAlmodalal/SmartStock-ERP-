@@ -475,6 +475,31 @@ await shot("real-receipt-done");
     await shelfCode.waitFor();
     assert.equal(await shelfCode.innerText(), nativeMovement.location_code);
     check("real: Dashboard recent movement opens its exact current-company shelf in ERPNext", (await shelfCards.count()) === 1);
+
+    const valueRead = url => url.pathname.endsWith(".list_movements") &&
+      url.searchParams.get("company_id") === receiptScope.company_id && !url.searchParams.has("product_id");
+    await movementDashboard.route(valueRead, failed => failed.fulfill({ status: 503, json: {} }), { times: 1 });
+    await movementDashboard.click('[data-test="nav-home"]');
+    const retryRead = dashboard.locator('[data-test="dashboard-movement-retry"]');
+    await retryRead.waitFor({ timeout: 15000 });
+    const appReads = [];
+    const recordRetry = request => {
+      if (new URL(request.url()).pathname.startsWith("/api/method/smartstock.api.")) appReads.push(request);
+    };
+    movementDashboard.on("request", recordRetry);
+    try {
+      const [recovered] = await Promise.all([
+        movementDashboard.waitForResponse(r => r.ok() && valueRead(new URL(r.url())), { timeout: 15000 }),
+        retryRead.click(),
+      ]);
+      assert((await recovered.json()).message.movements.some(row => row.movement_id === nativeMovement.movement_id));
+      await display.getByText(nativeMovement.sku, { exact: true }).waitFor();
+      check("real: Dashboard movement retry recovers the native receipt with only one stock movement read",
+        appReads.length === 1 && appReads[0].method() === "GET" && valueRead(new URL(appReads[0].url())) &&
+        await retryRead.count() === 0);
+    } finally {
+      movementDashboard.off("request", recordRetry);
+    }
   } finally {
     await movementDashboard.close();
   }
