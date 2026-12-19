@@ -347,6 +347,7 @@ def configure_browser_receivables_rehearsal(mode: str) -> None:
         company = frappe.db.get_value(COMPANY, data.COMPANY_A, "company")
         currency = frappe.db.get_value("Company", company, "default_currency")
         cutoff = frappe.utils.nowdate()
+        earlier = str(frappe.utils.add_days(cutoff, -1))
         with acting_as(data.ADMINISTRATOR):
             customer_id = create_customer({
                 "company_id": data.COMPANY_A, "display_name": f"Synthetic HTTPS receivables {uuid4().hex[:10]}",
@@ -356,7 +357,8 @@ def configure_browser_receivables_rehearsal(mode: str) -> None:
         with _as_erpnext():
             invoice = frappe.get_doc({
                 "doctype": "Sales Invoice", "company": company, "customer": customer, "currency": currency,
-                "posting_date": cutoff, "due_date": cutoff, "update_stock": 0,
+                "posting_date": earlier, "due_date": earlier, "set_posting_time": 1, "update_stock": 0,
+                "remarks": "Synthetic HTTPS receivables rehearsal invoice",
                 "items": [{"item_code": data.ITEM_A, "qty": 1, "rate": 80}],
             })
             invoice.flags.ignore_permissions = True
@@ -366,7 +368,8 @@ def configure_browser_receivables_rehearsal(mode: str) -> None:
             raise ValueError("The HTTPS fixture must be one posted non-stock invoice for 80.")
         frappe.db.commit()
         config[RECEIVABLES_REHEARSAL_PROFILE] = {data.COMPANY_A: True}
-        result = {"customer_id": customer_id, "cutoff": cutoff, "invoice": invoice.name, "currency": currency}
+        result = {"customer_id": customer_id, "cutoff": cutoff, "earlier": earlier,
+                  "invoice": invoice.name, "currency": currency}
     else:
         config.pop(RECEIVABLES_REHEARSAL_PROFILE, None)
 
@@ -381,6 +384,47 @@ def configure_browser_receivables_rehearsal(mode: str) -> None:
             temporary.unlink(missing_ok=True)
     if result:
         print("SMARTSTOCK_RECEIVABLES_HTTPS " + json.dumps(result), flush=True)
+
+
+def post_browser_receivables_fixture_payment(invoice_id: str, customer_id: str) -> None:
+    """Record one receipt only against the opted-in disposable synthetic invoice."""
+    from decimal import Decimal
+
+    from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+    from smartstock.access import COMPANY, public_uuid
+    from smartstock.operations_report import _receivables_rehearsal_enabled
+    from smartstock.orders import _as_erpnext
+    from smartstock.quotes import CUSTOMER
+
+    _require_browser_fixture()
+    if not _receivables_rehearsal_enabled(data.COMPANY_A, frappe.local.site):
+        raise ValueError("Enable the disposable receivables fixture before seeding a payment.")
+    company = frappe.db.get_value(COMPANY, data.COMPANY_A, "company")
+    customer = frappe.db.get_value(CUSTOMER, {"name": public_uuid(customer_id, "customer_id"), "company": data.COMPANY_A}, "erp_customer")
+    if not customer or not isinstance(invoice_id, str) or not invoice_id:
+        raise ValueError("Expected one customer and invoice from the disposable fixture.")
+    with _as_erpnext():
+        invoice = frappe.get_doc("Sales Invoice", invoice_id)
+        if (invoice.company != company or invoice.customer != customer or invoice.docstatus != 1
+                or invoice.update_stock or invoice.is_return
+                or invoice.remarks != "Synthetic HTTPS receivables rehearsal invoice"
+                or Decimal(str(invoice.outstanding_amount)) != Decimal(80)):
+            raise ValueError("Refusing to post outside the exact unpaid synthetic invoice.")
+        cash = frappe.db.get_value("Company", company, "default_cash_account")
+        today = frappe.utils.nowdate()
+        entry = get_payment_entry("Sales Invoice", invoice.name, bank_account=cash, party_amount=35, reference_date=today)
+        entry.update({"posting_date": today, "reference_date": today, "reference_no": "SYNTH-HTTPS-RECEIVABLES-35"})
+        if (entry.payment_type != "Receive" or entry.party != customer or len(entry.references) != 1
+                or entry.references[0].reference_name != invoice.name
+                or Decimal(str(entry.references[0].allocated_amount)) != Decimal(35)):
+            raise ValueError("The synthetic receipt must apply 35 to the exact fixture invoice.")
+        entry.flags.ignore_permissions = True
+        entry.insert()
+        entry.submit()
+        if Decimal(str(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"))) != Decimal(45):
+            raise ValueError("The fixture invoice must retain 45 outstanding today.")
+    frappe.db.commit()
 
 
 def enable_browser_blind_count():

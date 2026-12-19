@@ -6030,6 +6030,33 @@ if (results.every(([, ok]) => ok)) {
       assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-credit"]').count(), 0);
       assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-receipt"]').count(), 0);
       check(receivablesProof, true);
+
+      receivablesProof = "real: reopening the earlier Finance cutoff preserves the exact invoice amounts after a later receipt";
+      const cutoffField = financeTrial.locator('[data-test="receivables-rehearsal-date"]');
+      const readSnapshot = async date => {
+        await cutoffField.fill(date);
+        const [response] = await Promise.all([
+          finance.waitForResponse(result => {
+            const url = new URL(result.url());
+            return url.pathname.endsWith(".customer_receivables_rehearsal")
+              && url.searchParams.get("customer_id") === sample.customer_id && url.searchParams.get("as_of") === date;
+          }),
+          financeTrial.locator('[data-test="receivables-rehearsal-read"]').click(),
+        ]);
+        assert.ok(response.ok());
+        await shownInvoice.getByText(sample.invoice, { exact: true }).waitFor();
+        return invoiceAmounts();
+      };
+      const earlierBefore = await readSnapshot(sample.earlier);
+      assert.deepEqual(earlierBefore, [80, 0, 0, 80].map(value => [value, sample.currency]));
+      execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE, "execute",
+        "smartstock.fixtures.post_browser_receivables_fixture_payment", "--args", JSON.stringify([sample.invoice,sample.customer_id])],
+        { encoding: "utf8", timeout: 60000 });
+      const today = await readSnapshot(sample.cutoff);
+      assert.deepEqual(today, [80, 35, 0, 45].map(value => [value, sample.currency]));
+      const earlierAfter = await readSnapshot(sample.earlier);
+      assert.deepEqual(earlierAfter, earlierBefore);
+      check(receivablesProof, true);
     } catch (error) {
       console.log("real receivables HTTPS fixture check failed:", String(error).slice(0, 350));
       check(receivablesProof, false);
