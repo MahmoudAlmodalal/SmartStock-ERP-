@@ -252,6 +252,54 @@ describe("fixture-only Finance receivables panel", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["snapshot", "review", "unavailable"])("ignores an older %s reply after refining search for the identical scope", async reply => {
+    enabled.value = true;
+    const baseOptions = {
+      company_id: company, business_date: cutoff, has_more: false,
+      customers: [{ customer_id: "A", display_name: "Fixture A" }],
+    };
+    vi.spyOn(api, "receivablesRehearsalOptions")
+      .mockResolvedValueOnce({ ...baseOptions, search: "" })
+      .mockResolvedValueOnce({ ...baseOptions, search: "Fixture A" });
+    let release!: (snapshot: ReceivablesRehearsal) => void;
+    let fail!: (reason: ApiError) => void;
+    const slow = new Promise<ReceivablesRehearsal>((resolve, reject) => { release = resolve; fail = reject; });
+    const read = vi.spyOn(api, "receivablesRehearsal")
+      .mockReturnValueOnce(slow)
+      .mockResolvedValueOnce(payload("A", "45.00"));
+    app.mount(host);
+    await flush();
+    select("A");
+    await flush();
+    pick("read")!.click();
+    await flush();
+
+    const search = pick("search") as HTMLInputElement;
+    search.value = "Fixture A";
+    search.dispatchEvent(new Event("input"));
+    await flush();
+    pick("search-submit")!.click();
+    await flush();
+    expect((pick("customer") as HTMLSelectElement).value).toBe("A");
+    expect((pick("date") as HTMLInputElement).value).toBe(cutoff);
+    expect(pick("result")).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+
+    pick("read")!.click();
+    await flush();
+    expect(pick("invoice")?.textContent).toContain("45.00 EUR");
+    if (reply === "snapshot") release(payload("A", "80.00"));
+    else fail(toApiError(reply === "review" ? 409 : 404, { error: {
+      code: reply === "review" ? "receivables_unverified" : "receivables_rehearsal_unavailable",
+      message: "Older request must not override the current view",
+    } }));
+    await flush();
+    expect(read.mock.calls).toEqual([[company, "A", cutoff], [company, "A", cutoff]]);
+    expect(pick("invoice")?.textContent).toContain("45.00 EUR");
+    expect(pick("invoice")?.textContent).not.toContain("80.00 EUR");
+    expect(pick("error")).toBeNull();
+  });
+
   it("preserves the server's review and unavailable responses and clears the preview", async () => {
     enabled.value = true;
     vi.spyOn(api, "receivablesRehearsalOptions").mockResolvedValue({
@@ -479,6 +527,49 @@ describe("fixture-only supplier payable panel", () => {
     expect(field("invoice")?.textContent).toContain("PINV-S2");
     expect(host.textContent).not.toContain("PINV-S1");
   });
+
+  it.each(["older amount", "unsupported", "unavailable"] as const)(
+    "ignores a delayed %s after a narrower search retains the same supplier and date", async (variant) => {
+      vi.spyOn(api, "supplierPayablesChoices").mockResolvedValueOnce(choices).mockResolvedValueOnce({
+        ...choices, search: "Fixture", suppliers: [choices.suppliers[0]],
+      });
+      let finish!: (snapshot: SupplierPayableSnapshot) => void;
+      let fail!: (reason: ApiError) => void;
+      const pending = new Promise<SupplierPayableSnapshot>((resolve, reject) => { finish = resolve; fail = reject; });
+      const read = vi.spyOn(api, "supplierPayablesSnapshot")
+        .mockReturnValueOnce(pending).mockResolvedValueOnce(amounts("S1", "90", "60"));
+      enabled.value = true;
+      page.mount(host);
+      await flush();
+      await select("S1");
+      field("read")!.click();
+      await flush();
+
+      const search = field<HTMLInputElement>("search")!;
+      search.value = "Fixture";
+      search.dispatchEvent(new Event("input"));
+      field("search-submit")!.click();
+      await flush();
+      expect(field<HTMLSelectElement>("supplier")?.value).toBe("S1");
+      expect(field<HTMLInputElement>("cutoff")?.value).toBe(cutoff);
+      expect(field("result")).toBeNull();
+      expect(read).toHaveBeenCalledExactlyOnceWith(company, "S1", cutoff);
+
+      field("read")!.click();
+      await flush();
+      expect(field("invoice")?.textContent).toContain("60 EUR");
+      if (variant === "older amount") finish(amounts("S1", "90", "90"));
+      else if (variant === "unsupported") fail(new ApiError("payables_cutoff_unverified", 409, "old fixture entry"));
+      else fail(new ApiError("payables_cutoff_unavailable", 404, "old fixture unavailable"));
+      await flush();
+
+      expect(read.mock.calls).toEqual([[company, "S1", cutoff], [company, "S1", cutoff]]);
+      expect(field("invoice")?.textContent).toContain("60 EUR");
+      expect(field("advance")?.textContent).toContain("15 EUR");
+      expect(field("supplier")).not.toBeNull();
+      expect(host.querySelector('[data-test="supplier-payables-rehearsal"] [role="alert"]')).toBeNull();
+    },
+  );
 
   it("never presents wrong-company figures and directs Finance to ERPNext for unsupported rows", async () => {
     vi.spyOn(api, "supplierPayablesChoices").mockResolvedValueOnce(choices).mockResolvedValueOnce({
