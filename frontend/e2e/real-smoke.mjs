@@ -5989,6 +5989,7 @@ if (results.every(([, ok]) => ok)) {
       assert.equal(response.status, 200, `Receivables HTTPS read returned ${response.status}: ${response.payload.error?.code ?? "no error code"}`);
       assert.match(response.cache, /no-store/i);
       const snapshot = response.payload.message;
+      assert.equal(snapshot.company_id, fixtureCompany);
       assert.equal(snapshot.customer_id, sample.customer_id);
       assert.equal(snapshot.as_of, sample.cutoff);
       assert.deepEqual(snapshot.unallocated_receipts, []);

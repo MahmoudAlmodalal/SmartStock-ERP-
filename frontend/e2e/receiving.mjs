@@ -4834,7 +4834,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       assert.deepEqual([request.method(), params.get("company_id"), params.get("customer_id"), params.get("as_of")],
         ["GET", company, customer, cutoff]);
       reads++;
-      await route.fulfill({ json: { message: { as_of: cutoff, customer_id: customer,
+      await route.fulfill({ json: { message: { company_id: company, as_of: cutoff, customer_id: customer,
         invoices: [{ voucher: "SYNTH-RECEIVABLE-A", currency: "EUR", due_date: cutoff, billed: "231.00",
           allocated_payments: "150.00", allocated_credits: "0.00", outstanding: "81.00" }],
         unallocated_receipts: [{ voucher: "SYNTH-ADVANCE", currency: "EUR", unused: "25.00" }],

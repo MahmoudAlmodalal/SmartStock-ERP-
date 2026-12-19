@@ -178,7 +178,7 @@ def _customer_receivables_preview(company_id, customer_id, as_of, *, rehearsal_o
         else:
             raise _receivables_unverified()
 
-    return {"as_of": str(cutoff), "customer_id": customer_id,
+    return {"company_id": access.company_id, "as_of": str(cutoff), "customer_id": customer_id,
             "invoices": sorted(invoices, key=lambda row: (row["currency"], row["due_date"], row["voucher"])),
             "unallocated_receipts": sorted(advances, key=lambda row: (row["currency"], row["voucher"])),
             "unallocated_credit_notes": sorted(credit_notes_open, key=lambda row: (row["currency"], row["voucher"]))}

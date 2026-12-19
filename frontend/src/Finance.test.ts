@@ -106,7 +106,7 @@ describe("DATEV readback after an unclear write", () => {
 describe("fixture-only Finance receivables panel", () => {
   const company = "company-a", cutoff = "2026-12-05";
   const payload = (customer_id: string, value: string): ReceivablesRehearsal => ({
-    customer_id, as_of: cutoff,
+    company_id: company, customer_id, as_of: cutoff,
     invoices: [{ voucher: "Invoice-" + customer_id, currency: "EUR", due_date: cutoff, billed: value,
       allocated_payments: "0", allocated_credits: "0", outstanding: value }],
     unallocated_receipts: [{ voucher: "fixture-receipt", currency: "EUR", unused: "25" }],
@@ -202,12 +202,12 @@ describe("fixture-only Finance receivables panel", () => {
     expect(day.value).toBe("2026-12-01");
   });
 
-  it("does not display a malformed set of financial values as a match", async () => {
+  it.each(["amount", "company"])("does not display a mismatched financial %s as a match", async invalid => {
     enabled.value = true;
     vi.spyOn(api, "receivablesRehearsalOptions").mockResolvedValue({ company_id: company, search: "", business_date: cutoff, has_more: false, customers: [
       { customer_id: "A", display_name: "Fixture A" },
     ] });
-    const malformed = payload("A", "not an amount");
+    const malformed = invalid === "company" ? { ...payload("A", "81.00"), company_id: "company-b" } : payload("A", "not an amount");
     vi.spyOn(api, "receivablesRehearsal").mockResolvedValue(malformed);
     app.mount(host);
     await flush();

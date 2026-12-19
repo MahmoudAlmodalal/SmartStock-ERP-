@@ -210,6 +210,7 @@ class TestInvoice(IntegrationTestCase):
 
             historical = _customer_receivables_preview(COMPANY_A, customer_id, str(day_one))
             current = _customer_receivables_preview(COMPANY_A, customer_id, str(day_two))
+            self.assertEqual(historical["company_id"], COMPANY_A)
             self.assertEqual(historical["as_of"], str(day_one))
             self.assertEqual(historical["unallocated_receipts"], [])
             self.assertEqual({

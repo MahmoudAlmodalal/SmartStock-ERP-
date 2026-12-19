@@ -100,12 +100,12 @@ watch(() => [props.companyId, props.receivablesRehearsal] as const, () => {
   if (props.receivablesRehearsal === true) void loadRehearsalCustomers();
 }, { immediate: true, flush: "sync" });
 
-function trustworthyRehearsal(snapshot: ReceivablesRehearsal, customer: string, cutoff: string) {
+function trustworthyRehearsal(snapshot: ReceivablesRehearsal, company: string, customer: string, cutoff: string) {
   const money = (v: unknown): v is string => typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v);
   const refText = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
   const rowIdentity = (row: { voucher: string; currency: string } | null) =>
     row && refText(row.voucher) && typeof row.currency === "string" && /^[A-Z]{3}$/.test(row.currency);
-  return snapshot?.as_of === cutoff && snapshot.customer_id === customer
+  return snapshot?.company_id === company && snapshot.as_of === cutoff && snapshot.customer_id === customer
     && Array.isArray(snapshot.invoices) && snapshot.invoices.every(row => rowIdentity(row)
       && typeof row.due_date === "string" && validDay.test(row.due_date)
       && [row.billed, row.allocated_payments, row.allocated_credits, row.outstanding].every(money))
@@ -125,7 +125,7 @@ async function readRehearsal() {
   try {
     const snapshot = await api.receivablesRehearsal(company, customer, cutoff);
     if (!current()) return;
-    if (!trustworthyRehearsal(snapshot, customer, cutoff)) throw Error("Mismatched receivables rehearsal result");
+    if (!trustworthyRehearsal(snapshot, company, customer, cutoff)) throw Error("Mismatched receivables rehearsal result");
     rehearsalSnapshot.value = snapshot;
   } catch (reason) {
     if (current()) {

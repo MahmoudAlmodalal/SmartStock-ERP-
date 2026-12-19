@@ -356,6 +356,7 @@ export interface RepairReplacement {
 export type RepairDetail = Repair & { replacements?: RepairReplacement[]; installations?: RepairInstallation[]; requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified"; part_serial?: string } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
 export interface ReceivablesRehearsal {
+  company_id: string;
   as_of: string;
   customer_id: string;
   invoices: { voucher: string; currency: string; due_date: string; billed: string; allocated_payments: string;
