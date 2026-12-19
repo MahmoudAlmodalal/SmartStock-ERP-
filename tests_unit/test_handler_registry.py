@@ -28,11 +28,21 @@ def fake_modules():
     commercial = types.SimpleNamespace(
         channel_sync_preview=lambda cfg, ch, rows: {
             "channel": ch, "rows": rows, "cfg": cfg})
-    return {
+    subscription = types.SimpleNamespace(
+        rebuild_subscription=lambda rows: ("subscription", rows),
+        entitlement_preview=lambda sub, today, active: {
+            "subscription": sub, "today": today, "active": active})
+    modules = {
         "reporting_wiring": reporting, "portal_wiring": portal,
         "localization_wiring": localization, "security_wiring": security,
         "migration_wiring": migration, "commercial_wiring": commercial,
+        "subscription_wiring": subscription,
     }
+    for module_name, function_name in registry.BODY_BINDINGS.values():
+        modules[module_name] = types.SimpleNamespace(**{
+            function_name: (lambda fn: lambda body: {"fn": fn, "body": body})(
+                function_name)})
+    return modules
 
 
 class HandlerRegistryTests(unittest.TestCase):
@@ -43,14 +53,49 @@ class HandlerRegistryTests(unittest.TestCase):
             importer=lambda name: self.modules[name])
 
     def test_binds_only_verified_endpoints(self):
-        self.assertEqual(set(self.handlers), set(registry.BINDINGS))
-        self.assertEqual(len(self.handlers), 6)
+        self.assertEqual(set(self.handlers),
+                         set(registry.BINDINGS) | set(registry.BODY_BINDINGS))
+        self.assertEqual(len(self.handlers), 21)
 
     def test_status_splits_catalogue(self):
         status = registry.registry_status()
-        self.assertEqual(status["bound_count"], 6)
+        self.assertEqual(status["bound_count"], 21)
+        self.assertEqual(status["unbound_count"], 0)
         self.assertEqual(status["bound_count"] + status["unbound_count"], 21)
         self.assertTrue(status["preview_only"])
+
+    def test_body_bindings_match_catalogue_modules(self):
+        from smartstock import api_wiring
+        catalogue = {e.name: e.module for e in api_wiring.ENDPOINTS}
+        for endpoint, (module_name, _fn) in registry.BODY_BINDINGS.items():
+            self.assertEqual(catalogue[endpoint], module_name)
+        for endpoint, (module_name, _r, _o) in registry.BINDINGS.items():
+            self.assertEqual(catalogue[endpoint], module_name)
+
+    def test_body_adapter_passes_payload_through(self):
+        out = self.handlers["catalog.price_preview"](
+            {"company_id": "c1", "sku": "ABC"})
+        self.assertEqual(out, {"fn": "resolve_catalog_price",
+                               "body": {"company_id": "c1", "sku": "ABC"}})
+
+    def test_body_adapter_refuses_grant_injection(self):
+        for key in ("config", "capabilities", "actor", "site_config"):
+            with self.assertRaises(registry.HandlerRegistryError):
+                self.handlers["approval.check"](
+                    {"company_id": "c1", key: {"evil": True}})
+
+    def test_body_adapter_refuses_empty_or_non_mapping(self):
+        for bad in ({}, [], "x", None):
+            with self.assertRaises(registry.HandlerRegistryError):
+                self.handlers["pos.checkout_preview"](bad)
+
+    def test_subscription_adapter_rebuilds_from_event_rows(self):
+        out = self.handlers["subscription.entitlement_preview"](
+            {"event_rows": [{"kind": "provisioned"}], "today": "2026-12-19",
+             "active_warehouses": 2})
+        self.assertEqual(out["subscription"],
+                         ("subscription", [{"kind": "provisioned"}]))
+        self.assertEqual(out["active"], 2)
 
     def test_reporting_adapter(self):
         out = self.handlers["reporting.report_preview"](
