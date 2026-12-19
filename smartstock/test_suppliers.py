@@ -240,8 +240,23 @@ class TestSuppliers(IntegrationTestCase):
         with patch.dict(frappe.conf, config):
             self.assertEqual(preview(earlier), before)
             self.assertEqual(code(self, lambda: preview(later)), "payables_cutoff_unverified",
-                             "Until supplier credits are supported the SmartStock view must not show a partial snapshot.")
+                             "The HTTP rehearsal must not show partial figures before the credit screen is ready.")
+            # Verify the public GET retains the original successful older shape.
+            # The reader-level refusal above avoids rolling back this fixture.
+            self.assertEqual(supplier_payables_rehearsal(COMPANY_A, internal, str(earlier)), before)
+
+            def internal_preview(cutoff):
+                return _supplier_payables_cutoff_preview(COMPANY_A, internal, str(cutoff), include_unused_credit_notes=True)
+
+            self.assertEqual(internal_preview(earlier), {**before, "unallocated_credit_notes": []})
+            shown = internal_preview(later)
+            credits = shown.pop("unallocated_credit_notes")
+            self.assertEqual(shown, after)
+            self.assertEqual([(row["voucher"], row["invoice"], row["currency"], money(row["unused"])) for row in credits],
+                             [(debit.name, first, currency, money(20))])
         print("PASS an unused supplier credit stays separate on native Accounts Payable and sends SmartStock to review",
+              flush=True)
+        print("PASS internal supplier credit verification links the exact original invoice and keeps both bills and advance unchanged",
               flush=True)
 
 

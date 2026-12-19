@@ -258,8 +258,8 @@ def _payables_cutoff_amount(row, field):
     return amount.copy_abs() if amount.is_zero() else amount
 
 
-def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of):
-    """Read-only rehearsal for submitted invoices and independent advances."""
+def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of, *, include_unused_credit_notes=False):
+    """Read-only rehearsal; unused supplier credits require an internal opt-in."""
     from smartstock.suppliers import SUPPLIER
 
     access = _payables_cutoff_access(company_id)
@@ -282,7 +282,7 @@ def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of):
         _, rows, *_ = execute({"company": access.erpnext_company, "party_type": "Supplier", "party": [native],
                                 "report_date": str(cutoff), "ageing_based_on": "Due Date", "age_as_on": "Report Date",
                                 "show_future_payments": 0, "in_party_currency": 1})
-    invoices, advances, seen = [], [], set()
+    invoices, advances, unused_credits, seen = [], [], [], set()
     for row in rows:
         if not row:
             continue
@@ -305,6 +305,19 @@ def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of):
             invoices.append({"voucher": voucher, "currency": currency, "due_date": str(due),
                              "billed": format(billed, "f"), "allocated_payments": format(paid, "f"),
                              "allocated_credits": format(credits, "f"), "outstanding": format(outstanding, "f")})
+        elif (include_unused_credit_notes and kind == "Purchase Invoice"
+              and billed == paid == 0 and credits > 0 and outstanding == -credits):
+            scoped_supplier = {**native_scope, "supplier": native, "currency": currency}
+            note = frappe.db.get_value(kind, {**scoped_supplier, "is_return": 1, "update_stock": 0,
+                                              "update_outstanding_for_self": 1},
+                                       ["return_against", "grand_total"], as_dict=True)
+            original = note.get("return_against") if note else None
+            if (not isinstance(original, str) or not original or original == voucher
+                    or _payables_cutoff_amount(note, "grand_total") != outstanding
+                    or not frappe.db.exists(kind, {**scoped_supplier, "name": original, "is_return": 0})):
+                raise _payables_cutoff_unverified()
+            unused_credits.append({"voucher": voucher, "invoice": original, "currency": currency,
+                                   "unused": format(-outstanding, "f")})
         elif kind == "Payment Entry" and billed == credits == 0 and paid > 0 and outstanding == -paid:
             if not frappe.db.exists(kind, {**native_scope, "party_type": "Supplier", "party": native, "payment_type": "Pay"}):
                 raise _payables_cutoff_unverified()
@@ -313,9 +326,12 @@ def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of):
             # No partial result when there is an unhandled credit or journal row.
             raise _payables_cutoff_unverified()
 
-    return {"company_id": access.company_id, "supplier_id": supplier_id, "as_of": str(cutoff),
-            "invoices": sorted(invoices, key=lambda row: (row["currency"], row["due_date"], row["voucher"])),
-            "unallocated_advances": sorted(advances, key=lambda row: (row["currency"], row["voucher"]))}
+    result = {"company_id": access.company_id, "supplier_id": supplier_id, "as_of": str(cutoff),
+              "invoices": sorted(invoices, key=lambda row: (row["currency"], row["due_date"], row["voucher"])),
+              "unallocated_advances": sorted(advances, key=lambda row: (row["currency"], row["voucher"]))}
+    if include_unused_credit_notes:
+        result["unallocated_credit_notes"] = sorted(unused_credits, key=lambda row: (row["currency"], row["voucher"]))
+    return result
 
 
 def audit(company_id, page=None, page_size=None):

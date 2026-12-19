@@ -182,6 +182,57 @@ class PayablesCutoffRehearsalTests(unittest.TestCase):
                                   "has_more": False, "suppliers": [{"supplier_id": self.supplier, "display_name": "Synthetic Supplier"}]})
         self.execute.assert_not_called()
 
+    def test_unused_supplier_credit_is_separate_and_internal_only(self):
+        credit = {"voucher_type": "Purchase Invoice", "voucher_no": "SYNTH-DEBIT", "party": self.vendor,
+                  "account_currency": "EUR", "invoiced": "0", "paid": "0", "credit_note": "20", "outstanding": "-20"}
+        baseline = self.read()
+        self.execute.return_value = ([], [self.invoice, self.advance, credit], None)
+        self.db.get_value.side_effect = lambda _kind, _filters, fields, **_args: (
+            {"return_against": "SYNTH-PINV", "grand_total": "-20"} if isinstance(fields, list)
+            else date(2026, 12, 12))
+        result = self.report._supplier_payables_cutoff_preview(
+            self.company, self.supplier, self.cutoff, include_unused_credit_notes=True)
+        self.assertEqual(result.pop("unallocated_credit_notes"), [
+            {"voucher": "SYNTH-DEBIT", "invoice": "SYNTH-PINV", "currency": "EUR", "unused": "20"},
+        ])
+        self.assertEqual(result, baseline)
+        _, filters, _ = self.db.get_value.call_args.args
+        self.assertEqual(filters, {"name": "SYNTH-DEBIT", "company": "Fixture ERPNext A", "docstatus": 1,
+                                   "posting_date": ["<=", self.cutoff], "supplier": self.vendor,
+                                   "currency": "EUR", "is_return": 1, "update_stock": 0,
+                                   "update_outstanding_for_self": 1})
+        self.db.exists.assert_any_call("Purchase Invoice", {
+            "name": "SYNTH-PINV", "company": "Fixture ERPNext A", "docstatus": 1,
+            "posting_date": ["<=", self.cutoff], "supplier": self.vendor, "currency": "EUR", "is_return": 0,
+        })
+        self.assert_code("payables_cutoff_unverified")
+
+    def test_unknown_original_partial_credit_and_mismatched_total_fail_closed(self):
+        from smartstock.access import AccessError
+
+        sample = {"voucher_type": "Purchase Invoice", "voucher_no": "SYNTH-DEBIT", "party": self.vendor,
+                  "account_currency": "EUR", "invoiced": "0", "paid": "0", "credit_note": "20", "outstanding": "-20"}
+
+        for change, note in (
+            ({}, None), ({}, {"return_against": "", "grand_total": "-20"}),
+            ({}, {"return_against": "SYNTH-DEBIT", "grand_total": "-20"}),
+            ({}, {"return_against": "OTHER-COMPANY-PINV", "grand_total": "-20"}),
+            ({}, {"return_against": "SYNTH-PINV", "grand_total": "-19"}),
+            ({"outstanding": "-10"}, {"return_against": "SYNTH-PINV", "grand_total": "-20"}),
+            ({"account_currency": "USD"}, {"return_against": "SYNTH-PINV", "grand_total": "-20"}),
+        ):
+            with self.subTest(change=change, note=note):
+                self.execute.return_value = ([], [self.invoice, {**sample, **change}], None)
+                self.db.get_value.side_effect = lambda _kind, _scope, fields, **_args: (
+                    note if isinstance(fields, list) else date(2026, 12, 12))
+                self.db.exists.side_effect = lambda kind, scope: (
+                    kind != "Purchase Invoice"
+                    or (scope.get("name") != "OTHER-COMPANY-PINV" and scope.get("currency") != "USD"))
+                with self.assertRaises(AccessError) as failure:
+                    self.report._supplier_payables_cutoff_preview(
+                        self.company, self.supplier, self.cutoff, include_unused_credit_notes=True)
+                self.assertEqual(failure.exception.code, "payables_cutoff_unverified")
+
     def test_invalid_supplier_mapping_never_opens_the_native_report(self):
         for invalid in (["not a profile"], {self.company: {"suppliers": [self.vendor]}}):
             with self.subTest(invalid=invalid):
