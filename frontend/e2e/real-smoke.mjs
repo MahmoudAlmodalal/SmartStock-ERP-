@@ -5964,15 +5964,17 @@ if (results.every(([, ok]) => ok)) {
       "exec", "-T", "backend", "bench", "--site", SITE, "execute", "smartstock.fixtures.configure_browser_receivables_rehearsal",
       "--args", JSON.stringify([mode]),
     ], { encoding: "utf8", timeout: 60000 });
+    let receivablesProof = "real: opted-in Finance reads exactly one authorized synthetic invoice through the receivables HTTPS route";
     try {
       const marker = "SMARTSTOCK_RECEIVABLES_HTTPS ";
       const seeded = configureReceivablesFixture("enable").split(/\r?\n/).find(line => line.startsWith(marker));
       assert.ok(seeded, "Expected a synthetic receivables invoice for the authorized HTTPS test");
       const sample = JSON.parse(seeded.slice(marker.length));
       const query = new URLSearchParams({ company_id: fixtureCompany, customer_id: sample.customer_id, as_of: sample.cutoff });
-      // Each evaluation awaits the real response before deciding whether to retry a stale config.
-      // Frappe caches the file configuration for up to 60s per web worker.
-      const expiry = Date.now() + 75000;
+      // Frappe caches site_config for 60s per web worker. One enabled request is not
+      // a readiness signal for the other workers that serve context and the panel.
+      await new Promise(resolve => setTimeout(resolve, 62000));
+      const expiry = Date.now() + 15000;
       let response;
       do {
         response = await finance.evaluate(async search => {
@@ -5993,7 +5995,8 @@ if (results.every(([, ok]) => ok)) {
       assert.deepEqual(snapshot.unallocated_credit_notes, []);
       assert.deepEqual(snapshot.invoices.map(row => [row.voucher, row.currency, Number(row.outstanding)]),
         [[sample.invoice, sample.currency, 80]]);
-      check("real: opted-in Finance reads exactly one authorized synthetic invoice through the receivables HTTPS route", true);
+      check(receivablesProof, true);
+      receivablesProof = "real: enabled Finance context advertises the rehearsal flag without carrying receivables data";
       const scopeFlag = await finance.evaluate(async company => {
         const response = await fetch(`/api/method/smartstock.api.v1.context?${new URLSearchParams({ company_id: company })}`, {
           headers: { Accept: "application/json" }, cache: "no-store",
@@ -6002,7 +6005,9 @@ if (results.every(([, ok]) => ok)) {
         return response.ok && data.message?.company_id === company && data.message.receivables_rehearsal === true
           && !("invoices" in data.message);
       }, fixtureCompany);
-      check("real: enabled Finance context advertises the rehearsal flag without carrying receivables data", scopeFlag);
+      assert.ok(scopeFlag, "The opted-in Finance context must expose only the rehearsal flag for the selected company.");
+      check(receivablesProof, true);
+      receivablesProof = "real: opted-in Finance panel shows the selected synthetic invoice at the site cutoff";
       await finance.reload();
       await finance.click('[data-test="nav-finance"]');
       const financeTrial = finance.locator('[data-test="finance-rehearsal"]');
@@ -6024,10 +6029,10 @@ if (results.every(([, ok]) => ok)) {
       assert.deepEqual(await invoiceAmounts(), [80, 0, 0, 80].map(value => [value, sample.currency]));
       assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-credit"]').count(), 0);
       assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-receipt"]').count(), 0);
-      check("real: opted-in Finance panel shows the selected synthetic invoice at the site cutoff", true);
+      check(receivablesProof, true);
     } catch (error) {
-      console.log("real receivables HTTPS fixture read failed:", String(error).slice(0, 350));
-      check("real: opted-in Finance reads exactly one authorized synthetic invoice through the receivables HTTPS route", false);
+      console.log("real receivables HTTPS fixture check failed:", String(error).slice(0, 350));
+      check(receivablesProof, false);
     } finally {
       configureReceivablesFixture("disable");
     }
