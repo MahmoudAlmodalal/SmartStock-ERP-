@@ -47,7 +47,10 @@ case "$1" in
             fi
             receivable=""
             [[ $3 == --kwargs ]]
-            if [[ $4 == '{"include_receivables": true}' && ${INCLUDE_RECEIVABLE_EVIDENCE:-1} == 1 ]]; then
+            # The pinned bench command expects a Python kwargs expression. Literal evaluation
+            # here checks that contract without executing arbitrary expressions in the harness.
+            include_receivables=$(python3 -c 'import ast,sys; value=ast.literal_eval(sys.argv[1])["include_receivables"]; assert isinstance(value, bool); print(int(value))' "$4")
+            if [[ $include_receivables == 1 && ${INCLUDE_RECEIVABLE_EVIDENCE:-1} == 1 ]]; then
                 printf -v receivable ',"receivable_evidence":{"invoice":{"count":1},"ledger":{"count":4,"sha256":"%s"},"preview_disabled":%s}' "$receivable_hash" "$preview_disabled"
             fi
             printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1},"native_payment_allocations":{"count":1,"sha256":"%s"}},"putaway_evidence":{"count":%s},"tracked_evidence":{"count":%s,"sha256":"%s"}%s}\\n' "$allocation_hash" "${PUTAWAY_ROWS:-1}" "${TRACKED_ROWS:-2}" "$linked_hash" "$receivable"

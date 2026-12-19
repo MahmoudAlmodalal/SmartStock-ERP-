@@ -29,8 +29,9 @@ cleanup() {
 }
 trap cleanup EXIT
 snapshot() {
-    local include_receivables=false
-    if [[ $require_receivables == 1 ]]; then include_receivables=true; fi
+    # bench execute reads --kwargs as a Python literal, not JSON.
+    local include_receivables=False
+    if [[ $require_receivables == 1 ]]; then include_receivables=True; fi
     bench --site "$1" execute smartstock.restore_fixture.snapshot --kwargs "{\"include_receivables\": $include_receivables}" > "$2" || {
         cat "$2" >&2
         return 1
