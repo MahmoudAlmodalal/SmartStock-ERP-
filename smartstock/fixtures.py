@@ -989,3 +989,72 @@ def verify_partial_bill_concurrent_confirmation(order_id: str):
         if balance != 6 or moves != 1:
             raise ValueError("Concurrent billing must not receive or move stock.")
         print("PASS concurrent reviewed partial billing commits one native invoice and exact retry without stock or payment", flush=True)
+
+
+def verify_partial_bill_same_reference_concurrent_retry(order_id: str):
+    """Prove two simultaneous confirmations of the same review share one native invoice."""
+    from concurrent.futures import ThreadPoolExecutor
+    from decimal import Decimal
+    from threading import Barrier
+    from unittest.mock import patch
+
+    from smartstock.supplier_partial_bills import (BROWSER_NATIVE_PREVIEW_SITE, preview_partial_bill_native_total_fixture,
+                                                     review_partial_bill_fixture)
+    from smartstock.suppliers import receive_supplier_order
+    from smartstock.test_invitations import acting_as
+
+    site = frappe.local.site
+    if site != BROWSER_NATIVE_PREVIEW_SITE or frappe.conf.get("allow_tests") is not True:
+        raise ValueError("Confirm only on the exact disposable site with tests enabled.")
+    scope = {"company_id": data.COMPANY_A, "order_id": order_id}
+    with patch.object(frappe, "in_test", True):
+        with acting_as(data.ADMINISTRATOR):
+            before = review_partial_bill_fixture(data.COMPANY_A, order_id)
+            if (sorted(row["amount"] for row in before["invoices"]) != ["22.00", "44.00"]
+                or [(row["received_quantity"], row["billed_quantity"], row["unbilled_quantity"])
+                    for row in before["receipt_lines"]] != [(6, 6, 0)]):
+                raise ValueError("First complete the distinct-reference race on the same dedicated fixture.")
+            delivered = receive_supplier_order({**scope, "location_id": data.LOCATION_A1_A01,
+                                                "reference": "SYNTHETIC-CONCURRENT-RETRY-RECEIPT"})
+            entry = delivered["receipt_stock_entry"]
+            lot, = frappe.get_doc("Stock Entry", entry).items
+            draft = {**scope, "reference": "SYNTHETIC-CONCURRENT-RETRY-BILL",
+                     "lines": [{"receipt_line_id": lot.name, "quantity": 2}]}
+            preview = preview_partial_bill_native_total_fixture(draft)
+            if (preview["receipt_subtotal"], preview["native_grand_total"]) != ("20.00", "22.00"):
+                raise ValueError("The later two units must preview EUR 22.00 in the same fixture.")
+            payload = {**draft, "amount": "22", "confirmation": preview["confirmation"]}
+        frappe.db.commit()
+        gate = Barrier(2)
+        sites_path = frappe.local.sites_path
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            work = [pool.submit(_confirm_partial_preview_worker, site, sites_path, payload, gate) for _ in range(2)]
+            results = [task.result(timeout=120) for task in work]
+        if any(not invoice or error for invoice, error in results):
+            raise ValueError("Both callers must see the successful same-reference native response.")
+        replies = [invoice for invoice, _ in results]
+        if len({reply["purchase_invoice"] for reply in replies}) != 1 or sorted(reply["replayed"] for reply in replies) != [False, True]:
+            raise ValueError("Expected exactly one initial bill and one recovered response for that same invoice.")
+        frappe.db.rollback()
+        with acting_as(data.ADMINISTRATOR):
+            after = review_partial_bill_fixture(data.COMPANY_A, order_id)
+        bills = {row["purchase_invoice"]: row for row in after["invoices"]}
+        new = bills.get(replies[0]["purchase_invoice"], {})
+        if (len(bills) != 3 or any(bills.get(row["purchase_invoice"]) != row for row in before["invoices"])
+            or (new.get("reference"), new.get("amount"), new.get("outstanding_amount")) != (draft["reference"], "22.00", "22.00")
+            or sorted((row["received_quantity"], row["billed_quantity"], row["unbilled_quantity"])
+                      for row in after["receipt_lines"]) != [(2, 2, 0), (6, 6, 0)]):
+            raise ValueError("Same-reference retry must not duplicate the invoice or receipt allocation.")
+        if frappe.db.exists("Payment Entry Reference", {"reference_doctype": "Purchase Invoice", "reference_name": ["in", list(bills)]}):
+            raise ValueError("The later bill must not create a payment.")
+        item = frappe.db.get_value("SmartStock Company Product", {"company": data.COMPANY_A,
+                                   "sku": "SYNTH-NATIVE-BILL-PREVIEW"}, "item")
+        warehouse = frappe.db.get_value("SmartStock Location", data.LOCATION_A1_A01, "erpnext_warehouse")
+        if not item or not warehouse:
+            raise ValueError("The exact disposable item and warehouse are required.")
+        balance = Decimal(str(frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty") or 0))
+        moves = frappe.db.count("Stock Ledger Entry", {"company": "Fixture Company A", "item_code": item,
+                                                        "warehouse": warehouse, "is_cancelled": 0})
+        if balance != 8 or moves != 2 or frappe.db.get_value("SmartStock Supplier Order", order_id, "status") != "received":
+            raise ValueError("The two supplier receipts must be the only source of eight units.")
+        print("PASS simultaneous exact partial bill retries share one native invoice with no payment or stock change", flush=True)
