@@ -4,16 +4,18 @@ Thin adapter over ``smartstock.http_wiring``: POST only, no guest
 access, preview-only.  Capabilities come from site config
 ``smartstock_preview_capabilities`` (mapping of user -> capability
 list); unconfigured users get none and are refused by the dispatch
-layer.  Handlers are registered by the host app at startup via
-``register_handler``; until then every endpoint answers
-``not_configured`` rather than guessing a binding.
+layer.  Verified per-slice bindings come from ``smartstock.handler_registry``
+(config read from site config per request, never from the payload);
+the host app may override any of them via ``register_handler``.
+Endpoints without a verified binding answer ``not_configured``
+rather than guessing one.
 """
 
 from __future__ import annotations
 
 import frappe
 
-from smartstock import http_wiring
+from smartstock import handler_registry, http_wiring
 
 _HANDLERS: dict = {}
 
@@ -38,7 +40,9 @@ def dispatch_preview():
         dict(request.headers),
         request.get_data(),
         session=_session,
-        handlers=dict(_HANDLERS),
+        handlers={**handler_registry.build_handlers(
+            config_provider=lambda: dict(frappe.conf)),
+            **_HANDLERS},
     )
     frappe.response["http_status_code"] = status
     return envelope
