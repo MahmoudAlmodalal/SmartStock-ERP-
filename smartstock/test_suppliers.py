@@ -199,6 +199,51 @@ class TestSuppliers(IntegrationTestCase):
         print("PASS dated native payables: original invoices 90 and 60 remain reproducible after a later 30 payment and a separate 15 advance",
               flush=True)
 
+        # A linked debit note can either reduce the original invoice or remain
+        # open in its own right. Rehearse the latter without altering stock.
+        from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+
+        with _as_erpnext():
+            later_before_credit = read(later)
+            debit = make_debit_note(first)
+            debit.update({"posting_date": later, "bill_date": later, "bill_no": f"SYNTH-DEBIT-{seed}",
+                          "due_date": later, "set_posting_time": 1, "update_stock": 0,
+                          "update_outstanding_for_self": 1, "ignore_pricing_rule": 1})
+            self.assertEqual((debit.return_against, debit.supplier, debit.is_return), (first, supplier.name, 1))
+            self.assertEqual(len(debit.items), 1)
+            debit.items[0].rate = debit.items[0].price_list_rate = 20
+            debit.flags.ignore_permissions = True
+            debit.insert()
+            debit.submit()
+            self.assertEqual((debit.docstatus, debit.update_stock, money(debit.grand_total)), (1, 0, money(-20)))
+            independent = read(later)
+            debit_row = independent.pop(("Purchase Invoice", debit.name), None)
+            self.assertIsNotNone(debit_row, "An independent debit note must remain a separate Accounts Payable voucher.")
+            self.assertEqual(debit_row, (money(0), money(0), money(20), money(-20)))
+            # With self-outstanding enabled, the exact supplier payable ledger
+            # points at the debit note itself, not the original bill.
+            ledger_rows = frappe.get_all("Payment Ledger Entry", filters={
+                "company": company, "party_type": "Supplier", "party": supplier.name,
+                "account": accounts.default_payable_account, "voucher_type": "Purchase Invoice",
+                "voucher_no": debit.name, "posting_date": later, "delinked": 0,
+            }, fields=["against_voucher_type", "against_voucher_no", "amount_in_account_currency"])
+            self.assertTrue(ledger_rows)
+            self.assertEqual({(row.against_voucher_type, row.against_voucher_no) for row in ledger_rows},
+                             {("Purchase Invoice", debit.name)})
+            self.assertEqual(abs(sum(money(row.amount_in_account_currency) for row in ledger_rows)), money(20))
+            self.assertEqual(independent, later_before_credit)
+            self.assertEqual(read(earlier), original)
+            print("Native independent supplier credit row [invoiced, paid, credit_note, outstanding]:",
+                  [str(value) for value in debit_row], flush=True)
+        self.assertEqual(tuple(frappe.db.count(doctype, {"company": company})
+                               for doctype in ("Stock Entry", "Stock Ledger Entry")), stock_before)
+        with patch.dict(frappe.conf, config):
+            self.assertEqual(preview(earlier), before)
+            self.assertEqual(code(self, lambda: preview(later)), "payables_cutoff_unverified",
+                             "Until supplier credits are supported the SmartStock view must not show a partial snapshot.")
+        print("PASS an unused supplier credit stays separate on native Accounts Payable and sends SmartStock to review",
+              flush=True)
+
 
 class TestSupplierOrders(IntegrationTestCase):
     def setUp(self):
