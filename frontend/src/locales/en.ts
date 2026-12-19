@@ -1028,6 +1028,7 @@ export default {
   reportPurchases: "Posted purchases and credits",
   reportNoPostings: "No postings in this period",
   reportStockValue: "Stock value",
+  reportAgeingDateChanged: "The ageing date changed. Download again for the selected date.",
   reportDownloadAgeing: "Download stock ageing at period end",
   reportLoadingSummary: "Loading operations summary…",
   reportRetrySummary: "Reload operations summary",

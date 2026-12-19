@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ApiErrorCode, type OperationsSummary } from "./api";
 import { dateFormat, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
@@ -18,6 +18,13 @@ const error = ref<ApiErrorCode | "loadFailed">();
 const summaryAccessError = ref<ApiErrorCode>();
 const busy = ref(false);
 let active = true;
+let ageingRevision = 0;
+const ageingPending = ref(false);
+const ageingCutoffChanged = ref(false);
+watch(end, () => {
+  ageingRevision++;
+  if (ageingPending.value) ageingCutoffChanged.value = true;
+}, { flush: "sync" });
 onBeforeUnmount(() => { active = false; });
 const card = "panel";
 const button = "action";
@@ -118,8 +125,20 @@ const downloadAgeing = () => run(async () => {
   const company = props.companyId;
   const cutoff = end.value;
   if (!cutoff || !summary.value || cutoff > summary.value.business_date) return;
-  const report = await api.stockAgeing(company, cutoff);
-  if (!active || props.companyId !== company) return;
+  const revision = ageingRevision;
+  ageingCutoffChanged.value = false;
+  ageingPending.value = true;
+  const current = () => active && props.companyId === company && ageingRevision === revision;
+  let report: Awaited<ReturnType<typeof api.stockAgeing>>;
+  try {
+    report = await api.stockAgeing(company, cutoff);
+  } catch (failure) {
+    if (current() || (active && props.companyId === company && deniedReport(failure))) throw failure;
+    return;
+  } finally {
+    ageingPending.value = false;
+  }
+  if (!current()) return;
   const url = URL.createObjectURL(new Blob(["\ufeff" + report.csv], { type: "text/csv" }));
   const link = document.createElement("a");
   link.href = url;
@@ -186,6 +205,9 @@ onMounted(() => {
           <button :class="button" :disabled="busy">{{ t("reportApplyPeriod") }}</button>
           <button type="button" :class="button" :disabled="busy || !end || end > summary.business_date" @click="downloadAgeing">{{ t("reportDownloadAgeing") }}</button>
         </form>
+        <p v-if="ageingCutoffChanged" class="subtle mt-2" role="status" data-test="reports-ageing-date-changed">
+          {{ t("reportAgeingDateChanged") }}
+        </p>
         <button class="action mt-3" :disabled="busy" @click="compare">{{ t("compare") }} · {{ t("priorPeriod") }}</button>
         <div v-if="previous" class="comparison mt-3">
           <p dir="ltr">{{ previousRange }}</p>

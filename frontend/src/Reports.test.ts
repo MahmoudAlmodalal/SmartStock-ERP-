@@ -110,6 +110,35 @@ describe("stock ageing report download", () => {
     expect(download()).toBeDefined();
   });
 
+  it.each(["response", "network error"] as const)("does not start or surface an outdated ageing download after a %s", async outcome => {
+    vi.spyOn(api, "backlog").mockResolvedValue([]);
+    let resolve!: (file: typeof report) => void;
+    let reject!: (failure: ApiError) => void;
+    const first = new Promise<typeof report>((ok, fail) => { resolve = ok; reject = fail; });
+    const request = vi.spyOn(api, "stockAgeing").mockReturnValueOnce(first)
+      .mockResolvedValue({ ...report, filename: "stock-ageing-2026-12-10.csv" });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await mount();
+    download().click();
+    expect(request).toHaveBeenCalledExactlyOnceWith("company-a", "2026-12-12");
+    const end = root.querySelectorAll<HTMLInputElement>('input[type="date"]')[1];
+    end.value = "2026-12-10";
+    end.dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(root.querySelector('[data-test="reports-ageing-date-changed"]')?.textContent).toContain(t("reportAgeingDateChanged"));
+    if (outcome === "response") resolve(report);
+    else reject(new ApiError("network", 0, "Old request failed"));
+    await flush();
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    download().click();
+    await flush();
+    expect(request).toHaveBeenLastCalledWith("company-a", "2026-12-10");
+    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe("stock-ageing-2026-12-10.csv");
+    expect(root.querySelector('[data-test="reports-ageing-date-changed"]')).toBeNull();
+  });
+
   it("uses the site date and month even when the browser still shows December", async () => {
     vi.setSystemTime(new Date("2026-12-31T22:30:00Z"));
     const summary = {

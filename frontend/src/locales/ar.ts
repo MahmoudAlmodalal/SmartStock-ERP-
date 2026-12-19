@@ -1030,6 +1030,7 @@ const ar: typeof en = {
   reportPurchases: "المشتريات والإشعارات الدائنة المرحلة",
   reportNoPostings: "لا توجد قيود في هذه الفترة",
   reportStockValue: "قيمة المخزون",
+  reportAgeingDateChanged: "تغيّر تاريخ تقرير عمر المخزون. نزّل التقرير مرة ثانية للتاريخ المحدد.",
   reportDownloadAgeing: "تنزيل أعمار المخزون في نهاية الفترة",
   reportLoadingSummary: "جارٍ تحميل ملخّص العمليات…",
   reportRetrySummary: "إعادة تحميل ملخّص العمليات",

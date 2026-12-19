@@ -1030,6 +1030,7 @@ const de: typeof en = {
   reportPurchases: "Gebuchte Einkäufe und Gutschriften",
   reportNoPostings: "Keine Buchungen im Zeitraum",
   reportStockValue: "Lagerwert",
+  reportAgeingDateChanged: "Das Bestandsalterungsdatum wurde geändert. Laden Sie den Bericht für das ausgewählte Datum erneut herunter.",
   reportDownloadAgeing: "Lageralter zum Stichtag herunterladen",
   reportLoadingSummary: "Betriebsübersicht wird geladen…",
   reportRetrySummary: "Betriebsübersicht erneut laden",
