@@ -139,14 +139,17 @@ class TestInvoice(IntegrationTestCase):
             def current_invoice_amounts(names):
                 return [money(frappe.db.get_value("Sales Invoice", name, "outstanding_amount")) for name in names]
 
-            def report(cutoff):
+            def report_rows(cutoff):
                 _, rows, *_ = execute({"company": company, "party_type": "Customer", "party": [customer],
                                         "report_date": cutoff, "ageing_based_on": "Due Date", "age_as_on": "Report Date",
                                         "show_future_payments": 0, "in_party_currency": 1})
-                relevant = [row for row in rows if row.get("voucher_type") == "Sales Invoice"
+                return rows
+
+            def report(cutoff):
+                relevant = [row for row in report_rows(cutoff) if row.get("voucher_type") == "Sales Invoice"
                             and row.get("voucher_no") in (a, b)]
-                self.assertEqual(len(relevant), len({row.voucher_no for row in relevant}))
                 self.assertTrue(all(row.party == customer and row.account_currency == currency for row in relevant))
+                self.assertEqual(len(relevant), len({row.voucher_no for row in relevant}))
                 return {row.voucher_no: (money(row.invoiced), money(row.paid), money(row.outstanding)) for row in relevant}
 
             with _as_erpnext():
@@ -155,10 +158,43 @@ class TestInvoice(IntegrationTestCase):
                 self.assertEqual(current_invoice_amounts([a, b]), [money(81), money(121)])
                 expected = {a: (money(231), money(150), money(81)), b: (money(121), money(0), money(121))}
                 self.assertEqual(report(day_one), expected)
+
+                advance = get_payment_entry("Sales Invoice", a, bank_account=cash, party_amount=25, reference_date=day_two)
+                advance.set("references", [])
+                advance.update({"posting_date": day_two, "reference_date": day_two,
+                                "reference_no": f"SYNTH-AGING-{seed}-ADV", "paid_amount": 25, "received_amount": 25})
+                advance.flags.ignore_permissions = True
+                advance.insert()
+                advance.submit()
+                self.assertEqual((advance.payment_type, money(advance.unallocated_amount), len(advance.references)),
+                                 ("Receive", money(25), 0))
+                self.assertEqual(current_invoice_amounts([a, b]), [money(81), money(121)])
+                self.assertEqual(report(day_two), expected)
+
+                def unapplied(cutoff):
+                    return [(row.voucher_no, row.party, row.account_currency, money(row.outstanding))
+                            for row in report_rows(cutoff) if row.get("voucher_type") == "Payment Entry"
+                            and row.get("voucher_no") == advance.name]
+
+                expected_advance = [(advance.name, customer, currency, money(-25))]
+                self.assertEqual(unapplied(day_one), [])
+                self.assertEqual(unapplied(day_two), expected_advance)
                 payment_b = pay(f"SYNTH-AGING-{seed}-2", day_two, [(a, 81), (b, 121)])
                 self.assertEqual(current_invoice_amounts([a, b]), [money(0), money(0)])
                 self.assertEqual(report(day_two), {})
                 self.assertEqual(report(day_one), expected)
+                self.assertEqual(unapplied(day_one), [])
+                self.assertEqual(unapplied(day_two), expected_advance)
+                advance_entries = frappe.get_all("Payment Ledger Entry", filters={
+                    "company": company, "party": customer, "party_type": "Customer", "account_type": "Receivable",
+                    "voucher_type": "Payment Entry", "voucher_no": advance.name, "delinked": 0,
+                }, fields=["against_voucher_type", "against_voucher_no", "posting_date",
+                           "account_currency", "amount_in_account_currency"])
+                self.assertEqual(
+                    [(row.against_voucher_type, row.against_voucher_no, str(row.posting_date), row.account_currency,
+                      money(row.amount_in_account_currency)) for row in advance_entries],
+                    [("Payment Entry", advance.name, str(day_two), currency, money(-25))],
+                )
                 entries = frappe.get_all("Payment Ledger Entry", filters={
                     "company": company, "party": customer, "party_type": "Customer", "account_type": "Receivable",
                     "voucher_type": "Payment Entry", "voucher_no": ["in", [payment_a, payment_b]],
@@ -172,6 +208,8 @@ class TestInvoice(IntegrationTestCase):
                 )
             self.assertEqual(ledger(), before_stock)
             print("PASS native dated customer receivables: 81 and 121 stay outstanding at day-one cutoff after later settlement",
+                  flush=True)
+            print("PASS native customer advance: unapplied 25 is a separate day-two entry without reducing either invoice",
                   flush=True)
 
     def test_only_a_dispatched_order_can_be_invoiced(self):

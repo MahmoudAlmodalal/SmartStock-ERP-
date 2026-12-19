@@ -43,6 +43,8 @@ Use only a disposable site and one synthetic customer, company and currency. Thi
 
 In the native report, select the fixture company and customer, use the invoice due date as the ageing basis, and leave future payments off. Compare each invoice and allocation by its native voucher. The second report may omit already settled invoices. Reopen the day-1 report after the second payment without changing its date. Do not calculate that earlier balance from today's Sales Invoice outstanding field.
 
+Also record a separate day-2 advance of 25 without allocating it. It must appear as a standalone customer credit on day 2, not in day 1, and must not change either invoice's outstanding balance. After both invoices settle, the advance remains unused.
+
 The disposable fixture test is `smartstock.test_invoice.TestInvoice.test_native_receivables_cutoff_survives_next_day_customer_payment`. Compare the eventual SmartStock report and export to the same dated test before operator acceptance. Customer refund, tax, destination matching and Finance sign-off are separate checks.
 
 ## Partial customer returns
