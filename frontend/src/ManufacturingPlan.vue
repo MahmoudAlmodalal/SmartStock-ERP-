@@ -36,9 +36,10 @@ const releaseQuantity = computed(() => {
 });
 const choices = ref<{ name: string; item_name: string }[]>([]);
 const scheduled = ref<Awaited<ReturnType<typeof api.scheduleBuild>> | null>(null);
-const releasedRefresh = ref<{ start: string; end: string; work: string } | null>(null);
+type ReleasedLookup = { start: string; end: string; work: string };
 type ScheduleRequest = Parameters<typeof api.scheduleBuild>[0];
-type PendingBuild = { request: ScheduleRequest; label: string };
+type PendingBuild = { request: ScheduleRequest; label: string; released?: ReleasedLookup };
+const releasedRefresh = ref<(ReleasedLookup & { build: PendingBuild }) | null>(null);
 const pending = ref<PendingBuild | null>(null);
 const settled = ref(false);
 const storageIssue = ref<"blocked" | "cleanup" | null>(null);
@@ -49,11 +50,27 @@ function readPending(): PendingBuild | null {
   if (value && (value.request?.company_id !== props.companyId || typeof value.request.operation_reference !== "string"
     || typeof value.request.bom !== "string" || typeof value.request.planned_start !== "string"
     || !Number.isInteger(value.request.quantity) || typeof value.label !== "string")) throw new Error("Invalid pending build.");
+  if (value?.released) {
+    const { start, end, work } = value.released;
+    const day = value.request.planned_start.slice(0, 10);
+    const days = (Date.parse(end) - Date.parse(start)) / 86400000;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) ||
+        !(days >= 0 && days <= 90) || day < start || day > end ||
+        typeof work !== "string" || !work.trim() || work.length > 140) throw new Error("Invalid released build.");
+  }
   return value;
 }
+function reopenReleased(build: PendingBuild, lookup: ReleasedLookup) {
+  start.value = lookup.start;
+  end.value = lookup.end;
+  releasedRefresh.value = { ...lookup, build };
+}
 onMounted(() => {
-  try { pending.value = readPending(); }
-  catch { storageIssue.value = "blocked"; }
+  try {
+    const saved = readPending();
+    if (saved?.released) reopenReleased(saved, saved.released);
+    else pending.value = saved;
+  } catch { storageIssue.value = "blocked"; }
 });
 
 async function run(action: () => Promise<void>) {
@@ -139,7 +156,8 @@ async function refreshReleased() {
   }
   displayed.value = { start: lookup.start, end: lookup.end, report: updated };
   selected.value = lookup.work;
-  releasedRefresh.value = null;
+  clearBuild(lookup.build);
+  if (storageIssue.value !== "cleanup") releasedRefresh.value = null;
 }
 const retryReleased = () => run(refreshReleased);
 
@@ -160,16 +178,29 @@ const sendBuild = (build: PendingBuild) => run(async () => {
   }
   scheduled.value = reply;
   settled.value = true;
-  if (!reply.work_order) restoreDraft(build);
-  clearBuild(build);
-  if (reply.work_order) {
-    arranging.value = false;
-    const day = build.request.planned_start.slice(0, 10);
-    const rangeDays = (Date.parse(end.value) - Date.parse(start.value)) / 86400000;
-    if (!(rangeDays >= 0 && rangeDays <= 90) || day < start.value || day > end.value) start.value = end.value = day;
-    releasedRefresh.value = { start: start.value, end: end.value, work: reply.work_order };
-    await refreshReleased();
+  if (!reply.work_order) {
+    restoreDraft(build);
+    clearBuild(build);
+    return;
   }
+  arranging.value = false;
+  const day = build.request.planned_start.slice(0, 10);
+  const rangeDays = (Date.parse(end.value) - Date.parse(start.value)) / 86400000;
+  const withinPeriod = rangeDays >= 0 && rangeDays <= 90 && day >= start.value && day <= end.value;
+  const lookup = { start: withinPeriod ? start.value : day, end: withinPeriod ? end.value : day, work: reply.work_order };
+  const acknowledged = { ...build, released: lookup };
+  try {
+    const original = readPending();
+    if (!original || original.request.operation_reference === build.request.operation_reference) {
+      sessionStorage.setItem(pendingKey, JSON.stringify(acknowledged));
+    }
+  } catch {
+    // If replacing the old draft fails, keep its exact reference for a safe replay after reload.
+    storageIssue.value = "cleanup";
+  }
+  pending.value = null;
+  reopenReleased(acknowledged, lookup);
+  await refreshReleased();
 });
 
 function schedule() {
@@ -245,7 +276,7 @@ function retryBuild() {
       <li v-for="shortage in scheduled.shortages" :key="shortage.item_code">{{ t("orderMissing") }} · {{ shortage.item_code }} × {{ shortage.missing }}</li>
     </ul>
     <div v-if="releasedRefresh" class="space-y-2" data-test="planning-release-readback">
-      <p role="status">{{ t("manufacturingPlanRefresh") }}</p>
+      <p role="status">{{ t("manufacturingPlanRefresh") }} <bdi v-if="!scheduled?.work_order">{{ releasedRefresh.work }}</bdi></p>
       <button type="button" :class="button" :disabled="busy" data-test="planning-reload-released" @click="retryReleased">{{ t("manufacturingReloadPlan") }}</button>
     </div>
     <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>

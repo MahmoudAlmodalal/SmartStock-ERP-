@@ -70,6 +70,40 @@ describe("manufacturing planning", () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it("restores an acknowledged work order after reload and retries only its saved readback", async () => {
+    vi.spyOn(api, "manufacturingBoms").mockResolvedValue({ boms: [{ name: "BOM-FIXTURE", item_name: "Synthetic assembly" }] });
+    const release = vi.spyOn(api, "scheduleBuild").mockResolvedValue({ work_order: work.work_order, status: "released", shortages: [] });
+    const read = vi.spyOn(api, "manufacturingOverview")
+      .mockRejectedValueOnce(new ApiError("server", 503, "Readback not available"))
+      .mockResolvedValueOnce(report);
+    app.mount(host);
+    field("schedule-open").click();
+    await flush();
+    set("bom", "BOM-FIXTURE", "change");
+    set("time", "2027-01-16T10:00");
+    field("time").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(field("release-readback")).not.toBeNull();
+    expect(host.textContent).toContain(work.work_order);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.length).toBe(1);
+    app.unmount();
+    app = createApp(Planning, { companyId: "company", userLogin: "fixture", businessDate: "2027-01-15", input: "", button: "" });
+    app.mount(host);
+    await flush();
+    expect(field("release-readback").textContent).toContain(work.work_order);
+    expect(field("pending")).toBeNull();
+    expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(true);
+    expect(read).toHaveBeenCalledTimes(1);
+    field("reload-released").click();
+    await flush();
+    expect(field("release-readback")).toBeNull();
+    expect(field("applied-period").textContent).toContain("2027-01-16 – 2027-01-16");
+    expect(read.mock.calls).toEqual([["company", "2027-01-16", "2027-01-16"], ["company", "2027-01-16", "2027-01-16"]]);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.length).toBe(0);
+  });
+
   it.each(["response", "failure"] as const)("ignores an old BOM search %s without resetting the next query", async outcome => {
     const prior = { name: "BOM-OLD", item_name: "Old assembly" };
     const next = { name: "BOM-NEXT", item_name: "Current assembly" };
