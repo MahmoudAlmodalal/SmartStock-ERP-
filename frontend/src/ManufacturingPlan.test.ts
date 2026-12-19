@@ -98,6 +98,38 @@ describe("manufacturing planning", () => {
     expect(release).not.toHaveBeenCalled();
   });
 
+  it("clears a previously selected BOM if access is lost, despite edits made during the read", async () => {
+    const item = { name: "BOM-FIXTURE", item_name: "Synthetic assembly" };
+    let deny!: (reason: ApiError) => void;
+    const pending = new Promise<Awaited<ReturnType<typeof api.manufacturingBoms>>>((_, reject) => { deny = reject; });
+    const search = vi.spyOn(api, "manufacturingBoms").mockResolvedValueOnce({ boms: [item] })
+      .mockReturnValueOnce(pending).mockResolvedValueOnce({ boms: [item] });
+    const release = vi.spyOn(api, "scheduleBuild");
+    app.mount(host);
+    field("schedule-open").click();
+    await flush();
+    set("bom", item.name, "change");
+    set("time", "2027-01-16T10:00");
+    await flush();
+    expect(field<HTMLButtonElement>("release").disabled).toBe(false);
+    set("bom-query", "old search");
+    field("bom-query").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    set("bom-query", "new search");
+    deny(new ApiError("permission_denied", 403, "No longer authorized"));
+    await flush();
+    expect(host.querySelector("[role=alert]")).not.toBeNull();
+    expect(field("bom").textContent).not.toContain(item.name);
+    expect(field<HTMLSelectElement>("bom").value).toBe("");
+    expect(field<HTMLButtonElement>("release").disabled).toBe(true);
+    field("time").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(release).not.toHaveBeenCalled();
+    field("bom-query").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(search).toHaveBeenLastCalledWith("company", "new search");
+    expect(field("bom").textContent).toContain(item.name);
+    expect(field<HTMLButtonElement>("release").disabled).toBe(true);
+  });
+
   it("labels the last verified period when reading a new range fails or the date fields change", async () => {
     let resolve!: (value: ManufacturingOverview) => void;
     const later = new Promise<ManufacturingOverview>(done => { resolve = done; });

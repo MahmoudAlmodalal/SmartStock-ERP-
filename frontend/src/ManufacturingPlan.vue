@@ -23,8 +23,10 @@ const arranging = ref(false);
 const search = ref("");
 const bomQuery = computed(() => search.value.trim());
 let bomSearchRevision = 0;
-watch([bomQuery, () => props.companyId], () => { bomSearchRevision++; }, { flush: "sync" });
-onBeforeUnmount(() => { bomSearchRevision++; });
+let bomAccessScope = 0;
+watch(bomQuery, () => { bomSearchRevision++; }, { flush: "sync" });
+watch(() => props.companyId, () => { bomSearchRevision++; bomAccessScope++; }, { flush: "sync" });
+onBeforeUnmount(() => { bomSearchRevision++; bomAccessScope++; });
 const bom = ref("");
 const planned = ref("");
 const quantity = ref("1");
@@ -75,6 +77,7 @@ const load = () => run(async () => {
 });
 const findBoms = () => run(async () => {
   const revision = ++bomSearchRevision;
+  const scope = bomAccessScope;
   const query = bomQuery.value;
   try {
     const result = await api.manufacturingBoms(props.companyId, query);
@@ -82,7 +85,14 @@ const findBoms = () => run(async () => {
     choices.value = result.boms;
     if (!choices.value.some((candidate) => candidate.name === bom.value)) bom.value = "";
   } catch (failure) {
-    if (revision === bomSearchRevision) throw failure;
+    if (scope !== bomAccessScope) return;
+    const denied = failure instanceof ApiError && ([401, 403].includes(failure.status) ||
+      ["authentication_required", "permission_denied", "company_inactive"].includes(failure.code));
+    if (denied) {
+      choices.value = [];
+      bom.value = "";
+    }
+    if (denied || revision === bomSearchRevision) throw failure;
   }
 });
 function toggleSchedule() {
@@ -227,7 +237,7 @@ function retryBuild() {
           <span v-if="releaseQuantity === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("manufacturingReleaseQuantity") }}</span>
         </label>
         <label>{{ t("manufacturingStart") }}<input v-model="planned" :class="input" type="datetime-local" required data-test="planning-time"></label>
-        <button :class="button" :disabled="busy || releaseQuantity === null" data-test="planning-release">{{ t("manufacturingRelease") }}</button>
+        <button :class="button" :disabled="busy || !bom || !planned || releaseQuantity === null" data-test="planning-release">{{ t("manufacturingRelease") }}</button>
       </form>
     </template>
     <p v-if="scheduled?.work_order" role="status">{{ t("manufacturingReleased") }} <span class="code">{{ scheduled.work_order }}</span></p>
