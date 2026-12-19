@@ -562,6 +562,11 @@ def _cogs_for_dispatch_scope(scope):
 
 def _stocked_split_dispatch_scope(company_id, order_id):
     """Verify the stock-unit sources of a fully dispatched fixture split, without reading cost."""
+    return _split_dispatch_sources(company_id, order_id)
+
+
+def _split_dispatch_sources(company_id, order_id, *, approved_return=None):
+    """Resolve full outbound provenance; a caller may pass one verified accepted return."""
     import json
 
     from smartstock.profitability import (ExpectedSalesOrderStockLine, PostedSplitDispatchLine,
@@ -580,9 +585,21 @@ def _stocked_split_dispatch_scope(company_id, order_id):
         return AccessError("split_cost_scope_unverified", 409, "The split delivery needs review before reading cost.")
 
     scope = {"company": access.company_id, "order": order_id}
-    if (order.status != "dispatched" or not order.sales_order or order.delivery_note or order.delivery_return
-            or frappe.db.exists(SHIPMENT_RETURN, scope)):
+    if order.status != "dispatched" or not order.sales_order or order.delivery_note or order.delivery_return:
         raise unverified()
+    if approved_return is None:
+        if frappe.db.exists(SHIPMENT_RETURN, scope):
+            raise unverified()
+        allowed_return = allowed_original = None
+    else:
+        if (approved_return["company_id"], approved_return["native_company"], approved_return["order_id"]) != (
+            access.company_id, access.erpnext_company, order_id
+        ):
+            raise unverified()
+        ((allowed_return, allowed_original),) = approved_return["return_to_original"].items()
+        registered = frappe.get_all(SHIPMENT_RETURN, scope, pluck="name", limit_page_length=2)
+        if registered != [approved_return["return_id"]]:
+            raise unverified()
     raw = frappe.get_all(SHIPMENT, scope, ["name", "company", "order", "status", "delivery_note",
                          "partial_return_id", "delivery_return", "request_json"],
                          order_by="creation asc, name asc", limit_page_length=51)
@@ -590,8 +607,13 @@ def _stocked_split_dispatch_scope(company_id, order_id):
         raise unverified()
     registered = []
     for shipment in raw:
-        if (shipment.status != "dispatched" or not shipment.delivery_note
-                or shipment.partial_return_id or shipment.delivery_return):
+        if not shipment.delivery_note:
+            raise unverified()
+        if shipment.delivery_note == allowed_original:
+            if (shipment.status not in ("partially_returned", "returned")
+                    or shipment.partial_return_id != approved_return["return_id"] or shipment.delivery_return != allowed_return):
+                raise unverified()
+        elif shipment.status != "dispatched" or shipment.partial_return_id or shipment.delivery_return:
             raise unverified()
         try:
             saved = json.loads(shipment.request_json)
@@ -605,7 +627,7 @@ def _stocked_split_dispatch_scope(company_id, order_id):
         registered.append(RegisteredSplitDispatch(shipment.company, shipment.order, shipment.name, shipment.delivery_note,
                                                    tuple((row["item_code"], str(row["quantity"])) for row in lines)))
     ids = sorted({record.voucher for record in registered})
-    if len(ids) != len(registered):
+    if len(ids) != len(registered) or (allowed_original is not None and allowed_original not in ids):
         raise unverified()
     company = access.erpnext_company
     currency = frappe.db.get_value("Company", company, "default_currency")
@@ -620,10 +642,16 @@ def _stocked_split_dispatch_scope(company_id, order_id):
                           pluck="name", limit_page_length=51)
     if sorted(notes) != ids:
         raise unverified()
-    if (frappe.db.exists("Delivery Note", {"company": company, "return_against": ["in", ids],
-                                           "docstatus": 1, "is_return": 1})
+    native_returns = {"company": company, "return_against": ["in", ids], "docstatus": 1, "is_return": 1}
+    if allowed_return is not None:
+        if not frappe.db.exists("Delivery Note", {**native_returns, "name": allowed_return, "return_against": allowed_original}):
+            raise unverified()
+        native_returns["name"] = ["!=", allowed_return]
+    # An exact accepted return is expected, but never counted as an outbound note.
+    other_delivery_filters = ["not in", [*ids, allowed_return]] if allowed_return else ["not in", ids]
+    if (frappe.db.exists("Delivery Note", native_returns)
             or frappe.db.exists("Packed Item", {"parenttype": "Delivery Note", "parent": ["in", ids]})
-            or frappe.db.exists("Delivery Note Item", {"parenttype": "Delivery Note", "parent": ["not in", ids],
+            or frappe.db.exists("Delivery Note Item", {"parenttype": "Delivery Note", "parent": other_delivery_filters,
                                                        "docstatus": 1, "against_sales_order": order.sales_order})):
         raise unverified()
 
@@ -670,9 +698,12 @@ def _stocked_split_dispatch_scope(company_id, order_id):
 
 def _stocked_split_dispatch_cogs(company_id, order_id):
     """Reconcile each verified outbound fixture voucher, never a partial total."""
+    return _cogs_for_split_sources(_stocked_split_dispatch_scope(company_id, order_id))
+
+
+def _cogs_for_split_sources(scope):
     from decimal import localcontext
 
-    scope = _stocked_split_dispatch_scope(company_id, order_id)
     deliveries = scope["deliveries"]
     if len(deliveries) > 10:
         raise AccessError("split_cogs_scope_unverified", 409, "Too many deliveries for this exact rehearsal.")
@@ -847,11 +878,14 @@ def _restocked_installment_sources(company_id, order_id, return_id):
 
 def _restocked_installment_cogs(company_id, order_id, return_id):
     """Read actual returned cost from two native ledgers, not from the price credit or transfer."""
+    return _cogs_for_return_sources(_restocked_installment_sources(company_id, order_id, return_id))
+
+
+def _cogs_for_return_sources(scope):
     from decimal import localcontext
 
     from smartstock.profitability import PostedDispatchGLRow, match_restocked_return_cogs
 
-    scope = _restocked_installment_sources(company_id, order_id, return_id)
     ((voucher, original),) = scope["return_to_original"].items()
     company, currency = scope["native_company"], scope["currency"]
     result = {key: scope[key] for key in ("company_id", "order_id", "currency", "return_id")}
@@ -923,7 +957,7 @@ def _restocked_installment_cogs(company_id, order_id, return_id):
                             order_by="name asc", limit_page_length=401)
     try:
         projected = match_restocked_return_cogs(
-            company, order_id, currency, original, voucher, stock_value_difference=format(inbound, "f"),
+            company, scope["order_id"], currency, original, voucher, stock_value_difference=format(inbound, "f"),
             expense_accounts=sorted(expense_accounts), inventory_accounts=sorted(inventory_accounts),
             entries=[PostedDispatchGLRow(row.name, row.company, row.voucher_no, row.account, row.account_currency,
                                          format(amount(row.debit), "f"), format(amount(row.credit), "f")) for row in ledger],
@@ -931,6 +965,30 @@ def _restocked_installment_cogs(company_id, order_id, return_id):
     except (InvalidOperation, ValueError) as error:
         raise unverified() from error
     return {**result, **projected}
+
+
+def _stocked_split_net_cogs(company_id, order_id, return_id):
+    """Reconcile one fully delivered fixture order with one exact approved restock."""
+    from decimal import localcontext
+
+    accepted = _restocked_installment_sources(company_id, order_id, return_id)
+    split = _split_dispatch_sources(company_id, order_id, approved_return=accepted)
+    if split["currency"] != accepted["currency"]:
+        raise AccessError("split_net_cost_unverified", 409, "The original order and return use different currencies.")
+    shipped, returned = _cogs_for_split_sources(split), _cogs_for_return_sources(accepted)
+    ((return_voucher, original),) = accepted["return_to_original"].items()
+    public = {key: split[key] for key in ("company_id", "order_id", "currency")}
+    missing = tuple(sorted(set(shipped["missing_vouchers"]) | set(returned["missing_vouchers"])))
+    if missing:
+        return {**public, "shipped_cogs": None, "returned_cogs": None, "net_cogs": None, "missing_vouchers": missing}
+    with localcontext() as ctx:
+        ctx.prec = 80
+        gross = Decimal(shipped["shipped_cogs"])
+        credit = Decimal(returned["returned_cogs"])
+        if credit > Decimal(shipped["shipped_cogs_by_delivery"][original]):
+            raise AccessError("split_net_cost_unverified", 409, "Review returned valuation against its original delivery.")
+        return {**public, "shipped_cogs": format(gross, "f"), "returned_cogs": format(credit, "f"),
+                "net_cogs": format(gross - credit, "f"), "return_voucher": return_voucher, "missing_vouchers": ()}
 
 
 def audit(company_id, page=None, page_size=None):

@@ -424,7 +424,7 @@ class TestInvoice(IntegrationTestCase):
         import re
 
         from erpnext.selling.doctype.sales_order import sales_order
-        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _restocked_installment_cogs
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _restocked_installment_cogs, _stocked_split_net_cogs
         from smartstock.restore_fixture import FIXTURE_SITE
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
@@ -475,6 +475,20 @@ class TestInvoice(IntegrationTestCase):
                     exact = read()
                     self.assertEqual((exact["delivery_return"], Decimal(exact["returned_cogs"]), exact["missing_vouchers"]),
                                      (raw["delivery_return"], Decimal("10"), ()))
+                together = _stocked_split_net_cogs(COMPANY_A, order, raw["return_id"])
+                self.assertEqual((Decimal(together["shipped_cogs"]), Decimal(together["returned_cogs"]),
+                                  Decimal(together["net_cogs"]), together["missing_vouchers"]),
+                                 (Decimal("30"), Decimal("10"), Decimal("20"), ()))
+
+                def omit_return_gl(kind, *args, **kwargs):
+                    if kind == "GL Entry" and args[0]["voucher_no"] == raw["delivery_return"]:
+                        return []
+                    return real(kind, *args, **kwargs)
+
+                with patch.object(frappe, "get_all", side_effect=omit_return_gl):
+                    incomplete = _stocked_split_net_cogs(COMPANY_A, order, raw["return_id"])
+                    self.assertEqual((incomplete["shipped_cogs"], incomplete["returned_cogs"], incomplete["net_cogs"],
+                                      incomplete["missing_vouchers"]), (None, None, None, (raw["delivery_return"],)))
                 def omit_gl(kind, *args, **kwargs):
                     return [] if kind == "GL Entry" else real(kind, *args, **kwargs)
                 with patch.object(frappe, "get_all", side_effect=omit_gl):
@@ -483,6 +497,7 @@ class TestInvoice(IntegrationTestCase):
                     self.assertEqual(unknown["missing_vouchers"], (raw["delivery_return"],))
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
         print("PASS native accepted return reverses 10 COGS from its own posted ledgers, not its restock or price credit", flush=True)
+        print("PASS native split order nets 30 outbound and 10 returned to 20, withholding all totals when return GL is missing", flush=True)
 
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
         """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
