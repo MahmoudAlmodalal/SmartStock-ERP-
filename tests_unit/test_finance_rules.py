@@ -588,3 +588,45 @@ class RestockedReturnSourceScopeTests(unittest.TestCase):
                        restock_rows=[self.stock, second_move, third_move])
         with self.assertRaises(ValueError):
             self.match(returns=[self.registered, replace(second, restock_entry="RESTOCK-X")])
+
+class RestockedReturnCOGSProjectionTests(unittest.TestCase):
+    def setUp(self):
+        from smartstock.profitability import PostedDispatchGLRow
+
+        self.expense = PostedDispatchGLRow("GL-A", "ERP", "RET", "COST", "EUR", "0.00", "60.00")
+        self.inventory = PostedDispatchGLRow("GL-B", "ERP", "RET", "STOCK", "EUR", "60.00", "0.00")
+
+    def match(self, **changes):
+        from smartstock.profitability import match_restocked_return_cogs
+
+        defaults = {"stock_value_difference":"60.00", "expense_accounts":["COST"],
+                    "inventory_accounts":["STOCK"], "entries":[self.expense, self.inventory]}
+        return match_restocked_return_cogs("ERP", "ORDER", "EUR", "DN", "RET", **{**defaults, **changes})
+
+    def test_exact_inbound_stock_equals_posted_inventory_debit_and_cost_credit(self):
+        self.assertEqual(self.match(), {"returned_cogs":"60.00", "missing_vouchers":()})
+
+    def test_zero_or_a_partial_ledger_is_not_evidence_of_a_known_amount(self):
+        missing = {"returned_cogs":None, "missing_vouchers":("RET",)}
+        self.assertEqual(self.match(stock_value_difference=None), missing)
+        self.assertEqual(self.match(stock_value_difference="0", entries=[]), missing)
+        self.assertEqual(self.match(entries=[self.inventory]), missing)
+
+    def test_does_not_count_restock_transfer_financial_credit_or_other_company_rows(self):
+        from dataclasses import replace
+
+        for change in ({"voucher":"RESTOCK"}, {"voucher":"CREDIT-NOTE"}, {"company":"OTHER"}, {"currency":"USD"},
+                       {"identity":self.inventory.identity}, {"account":"CARRIER"}, {"debit":"60", "credit":"0"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.match(entries=[replace(self.expense, **change), self.inventory])
+
+    def test_differences_or_wrong_movement_direction_fail_closed(self):
+        from dataclasses import replace
+
+        for wrong in ("59.99", "60.01", "-60"):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                self.match(stock_value_difference=wrong)
+        with self.assertRaises(ValueError):
+            self.match(entries=[self.expense, replace(self.inventory, debit="59")])
+        with self.assertRaises(ValueError):
+            self.match(inventory_accounts=["COST"])

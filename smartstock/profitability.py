@@ -486,3 +486,60 @@ def match_restocked_return_scope(company, native_company, order, *, dispatches, 
     if any(qty for contents in (expected, expected_restock) for quantities in contents.values() for qty in quantities.values()):
         raise ValueError("One or more approved physical returns or restock movements are missing or incomplete.")
     return {voucher: record.original_voucher for voucher, record in sorted(by_return.items())}
+
+
+def match_restocked_return_cogs(company, order, currency, original_voucher, return_voucher, *,
+                                stock_value_difference, expense_accounts, inventory_accounts, entries):
+    """Reconcile one accepted physical return, excluding the later restock transfer.
+
+    The caller must verify the return, its restock and native accounts before
+    reading the submitted return Delivery Note's own Stock Ledger and GL.
+    Price-only credits, carrier credits and settlement do not belong here.
+    """
+    identifiers = (company, order, original_voucher, return_voucher)
+    if (any(not isinstance(value, str) or not value for value in identifiers)
+            or original_voucher == return_voucher or not isinstance(currency, str)
+            or re.fullmatch(r"[A-Z]{3}", currency) is None
+            or not isinstance(entries, (list, tuple)) or len(entries) > 400):
+        raise ValueError("An exact bounded physical return ledger scope is required.")
+
+    def names(values):
+        if (not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 100
+                or any(not isinstance(value, str) or not value for value in values) or len(set(values)) != len(values)):
+            raise ValueError("Distinct eligible return accounts are required.")
+        return set(values)
+
+    credits, debits = names(expense_accounts), names(inventory_accounts)
+    if credits & debits:
+        raise ValueError("The return must separate inventory from expense.")
+    stock = None if stock_value_difference is None else _signed_amount(stock_value_difference)
+    if stock is not None and stock < 0:
+        raise ValueError("A physical return must increase stock value, not issue stock.")
+
+    seen, covered = set(), set()
+    with localcontext() as ctx:
+        ctx.prec = 80
+        expense_credit = inventory_debit = Decimal(0)
+        account_scope = credits | debits
+        for row in entries:
+            if (not isinstance(row, PostedDispatchGLRow)
+                    or (row.company, row.voucher, row.currency) != (company, return_voucher, currency)
+                    or not isinstance(row.identity, str) or not row.identity or row.identity in seen
+                    or not isinstance(row.account, str) or row.account not in account_scope):
+                raise ValueError("A posted GL row is not from the exact physical return and accounts.")
+            seen.add(row.identity)
+            covered.add(row.account)
+            debit, credit = _amount(row.debit), _amount(row.credit)
+            if row.account in credits:
+                if debit != 0 or credit <= 0:
+                    raise ValueError("The returned cost must credit the verified COGS account.")
+                expense_credit += credit
+            else:
+                if debit <= 0 or credit != 0:
+                    raise ValueError("The physical return must debit the verified inventory account.")
+                inventory_debit += debit
+        if stock is None or covered != account_scope:
+            return {"returned_cogs": None, "missing_vouchers": (return_voucher,)}
+        if expense_credit != inventory_debit or expense_credit != stock:
+            raise ValueError("Posted return cost and inbound inventory value do not match.")
+        return {"returned_cogs": format(expense_credit, "f"), "missing_vouchers": ()}
