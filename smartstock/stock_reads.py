@@ -25,6 +25,11 @@ def movement_timestamp(posted, zone):
     return posted.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def movement_site_timestamp(posted, zone):
+    """Keep the ERPNext site's calendar day and the applicable UTC offset."""
+    return (posted.replace(tzinfo=zone) if posted.tzinfo is None else posted.astimezone(zone)).isoformat(timespec="seconds")
+
+
 def _require(company_id: str, capability: str):
     company = require_company_access(company_id)
     if capability not in company.capabilities:
@@ -524,6 +529,7 @@ def list_movements(
             {
                 "movement_id": r.name,
                 "posted_at": movement_timestamp(r.posting_datetime, zone),
+                "posted_at_site": movement_site_timestamp(r.posting_datetime, zone),
                 "type": "receipt" if receipt else "other",
                 "operation_ref": receipt.operation_ref if receipt else None,
                 "actor": receipt.actor if receipt else None,

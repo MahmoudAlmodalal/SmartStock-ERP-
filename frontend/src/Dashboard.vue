@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ArrowUpRight, Boxes, Layers, PackageCheck, ShoppingBag, Truck, LockKeyhole, Wallet, Receipt, Clock } from "@lucide/vue";
 import { api, type OperationsSummary, type ShelfTotals, type ReorderRule, type Movement } from "./api";
-import { t, numberFormat, dateFormat, movementQuantityFormat } from "./i18n";
+import { t, numberFormat, movementQuantityFormat, movementTimeLabel } from "./i18n";
 import { icons, label } from "./navigation";
 import { formatRoute, type View } from "./route";
 
@@ -246,7 +246,7 @@ async function persist(shared=false) {
                 <span v-else class="subtle">{{ m.warehouse_name }}<template v-if="m.warehouse_name && m.location_code"> · </template><bdi v-if="m.location_code">{{ m.location_code }}</bdi></span>
               </template>
             </span>
-            <span class="subtle"><template v-if="m.actor">{{ m.actor }} · </template><bdi>{{ dateFormat.format(new Date(m.posted_at)) }}</bdi></span>
+            <span class="subtle"><template v-if="m.actor">{{ m.actor }} · </template><bdi><time :datetime="m.posted_at">{{ movementTimeLabel(m.posted_at, m.posted_at_site) }}</time></bdi></span>
             <b class="num"><bdi>{{ movementQuantityFormat.format(Number(m.quantity)) }} {{ m.unit }}</bdi></b>
           </div>
         </template>

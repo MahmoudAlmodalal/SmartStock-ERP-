@@ -51,3 +51,8 @@ export const movementQuantityFormat = computed(() => new Intl.NumberFormat(local
 export const dateFormat = computed(
   () => new Intl.DateTimeFormat(locale.value, { dateStyle: "short", timeStyle: "short", timeZone: "UTC" }),
 );
+
+export function movementTimeLabel(utc: string, site?: string) {
+  const parts = site?.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}):\d{2}([+-]\d{2}:\d{2})$/);
+  return parts ? `${parts[1]} ${parts[2]} ${parts[3]}` : dateFormat.value.format(new Date(utc)) + " UTC";
+}

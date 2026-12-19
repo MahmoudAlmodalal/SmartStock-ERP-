@@ -27,7 +27,8 @@ describe("dashboard recent stock movements", () => {
     vi.spyOn(api, "shelfContents").mockRejectedValue(new Error("Not relevant to movement rows"));
     vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
     const movements = ref<Movement[]>(Array.from({ length: 6 }, (_, i) => ({
-      movement_id: String(i), posted_at: "2027-01-01T10:00:00Z", type: "receipt", operation_ref: null,
+      movement_id: String(i), posted_at: "2026-12-31T22:30:00Z",
+      posted_at_site: i === 0 ? "2027-01-01T00:30:00+02:00" : undefined, type: "receipt", operation_ref: null,
       actor: "Fixture operator", product_id: "private-product-id", sku: "RAM-" + i,
       warehouse_id: "private-warehouse-id", warehouse_name: i === 0 ? "North Receiving" : "South Receiving",
       location_id: "private-location-id", location_code: "A-01", unit: "kg", quantity: i === 0 ? "0.000125" : "-2",
@@ -46,6 +47,9 @@ describe("dashboard recent stock movements", () => {
     expect(cards()).toHaveLength(5);
     expect(cards()[0].textContent).toContain("RAM-0");
     expect(cards()[0].textContent).toContain("North Receiving · A-01");
+    expect(cards()[0].querySelector("time")?.textContent).toBe("2027-01-01 00:30 +02:00");
+    expect(cards()[0].querySelector("time")?.getAttribute("datetime")).toBe("2026-12-31T22:30:00Z");
+    expect(cards()[1].querySelector("time")?.textContent).toMatch(/ UTC$/);
     expect(cards()[0].textContent).toContain(movementQuantityFormat.value.format(0.000125) + " kg");
     expect(cards()[1].textContent).toContain("South Receiving · A-01");
     expect(cards()[1].textContent).toContain(movementQuantityFormat.value.format(-2) + " kg");

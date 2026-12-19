@@ -4,7 +4,7 @@ import {
   api, ApiError, type Balance, type Context, type Location, type Movement,
   type Product, type ReceiptRequest, type ReceiptResult,
 } from "./api";
-import { applyLocale, dateFormat, LOCALES, locale, movementQuantityFormat, numberFormat, t, type Locale } from "./i18n";
+import { applyLocale, dateFormat, LOCALES, locale, movementQuantityFormat, movementTimeLabel, numberFormat, t, type Locale } from "./i18n";
 import Delivery from "./Delivery.vue";
 import AssignedPickPreview from "./AssignedPickPreview.vue";
 import Inbox from "./Inbox.vue";
@@ -972,7 +972,7 @@ const input = "field";
 const button = "action";
 const movementColumns=computed(()=>[
   {id:"sku",title:t("colSku"),value:(m:Movement)=>m.sku || "–"},
-  {id:"time",title:t("colWhen"),value:(m:Movement)=>m.posted_at,display:(m:Movement)=>when(m.posted_at)},
+  {id:"time",title:t("colWhen"),value:(m:Movement)=>m.posted_at,display:(m:Movement)=>movementTimeLabel(m.posted_at,m.posted_at_site)},
   {id:"shelf",title:t("colShelf"),value:(m:Movement)=>{
     const location = shelfName(m.location_id);
     return [m.warehouse_name || location.warehouse, m.location_code || location.code].filter(Boolean).join(" · ");

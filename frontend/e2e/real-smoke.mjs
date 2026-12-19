@@ -450,6 +450,13 @@ await shot("real-receipt-done");
     check("real: Dashboard recent movement shows the ERPNext SKU, warehouse, shelf and signed quantity",
       text.includes(nativeMovement.warehouse_name) && text.includes(nativeMovement.location_code) &&
       text.includes(quantity + " " + nativeMovement.unit));
+    const localDate = nativeMovement.posted_at_site;
+    assert.match(localDate, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    assert.equal(Date.parse(localDate), Date.parse(nativeMovement.posted_at));
+    const renderedTime = display.locator("time");
+    check("real: Dashboard stock movement keeps the ERPNext site clock and the original UTC instant",
+      (await renderedTime.getAttribute("datetime")) === nativeMovement.posted_at &&
+      (await renderedTime.innerText()) === localDate.slice(0, 16).replace("T", " ") + " " + localDate.slice(-6));
     const [shelfRead] = await Promise.all([
       movementDashboard.waitForResponse(response => {
         const url = new URL(response.url());

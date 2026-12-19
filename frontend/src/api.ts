@@ -504,7 +504,7 @@ export interface ShelfContents {
   page: number; page_size: number; total: number;
 }
 export interface Movement {
-  movement_id: string; posted_at: string; type: string; operation_ref: string | null;
+  movement_id: string; posted_at: string; posted_at_site?: string; type: string; operation_ref: string | null;
   actor: string | null; product_id: string; sku?: string; warehouse_id: string; warehouse_name?: string;
   location_id: string; location_code?: string; unit: string; quantity: string;
 }
