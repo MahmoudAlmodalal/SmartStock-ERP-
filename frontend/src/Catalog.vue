@@ -195,8 +195,8 @@ async function previewPartialNativeBill(order: SupplierOrder) {
       lines: [...selected].map(([receipt_line_id, row]) => ({ receipt_line_id, quantity: row.quantity })) });
     if (!current()) return;
     if (data.order_id !== order.order_id || data.currency !== evidence.currency || data.posted !== false ||
-        !validPartialMoney(data.receipt_subtotal) || !validPartialMoney(data.native_grand_total) ||
-        !Array.isArray(data.lines) || data.lines.length !== selected.size ||
+        typeof data.native_grand_total !== "string" || !/^[0-9]{1,28}[.][0-9]{2}$/.test(data.native_grand_total) ||
+        !Array.isArray(data.lines) || data.lines.length !== selected.size || !previewTotalsMatch(data.lines, data.receipt_subtotal) ||
         new Set(data.lines.map(line => line.receipt_line_id)).size !== selected.size ||
         data.lines.some(line => {
           const expected = selected.get(line.receipt_line_id);

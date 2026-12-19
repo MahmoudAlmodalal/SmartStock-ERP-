@@ -290,6 +290,8 @@ describe("catalog product editor", () => {
     const preview = vi.spyOn(api, "previewPartialSupplierBill")
       .mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }))
       .mockResolvedValueOnce({ ...data, lines: [{ ...data.lines[0], stock_entry: "ANOTHER-RECEIPT" }] })
+      .mockResolvedValueOnce({ ...data, receipt_subtotal: "20.01" })
+      .mockResolvedValueOnce({ ...data, lines: [{ ...data.lines[0], subtotal: "19.99" }] })
       .mockResolvedValueOnce(data)
       .mockRejectedValue(new ApiError("unknown", 409, "Receive history changed"));
     const pay = vi.spyOn(api, "recordSupplierPayment");
@@ -321,9 +323,11 @@ describe("catalog product editor", () => {
     deliver(data);
     await flush();
     expect(root.querySelector('[data-test="partial-bill-native-result"]')).toBeNull();
-    click("partial-bill-native-preview");
-    await flush();
-    expect(root.querySelector('[data-test="partial-bill-native-result"]')).toBeNull();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      click("partial-bill-native-preview");
+      await flush();
+      expect(root.querySelector('[data-test="partial-bill-native-result"]')).toBeNull();
+    }
     click("partial-bill-native-preview");
     await flush();
     const result = root.querySelector('[data-test="partial-bill-native-result"]')!;
@@ -346,7 +350,7 @@ describe("catalog product editor", () => {
     click("partial-bill-review-refresh");
     await flush();
     expect(read).toHaveBeenCalledTimes(2);
-    expect(preview).toHaveBeenCalledTimes(4);
+    expect(preview).toHaveBeenCalledTimes(6);
     expect(root.querySelector<HTMLInputElement>('[data-test="partial-bill-native-qty"]')?.value).toBe("");
     expect(root.querySelector<HTMLInputElement>('[data-test="partial-bill-native-reference"]')?.value).toBe("BILL-2");
     expect(root.querySelector('[data-test="partial-bill-review"]')?.textContent).toContain(
