@@ -92,6 +92,63 @@ async function receive(page, shelfSearch, shelfText, qty) {
   }
 }
 
+// A delayed sole-product refresh must not reselect a SKU the operator cleared.
+{
+  await scenario({ reset: true });
+  await scenario({ user: "single" });
+  const context = await browser.newContext({ viewport: { width: 900, height: 1100 }, locale: "en" });
+  const page = await context.newPage();
+  const sku = "a0000000-0000-4000-8002-000000000001";
+  const list = url => url.pathname.endsWith(".list_products") && !url.searchParams.get("search");
+  let caught, release, requestDeadline;
+  const waiting = new Promise((resolve, reject) => {
+    caught = resolve;
+    requestDeadline = setTimeout(() => reject(new Error("The receiving refresh did not request products")), 15000);
+  });
+  const gate = new Promise(resolve => { release = resolve; });
+  let intercepted = false, writes = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".post_receipt")) writes++;
+  });
+  try {
+    await page.goto(BASE);
+    await page.waitForSelector('[data-test="dashboard"]');
+    await page.route(list, async route => {
+      if (intercepted) return route.continue();
+      intercepted = true;
+      const response = await route.fetch();
+      const body = await response.json();
+      const exact = body.message.products.find(row => row.product_id === sku);
+      assert.ok(exact);
+      caught();
+      await gate;
+      await route.fulfill({ response, json: {...body, message: {...body.message,
+        products: [{...exact, name: "Refreshed SKU fixture"}], total: 1}} });
+    });
+    await page.click('[data-test="nav-receiving"]');
+    await waiting;
+    clearTimeout(requestDeadline);
+    const product = page.locator('[data-test="product"]');
+    const quantity = page.locator('[data-test="quantity"]');
+    const scanner = page.locator('[data-test="receiving-sku-search"]');
+    await product.locator('option[value="' + sku + '"]').waitFor({ state: "attached" });
+    await product.selectOption("");
+    await quantity.fill("7");
+    release();
+    await product.locator("option").filter({ hasText: "Refreshed SKU fixture" }).waitFor({ state: "attached" });
+    const clearAfterRefresh = await product.inputValue() === "" && await quantity.inputValue() === "7";
+    await scanner.fill("000918273645");
+    await scanner.press("Enter");
+    await page.locator('[data-test="receiving-barcode-selected"]').waitFor();
+    check("a late sole-SKU refresh leaves the cleared choice alone and scanning resets quantity without posting",
+      clearAfterRefresh && await product.inputValue() === sku && await quantity.inputValue() === "" && writes === 0);
+  } finally {
+    clearTimeout(requestDeadline);
+    release();
+    await context.close();
+  }
+}
+
 // A shelf rejected by the server sends the operator back to choose a destination.
 {
   const page = await open("single");

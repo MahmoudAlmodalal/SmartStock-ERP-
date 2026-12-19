@@ -73,6 +73,11 @@ function resetMovementHistory() {
 }
 
 const receiptProduct = ref<SkuSelection | null>(null);
+const receiptProductTouched = ref(false);
+function chooseReceiptProduct(product: SkuSelection | null) {
+  receiptProductTouched.value = true;
+  receiptProduct.value = product;
+}
 const receiptBarcodePending = ref(false);
 const productId = computed(() => receiptProduct.value?.product_id ?? "");
 const locationId = ref("");
@@ -301,6 +306,7 @@ async function loadCompany() {
   loadingCompany.value = true;
   resetStockReport();
   receiptProduct.value = null;
+  receiptProductTouched.value = false;
   receiptBarcodePending.value = false;
   locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
   switching.value = true;
@@ -633,7 +639,11 @@ async function refresh() {
     });
   }
   if (m && view.value !== "stock") movements.value = m.movements;
-  if (products.value.length === 1 && !receiptProduct.value) receiptProduct.value = products.value[0];
+  // A late catalog refresh must not override a cleared selection or attach
+  // an already-entered quantity to a product the operator did not choose.
+  if (products.value.length === 1 && !receiptProduct.value && !receiptProductTouched.value && !quantity.value && step.value === "form") {
+    receiptProduct.value = products.value[0];
+  }
 }
 
 async function downloadReport() {
@@ -1192,7 +1202,8 @@ const movementColumns=computed(()=>[
             </div>
 
             <template v-if="step === 'form'">
-              <ActiveSkuPicker v-model="receiptProduct" :company-id="companyId" :products="products" select-exact-barcode
+              <ActiveSkuPicker :model-value="receiptProduct" @update:model-value="chooseReceiptProduct"
+                :company-id="companyId" :products="products" select-exact-barcode
                 @barcode-selected="quantity = ''" @barcode-rejected="quantity = ''"
                 @barcode-pending="receiptBarcodePending = $event" search-test="receiving" select-test="product" :input-class="input" :button-class="button"
                 :invalid="fieldErrors.product" :described-by="fieldErrors.product ? 'e-product' : undefined"
