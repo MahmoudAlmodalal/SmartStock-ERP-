@@ -5960,6 +5960,39 @@ if (results.every(([, ok]) => ok)) {
     check("real: receivables rehearsal HTTPS stays disabled by default for signed-in Finance",
       optInRequired.status === 404 && optInRequired.code === "receivables_rehearsal_unavailable"
       && !optInRequired.hasProjection && /no-store/i.test(optInRequired.cache));
+    const configureReceivablesFixture = mode => execFileSync("../runtime/compose", [
+      "exec", "-T", "backend", "bench", "--site", SITE, "execute", "smartstock.fixtures.configure_browser_receivables_rehearsal",
+      "--args", JSON.stringify([mode]),
+    ], { encoding: "utf8", timeout: 60000 });
+    try {
+      const marker = "SMARTSTOCK_RECEIVABLES_HTTPS ";
+      const seeded = configureReceivablesFixture("enable").split(/\r?\n/).find(line => line.startsWith(marker));
+      assert.ok(seeded, "Expected a synthetic receivables invoice for the authorized HTTPS test");
+      const sample = JSON.parse(seeded.slice(marker.length));
+      const query = new URLSearchParams({ company_id: fixtureCompany, customer_id: sample.customer_id, as_of: sample.cutoff });
+      // Frappe caches the file configuration for up to 60s in each web worker.
+      const reply = await finance.waitForFunction(async search => {
+        const result = await fetch(`/api/method/smartstock.api.v1.customer_receivables_rehearsal?${search}`, {
+          headers: { Accept: "application/json" }, cache: "no-store",
+        });
+        const payload = await result.json();
+        if (result.status === 404 && payload.error?.code === "receivables_rehearsal_unavailable") return false;
+        return { status: result.status, cache: result.headers.get("cache-control"), payload };
+      }, query.toString(), { polling: 1500, timeout: 75000 });
+      const response = await reply.jsonValue();
+      assert.equal(response.status, 200);
+      assert.match(response.cache, /no-store/i);
+      const snapshot = response.payload.message;
+      assert.equal(snapshot.customer_id, sample.customer_id);
+      assert.equal(snapshot.as_of, sample.cutoff);
+      assert.deepEqual(snapshot.unallocated_receipts, []);
+      assert.deepEqual(snapshot.unallocated_credit_notes, []);
+      assert.deepEqual(snapshot.invoices.map(row => [row.voucher, row.currency, Number(row.outstanding)]),
+        [[sample.invoice, sample.currency, 80]]);
+      check("real: opted-in Finance reads exactly one authorized synthetic invoice through the receivables HTTPS route", true);
+    } finally {
+      configureReceivablesFixture("disable");
+    }
     await finance.click('[data-test="nav-catalog"]');
     await finance.fill('[data-test="supplier-name"]', "Restore Check Supplier");
     const added = await fixturePostReply(finance, "add_supplier", () => finance.click('[data-test="supplier-add"]'));

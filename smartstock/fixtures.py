@@ -322,6 +322,67 @@ def _require_browser_fixture():
         raise ValueError("Browser setup requires a disposable Company A fixture site.")
 
 
+def configure_browser_receivables_rehearsal(mode: str) -> None:
+    """Temporarily opt in only the disposable fixture and seed one non-stock native invoice."""
+    import json
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+    from uuid import uuid4
+
+    from smartstock.access import COMPANY
+    from smartstock.operations_report import RECEIVABLES_REHEARSAL_PROFILE
+    from smartstock.orders import _as_erpnext
+    from smartstock.quotes import CUSTOMER, create_customer
+    from smartstock.test_invitations import acting_as
+
+    _require_browser_fixture()
+    if mode not in ("enable", "disable"):
+        raise ValueError("Choose enable or disable for the synthetic fixture.")
+    path = Path(frappe.get_site_path("site_config.json"))
+    config = json.loads(path.read_text(encoding="utf-8"))
+    result = None
+    if mode == "enable":
+        if RECEIVABLES_REHEARSAL_PROFILE in config:
+            raise ValueError("Start the receivables browser rehearsal from its default-off configuration.")
+        company = frappe.db.get_value(COMPANY, data.COMPANY_A, "company")
+        currency = frappe.db.get_value("Company", company, "default_currency")
+        cutoff = frappe.utils.nowdate()
+        with acting_as(data.ADMINISTRATOR):
+            customer_id = create_customer({
+                "company_id": data.COMPANY_A, "display_name": f"Synthetic HTTPS receivables {uuid4().hex[:10]}",
+                "shipping_address": "Disposable fixture address", "destination_country": "DE",
+            })["customer_id"]
+        customer = frappe.db.get_value(CUSTOMER, customer_id, "erp_customer")
+        with _as_erpnext():
+            invoice = frappe.get_doc({
+                "doctype": "Sales Invoice", "company": company, "customer": customer, "currency": currency,
+                "posting_date": cutoff, "due_date": cutoff, "update_stock": 0,
+                "items": [{"item_code": data.ITEM_A, "qty": 1, "rate": 80}],
+            })
+            invoice.flags.ignore_permissions = True
+            invoice.insert()
+            invoice.submit()
+        if invoice.docstatus != 1 or invoice.update_stock or invoice.grand_total != 80:
+            raise ValueError("The HTTPS fixture must be one posted non-stock invoice for 80.")
+        frappe.db.commit()
+        config[RECEIVABLES_REHEARSAL_PROFILE] = {data.COMPANY_A: True}
+        result = {"customer_id": customer_id, "cutoff": cutoff, "invoice": invoice.name, "currency": currency}
+    else:
+        config.pop(RECEIVABLES_REHEARSAL_PROFILE, None)
+
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(config, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    if result:
+        print("SMARTSTOCK_RECEIVABLES_HTTPS " + json.dumps(result), flush=True)
+
+
 def enable_browser_blind_count():
     """Enable the workspace and read-only reservation context on the isolated browser fixture."""
     import json
