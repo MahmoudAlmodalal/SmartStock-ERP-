@@ -29,7 +29,7 @@ import time
 
 import frappe
 
-from smartstock import handler_registry, host_store_wiring, http_wiring
+from smartstock import handler_registry, host_store_wiring, http_wiring, ui_wiring
 
 _HANDLERS: dict = {}
 _DB_CALLABLES: dict = {}
@@ -111,3 +111,28 @@ def preview_persistence_status():
     health = host_store_wiring.store_health(store, now=time.time())
     frappe.response["http_status_code"] = 200 if health.get("ok") else 503
     return {"preview_only": True, **health}
+
+
+@frappe.whitelist(methods=["GET"])
+def preview_console():
+    """Preview-console view model; counts/labels only, no dispatch."""
+    user, capabilities = _session()
+    if not isinstance(user, str) or not user.strip() or user == "Guest":
+        frappe.response["http_status_code"] = 401
+        return {"ok": False, "preview_only": True,
+                "error": {"code": "unauthenticated",
+                          "message": "An authenticated actor is required."}}
+    config, store = _persistence()
+    if config is None:
+        persistence = {"persistence": "disabled", "backend_ready": False}
+    else:
+        persistence = host_store_wiring.store_health(store, now=time.time())
+    try:
+        registry = handler_registry.registry_status()
+    except Exception:
+        registry = None
+    locale = frappe.conf.get("smartstock_preview_locale")
+    frappe.response["http_status_code"] = 200
+    return ui_wiring.console_view(
+        capabilities=capabilities, registry_status=registry,
+        persistence=persistence, locale=locale)
