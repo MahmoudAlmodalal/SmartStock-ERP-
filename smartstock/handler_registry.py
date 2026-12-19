@@ -11,10 +11,13 @@ rows.  Design rules, all fail-closed:
   or missing keys refuse before the wiring function runs;
 - wiring modules are imported lazily through an injectable importer,
   so importing this registry never imports a slice (or Frappe);
-- endpoints without a verified JSON-row binding stay unregistered and
-  keep answering ``not_configured`` from the dispatch layer rather
-  than guessing a binding (e.g. subscription entitlement needs a
-  rebuilt ``Subscription`` object, not a raw row).
+- the remaining slices expose one ``body``-dict preview function each
+  that strictly parses its own fields, self-authenticates through
+  ``require_company_access`` and reads site config from ``frappe.conf``
+  itself; those bind as body pass-throughs, with config/capability/
+  actor keys refused so a caller cannot smuggle grants in the body;
+- subscription entitlement rebuilds its ``Subscription`` from the
+  supplied event rows inside the adapter, never from a raw object.
 
 Adapters are preview-only: they call the same preview functions the
 wiring slices merged, which perform no persistence or outbound calls.
@@ -68,7 +71,38 @@ BINDINGS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
         ("channel", "stock_rows"),
         (),
     ),
+    "subscription.entitlement_preview": (
+        "subscription_wiring",
+        ("event_rows", "today", "active_warehouses"),
+        (),
+    ),
 }
+
+# endpoint -> (wiring module, body-preview function).  Each function
+# takes the payload dict as its single ``body`` argument, strictly
+# parses the fields it uses, checks company access/capability itself,
+# and reads any site config from ``frappe.conf`` -- never the body.
+BODY_BINDINGS: dict[str, tuple[str, str]] = {
+    "approval.check": ("approval_wiring", "check_approval"),
+    "catalog.price_preview": ("catalog_wiring", "resolve_catalog_price"),
+    "purchasing.invoice_match": ("purchasing_wiring", "match_supplier_invoices"),
+    "receiving.putaway_preview": ("receiving_wiring", "preview_putaway"),
+    "transfer.request_preview": ("transfer_wiring", "preview_reservation"),
+    "count.submit_preview": ("count_wiring", "preview_count"),
+    "sales.intake_preview": ("sales_wiring", "preview_sales_order"),
+    "dispatch.plan_preview": ("dispatch_wiring", "preview_dispatch"),
+    "assembly.quote_preview": ("assembly_wiring", "preview_build"),
+    "repair.estimate_preview": ("repair_wiring", "preview_estimate"),
+    "returns.eligibility_preview": ("returns_wiring", "preview_return_eligibility"),
+    "finance.allocation_preview": ("finance_wiring", "preview_payment_allocation"),
+    "pos.checkout_preview": ("pos_wiring", "preview_complete_checkout"),
+    "fiscal.receipt_preview": ("fiscal_wiring", "preview_receipt_evidence"),
+}
+
+# Keys a body pass-through must never carry: grants and identity come
+# from the session/site config, not from the caller.
+FORBIDDEN_BODY_KEYS = frozenset(
+    {"config", "site_config", "capabilities", "actor", "conf", "frappe"})
 
 
 def _checked(payload: Any, required: tuple[str, ...],
@@ -148,11 +182,31 @@ def build_handlers(
             if endpoint == "commercial.channel_sync_preview":
                 return _result(module.channel_sync_preview(
                     config, data["channel"], data["stock_rows"]))
+            if endpoint == "subscription.entitlement_preview":
+                subscription = module.rebuild_subscription(data["event_rows"])
+                return _result(module.entitlement_preview(
+                    subscription, data["today"], data["active_warehouses"]))
             raise HandlerRegistryError("unbound_endpoint")  # pragma: no cover
 
         return handler
 
-    return {endpoint: make(endpoint) for endpoint in BINDINGS}
+    def make_body(endpoint: str):
+        module_name, function_name = BODY_BINDINGS[endpoint]
+
+        def handler(payload: Mapping[str, Any]) -> dict[str, Any]:
+            if not isinstance(payload, Mapping) or not payload:
+                raise HandlerRegistryError("invalid_payload")
+            if FORBIDDEN_BODY_KEYS & set(payload):
+                raise HandlerRegistryError("forbidden_payload_keys")
+            module = load(module_name)
+            return _result(getattr(module, function_name)(dict(payload)))
+
+        return handler
+
+    handlers = {endpoint: make(endpoint) for endpoint in BINDINGS}
+    handlers.update(
+        {endpoint: make_body(endpoint) for endpoint in BODY_BINDINGS})
+    return handlers
 
 
 def registry_status() -> dict[str, Any]:
@@ -161,7 +215,8 @@ def registry_status() -> dict[str, Any]:
     for endpoint in api_wiring.ENDPOINTS:
         entry = {"name": endpoint.name, "issue": endpoint.issue,
                  "module": endpoint.module}
-        (bound if endpoint.name in BINDINGS else unbound).append(entry)
+        (bound if endpoint.name in BINDINGS or endpoint.name in BODY_BINDINGS
+             else unbound).append(entry)
     return {"bound": bound, "unbound": unbound,
             "bound_count": len(bound), "unbound_count": len(unbound),
             "preview_only": True}
