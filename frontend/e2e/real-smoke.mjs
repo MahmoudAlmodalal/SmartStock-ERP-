@@ -450,6 +450,24 @@ await shot("real-receipt-done");
     check("real: Dashboard recent movement shows the ERPNext SKU, warehouse, shelf and signed quantity",
       text.includes(nativeMovement.warehouse_name) && text.includes(nativeMovement.location_code) &&
       text.includes(quantity + " " + nativeMovement.unit));
+    const [shelfRead] = await Promise.all([
+      movementDashboard.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_shelf_contents")
+          && url.searchParams.get("company_id") === receiptScope.company_id
+          && url.searchParams.get("warehouse_id") === nativeMovement.warehouse_id
+          && url.searchParams.get("location_id") === nativeMovement.location_id;
+      }, { timeout: 15000 }),
+      display.locator('[data-test="dashboard-movement-shelf"]').click(),
+    ]);
+    const openedShelf = (await shelfRead.json()).message;
+    assert.deepEqual(openedShelf.shelves.map(row => [row.warehouse_id, row.location_id]),
+      [[nativeMovement.warehouse_id, nativeMovement.location_id]]);
+    const shelfCards = movementDashboard.locator('[data-test="warehouse-shelf"]');
+    const shelfCode = shelfCards.locator('[data-test="warehouse-shelf-code"]');
+    await shelfCode.waitFor();
+    assert.equal(await shelfCode.innerText(), nativeMovement.location_code);
+    check("real: Dashboard recent movement opens its exact current-company shelf in ERPNext", (await shelfCards.count()) === 1);
   } finally {
     await movementDashboard.close();
   }

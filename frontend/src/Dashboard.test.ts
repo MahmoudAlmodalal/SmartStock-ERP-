@@ -33,9 +33,11 @@ describe("dashboard recent stock movements", () => {
       location_id: "private-location-id", location_code: "A-01", unit: "kg", quantity: i === 0 ? "0.000125" : "-2",
     })));
     const failed = ref(false);
+    const canOpenWarehouse = ref(false);
     const retry = vi.fn();
     const root = document.createElement("div");
-    app = createApp({ render: () => h(Dashboard, { companyId: "company-a", role: "Owner", views: ["stock"],
+    app = createApp({ render: () => h(Dashboard, { companyId: "company-a", role: "Owner",
+      views: canOpenWarehouse.value ? ["stock", "warehouse"] : ["stock"],
       selected: "inventory", movements: movements.value, stockFailed: failed.value, saving: false, saveFailed: false, onRetry: retry }) });
     app.mount(root);
     await flush();
@@ -49,6 +51,19 @@ describe("dashboard recent stock movements", () => {
     expect(cards()[1].textContent).toContain(movementQuantityFormat.value.format(-2) + " kg");
     expect(section.textContent).not.toContain("RAM-5");
     expect(section.textContent).not.toContain("private-");
+    expect(section.querySelectorAll('[data-test="dashboard-movement-shelf"]')).toHaveLength(0);
+    canOpenWarehouse.value = true;
+    movements.value[0].warehouse_id = "north-fixture";
+    movements.value[0].location_id = "north-a01";
+    movements.value[1].warehouse_id = "south-fixture";
+    movements.value[1].location_id = "south-a01";
+    movements.value[2].location_id = "";
+    await flush();
+    const link = (index: number) => cards()[index].querySelector('[data-test="dashboard-movement-shelf"]');
+    expect(link(0)?.getAttribute("href")).toBe("#/company-a/warehouse?warehouse=north-fixture&shelf=north-a01");
+    expect(link(1)?.getAttribute("href")).toBe("#/company-a/warehouse?warehouse=south-fixture&shelf=south-a01");
+    expect(link(2)).toBeNull();
+    expect(link(0)?.getAttribute("aria-label")).toBe(t("openMovementShelf", { warehouse: "North Receiving", shelf: "A-01" }));
     failed.value = true;
     await flush();
     expect(cards()).toHaveLength(0);

@@ -10,6 +10,12 @@ const props = defineProps<{ companyId: string; role: string; views: View[]; sele
   movements: Movement[]; stockFailed: boolean; saving: boolean; saveFailed: boolean }>();
 defineEmits<{ select: [value: string]; retry: [] }>();
 const has = (v: View) => props.views.includes(v);
+function movementShelfLink(movement: Movement) {
+  if (!has("warehouse") || !movement.warehouse_id || !movement.location_id ||
+      !movement.warehouse_name || !movement.location_code) return undefined;
+  return formatRoute({ companyId: props.companyId, view: "warehouse" }) +
+    "?" + new URLSearchParams({ warehouse: movement.warehouse_id, shelf: movement.location_id });
+}
 const tabs = computed(() => ["overview", "inventory", ...(has("orders") ? ["sales"] : []), ...(has("finance") ? ["finance"] : [])]);
 const job = computed(() => tabs.value.includes(props.selected) ? props.selected : "overview");
 const links = computed(() => {
@@ -232,9 +238,13 @@ async function persist(shared=false) {
           <div v-for="m in movements.slice(0,5)" :key="m.movement_id" class="dash-row flex-wrap" data-test="dashboard-movement">
             <span class="min-w-0 break-words">
               <bdi class="code">{{ m.sku || "–" }}</bdi>
-              <span v-if="m.warehouse_name || m.location_code" class="subtle">
-                · {{ m.warehouse_name }}<template v-if="m.warehouse_name && m.location_code"> · </template><bdi v-if="m.location_code">{{ m.location_code }}</bdi>
-              </span>
+              <template v-if="m.warehouse_name || m.location_code">
+                ·
+                <a v-if="movementShelfLink(m)" :href="movementShelfLink(m)" class="underline"
+                  :aria-label="t('openMovementShelf', { warehouse: m.warehouse_name ?? '', shelf: m.location_code ?? '' })"
+                  data-test="dashboard-movement-shelf">{{ m.warehouse_name }} · <bdi>{{ m.location_code }}</bdi></a>
+                <span v-else class="subtle">{{ m.warehouse_name }}<template v-if="m.warehouse_name && m.location_code"> · </template><bdi v-if="m.location_code">{{ m.location_code }}</bdi></span>
+              </template>
             </span>
             <span class="subtle"><template v-if="m.actor">{{ m.actor }} · </template><bdi>{{ dateFormat.format(new Date(m.posted_at)) }}</bdi></span>
             <b class="num"><bdi>{{ movementQuantityFormat.format(Number(m.quantity)) }} {{ m.unit }}</bdi></b>

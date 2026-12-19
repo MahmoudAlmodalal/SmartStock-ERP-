@@ -191,6 +191,7 @@ const de: typeof en = {
   refreshLatestMovements: "Neueste Bewegungen laden",
   noStockMovements: "Noch keine Bestandsbewegungen.",
   noMovements: "Noch keine Wareneingänge.",
+  openMovementShelf: "Lagerplatz {shelf} in {warehouse} öffnen",
   colShelf: "Regalplatz",
   colQty: "Menge",
   colWhen: "Gebucht",

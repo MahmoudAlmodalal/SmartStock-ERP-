@@ -189,6 +189,7 @@ export default {
   refreshLatestMovements: "Refresh latest movements",
   noStockMovements: "No stock movements yet.",
   noMovements: "No receipts yet.",
+  openMovementShelf: "Open shelf {shelf} in {warehouse}",
   colShelf: "Shelf",
   colQty: "Quantity",
   colWhen: "Posted",

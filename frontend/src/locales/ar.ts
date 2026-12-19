@@ -191,6 +191,7 @@ const ar: typeof en = {
   refreshLatestMovements: "تحديث أحدث الحركات",
   noStockMovements: "لا توجد حركات مخزون بعد.",
   noMovements: "لا توجد عمليات استلام بعد.",
+  openMovementShelf: "افتح الرف {shelf} في {warehouse}",
   colShelf: "الرف",
   colQty: "الكمية",
   colWhen: "وقت الترحيل",
