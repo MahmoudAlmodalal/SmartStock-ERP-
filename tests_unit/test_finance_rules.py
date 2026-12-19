@@ -471,3 +471,60 @@ class SingleDispatchCOGSProjectionTests(unittest.TestCase):
                          {"inventory_accounts": ["COGS-A"]}, {"inventory_accounts": [""]}):
             with self.subTest(settings=settings), self.assertRaises(ValueError):
                 self.match(**settings)
+
+class SplitDispatchSourceScopeTests(unittest.TestCase):
+    def setUp(self):
+        from smartstock.profitability import (ExpectedSalesOrderStockLine, PostedSplitDispatchLine,
+                                              RegisteredSplitDispatch, StockDispatchLine)
+
+        self.ordered = [ExpectedSalesOrderStockLine("SO1", "RAM", "2"), ExpectedSalesOrderStockLine("SO2", "RAM", "1")]
+        self.reg = [RegisteredSplitDispatch("COMPANY", "ORDER", "SHIP1", "DN-1", (("RAM", "2"),)),
+                    RegisteredSplitDispatch("COMPANY", "ORDER", "SHIP2", "DN-2", (("RAM", "1"),))]
+        self.posted = [
+            PostedSplitDispatchLine("ERP COMPANY", "SALES-ORDER", "SO1", "DN-1", StockDispatchLine("DN-A", "RAM", "S1", "1")),
+            PostedSplitDispatchLine("ERP COMPANY", "SALES-ORDER", "SO2", "DN-1", StockDispatchLine("DN-B", "RAM", "S2", "1")),
+            PostedSplitDispatchLine("ERP COMPANY", "SALES-ORDER", "SO1", "DN-2", StockDispatchLine("DN-C", "RAM", "S3", "1")),
+        ]
+
+    def match(self, **changes):
+        from smartstock.profitability import match_split_dispatch_scope
+
+        inputs = {"ordered": self.ordered, "shipments": self.reg, "posted": self.posted, **changes}
+        return match_split_dispatch_scope("COMPANY", "ERP COMPANY", "ORDER", "SALES-ORDER", **inputs)
+
+    def test_two_shipments_of_same_sku_preserve_exact_source_rows_and_shelves(self):
+        result = self.match(posted=self.posted[::-1], shipments=self.reg[::-1])
+        self.assertEqual(list(result), ["DN-1", "DN-2"])
+        self.assertEqual([(line.detail, line.warehouse) for line in result["DN-1"]], [("DN-A", "S1"), ("DN-B", "S2")])
+        self.assertEqual(result["DN-2"], (self.posted[2].stock_line,))
+
+    def test_missing_delivery_or_short_native_delivery_is_refused(self):
+        from dataclasses import replace
+
+        for p in (self.posted[:-1], self.posted[1:], [
+            self.posted[0], self.posted[1], replace(self.posted[2], stock_line=replace(self.posted[2].stock_line, quantity="0.5")),
+        ]):
+            with self.subTest(p=p), self.assertRaises(ValueError):
+                self.match(posted=p)
+
+    def test_total_sku_is_not_enough_if_native_sales_order_line_quantities_do_not_match(self):
+        from dataclasses import replace
+
+        changed = [self.posted[0], replace(self.posted[1], sales_detail="SO1"), self.posted[2]]
+        with self.assertRaises(ValueError):
+            self.match(posted=changed)
+        with self.assertRaises(ValueError):
+            self.match(shipments=[replace(self.reg[0], item_quantities=(("RAM", "1"),)),
+                                  replace(self.reg[1], item_quantities=(("RAM", "2"),))])
+
+    def test_cross_scope_or_unregistered_duplicate_details_are_refused(self):
+        from dataclasses import replace
+
+        for edits in ({"company": "OTHER"}, {"sales_order": "OTHER"}, {"sales_detail": "OTHER"},
+                      {"voucher": "OTHER"}, {"stock_line": self.posted[0].stock_line}):
+            with self.subTest(edits=edits), self.assertRaises(ValueError):
+                self.match(posted=[*self.posted[:2], replace(self.posted[2], **edits)])
+        for edits in ({"company": "OTHER"}, {"order": "OTHER"}, {"shipment": "SHIP1"}, {"voucher": "DN-1"},
+                      {"item_quantities": (("RAM", "1"), ("RAM", "1"))}):
+            with self.subTest(edits=edits), self.assertRaises(ValueError):
+                self.match(shipments=[self.reg[0], replace(self.reg[1], **edits)])

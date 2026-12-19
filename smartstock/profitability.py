@@ -259,3 +259,102 @@ def match_stocked_dispatch_cogs(company, order, currency, voucher, *, stock_valu
         return match_delivery_costs(company, order, currency, shipments=(voucher,), original_by_return={}, evidence=(
             DeliveryCostEvidence(company, order, currency, voucher, None, stock_value_difference, format(debits, "f")),
         ))
+
+
+@dataclass(frozen=True)
+class ExpectedSalesOrderStockLine:
+    detail: str
+    item: str
+    quantity: str
+
+
+@dataclass(frozen=True)
+class RegisteredSplitDispatch:
+    company: str
+    order: str
+    shipment: str
+    voucher: str
+    # SmartStock's saved item quantities for this exact shipment, not the
+    # original pick list or a draft request reconstructed from the browser.
+    item_quantities: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class PostedSplitDispatchLine:
+    company: str
+    sales_order: str
+    sales_detail: str
+    voucher: str
+    stock_line: StockDispatchLine
+
+
+def match_split_dispatch_scope(company, native_company, order, sales_order, *, ordered, shipments, posted):
+    """Verify a fully shipped, outbound-only order before reading any value.
+
+    The authorized caller must establish the mapping between the SmartStock
+    company ID and the native ERPNext company, then enumerate all active records for this exact
+    SmartStock order and all submitted native deliveries for its Sales
+    Order. It must already reject any return, legacy/split overlap, cancelled
+    note and non-stock, bundled or non-unit-converted operation.
+    """
+    def id_ok(value):
+        return isinstance(value, str) and bool(value.strip()) and value == value.strip()
+
+    def whole(value):
+        quantity = _amount(value)
+        if quantity <= 0 or quantity != quantity.to_integral_value():
+            raise ValueError("Only exact positive whole stock quantities are supported.")
+        return int(quantity)
+
+    if (not all(id_ok(x) for x in (company, native_company, order, sales_order))
+            or not isinstance(ordered, (list, tuple)) or not 1 <= len(ordered) <= 100
+            or not isinstance(shipments, (list, tuple)) or not 2 <= len(shipments) <= 50
+            or not isinstance(posted, (list, tuple)) or not 2 <= len(posted) <= 5000):
+        raise ValueError("An exact bounded complete order and split shipment scope are required.")
+
+    expected, undelivered = {}, {}
+    for row in ordered:
+        if (not isinstance(row, ExpectedSalesOrderStockLine) or not id_ok(row.detail)
+                or not id_ok(row.item) or row.detail in expected):
+            raise ValueError("The native order must have distinct exact stock details.")
+        expected[row.detail], undelivered[row.detail] = row.item, whole(row.quantity)
+
+    by_voucher, shipment_ids = {}, set()
+    for record in shipments:
+        if (not isinstance(record, RegisteredSplitDispatch) or (record.company, record.order) != (company, order)
+                or not id_ok(record.shipment) or record.shipment in shipment_ids
+                or not id_ok(record.voucher) or record.voucher in by_voucher
+                or not isinstance(record.item_quantities, (list, tuple)) or not 1 <= len(record.item_quantities) <= 100):
+            raise ValueError("Each posted delivery must map to one authorized saved shipment.")
+        remaining = {}
+        for item_qty in record.item_quantities:
+            if (not isinstance(item_qty, (tuple, list)) or len(item_qty) != 2
+                    or not id_ok(item_qty[0]) or item_qty[0] in remaining):
+                raise ValueError("A saved shipment must have distinct exact product quantities.")
+            remaining[item_qty[0]] = whole(item_qty[1])
+        by_voucher[record.voucher] = remaining
+        shipment_ids.add(record.shipment)
+
+    result = {voucher: [] for voucher in by_voucher}
+    seen = set()
+    for row in posted:
+        if (not isinstance(row, PostedSplitDispatchLine) or (row.company, row.sales_order) != (native_company, sales_order)
+                or not id_ok(row.voucher) or row.voucher not in by_voucher
+                or not id_ok(row.sales_detail) or row.sales_detail not in expected
+                or not isinstance(row.stock_line, StockDispatchLine)):
+            raise ValueError("A submitted native line is outside the selected order and shipment scope.")
+        line = row.stock_line
+        if (not id_ok(line.detail) or line.detail in seen or not id_ok(line.item) or not id_ok(line.warehouse)
+                or line.item != expected[row.sales_detail] or len(result[row.voucher]) >= 100):
+            raise ValueError("A native delivery detail does not match its exact stock line.")
+        remaining = by_voucher[row.voucher]
+        quantity = whole(line.quantity)
+        if quantity > undelivered[row.sales_detail] or quantity > remaining.get(line.item, 0):
+            raise ValueError("A delivery contains more stock than its registered shipment or Sales Order line.")
+        undelivered[row.sales_detail] -= quantity
+        remaining[line.item] -= quantity
+        seen.add(line.detail)
+        result[row.voucher].append(line)
+    if any(undelivered.values()) or any(qty for quantities in by_voucher.values() for qty in quantities.values()):
+        raise ValueError("The native deliveries do not fully reconcile to the saved shipments and Sales Order.")
+    return {voucher: tuple(sorted(lines, key=lambda line: line.detail)) for voucher, lines in sorted(result.items())}
