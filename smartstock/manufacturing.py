@@ -27,7 +27,12 @@ def list_boms(company_id, search=None):
     if search:
         if not isinstance(search, str) or len(search) > 100:
             raise _invalid("search", "Use up to 100 characters.")
-        filters["item_name"] = ["like", f"%{search.strip()}%"]
+        search = search.strip()
+        if search:
+            exact = frappe.get_all("BOM", {**filters, "name": search}, ["name", "item_name"], limit=1)
+            if exact:
+                return {"boms": exact}
+            filters["item_name"] = ["like", f"%{search}%"]
     return {"boms": frappe.get_all("BOM", filters, ["name", "item_name"], order_by="item_name asc, name asc", limit=50)}
 
 

@@ -5573,6 +5573,20 @@ try {
       releaseBom();
       await admin.unroute(initialBomRead, deferOldBom);
     }
+    await bomQuery.fill(bom);
+    const [exactBom] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.request().method() === "GET" && bomsMethod(url) && url.searchParams.get("search") === bom;
+      }, { timeout: 15000 }),
+      bomQuery.press("Enter"),
+    ]);
+    assert.ok(exactBom.ok(), `Exact BOM read returned HTTP ${exactBom.status()}`);
+    assert.equal(new URL(exactBom.url()).searchParams.get("company_id"), company);
+    assert.deepEqual((await exactBom.json()).message.boms.map(row => row.name), [bom]);
+    await bomSelect.selectOption(bom);
+    check("real: manufacturing planning finds the exact approved BOM number before releasing", await bomSelect.inputValue() === bom);
+
     const planned = future + "T09:00";
     await plan.locator('[data-test="planning-time"]').fill(planned);
     const buildQuantity = plan.locator('[data-test="planning-quantity"]');

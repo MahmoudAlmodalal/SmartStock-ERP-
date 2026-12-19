@@ -72,6 +72,12 @@ class TestManufacturing(IntegrationTestCase):
                                                       "hour_rate": 60}]}).insert()
                 bom.submit()
             self.assertIn(bom.name, [r.name for r in list_boms(COMPANY_A, "Schedule device")["boms"]])
+            self.assertEqual([r.name for r in list_boms(COMPANY_A, f"  {bom.name}  ")["boms"]], [bom.name])
+            frappe.db.set_value("BOM", bom.name, "is_active", 0)
+            self.assertNotIn(bom.name, [r.name for r in list_boms(COMPANY_A, bom.name)["boms"]])
+            frappe.db.set_value("BOM", bom.name, "is_active", 1)
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: list_boms(COMPANY_A, bom.name)), "permission_denied")
             day = frappe.utils.add_days(frappe.utils.getdate(), 1)
             result = schedule_build({"company_id": COMPANY_A, "bom": bom.name, "quantity": 1,
                                      "operation_reference": str(uuid4()), "planned_start": f"{day}T09:00"})

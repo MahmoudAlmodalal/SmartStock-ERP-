@@ -518,7 +518,7 @@ const ar: typeof en = {
   manufacturingLabor: "تكلفة التشغيل",
   manufacturingAdditional: "تكاليف إضافية",
   manufacturingScheduleBuild: "جدولة أمر تصنيع",
-  manufacturingFindBom: "ابحث عن قائمة المواد باسم المنتج",
+  manufacturingFindBom: "ابحث عن قائمة المواد باسم المنتج أو برقم القائمة الكامل",
   manufacturingSearch: "بحث",
   manufacturingBom: "قائمة المواد",
   manufacturingPending: "أمر التجميع بانتظار تأكيد الإصدار. أعد محاولة نفس الطلب قبل ما تجدول تجميع جديد.",

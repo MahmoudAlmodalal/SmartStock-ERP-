@@ -518,7 +518,7 @@ const de: typeof en = {
   manufacturingLabor: "Betriebskosten",
   manufacturingAdditional: "Zusatzkosten",
   manufacturingScheduleBuild: "Fertigung einplanen",
-  manufacturingFindBom: "Stückliste nach Produktname suchen",
+  manufacturingFindBom: "Stückliste nach Produktname oder genauer Stücklistennummer suchen",
   manufacturingSearch: "Suchen",
   manufacturingBom: "Stückliste",
   manufacturingPending: "Dieser Fertigungsauftrag wartet auf Bestätigung. Wiederholen Sie dieselbe Anfrage, bevor Sie einen neuen Auftrag planen.",

@@ -516,7 +516,7 @@ export default {
   manufacturingLabor: "Operating cost",
   manufacturingAdditional: "Additional costs",
   manufacturingScheduleBuild: "Schedule a build",
-  manufacturingFindBom: "Find a bill of materials by product name",
+  manufacturingFindBom: "Find a bill of materials by product name or exact BOM number",
   manufacturingSearch: "Search",
   manufacturingBom: "Bill of materials",
   manufacturingPending: "This work order is awaiting confirmation. Retry the same request before scheduling another build.",
