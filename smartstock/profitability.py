@@ -189,3 +189,73 @@ def match_dispatch_stock_value(company, voucher, *, lines, rows):
             total += value_change
         missing = tuple(sorted(set(expected) - seen))
         return {"stock_value_difference": None if missing else format(total, "f"), "missing_details": missing}
+
+
+@dataclass(frozen=True)
+class PostedDispatchGLRow:
+    """A non-cancelled GL row from the caller's exact posted delivery voucher."""
+
+    identity: str
+    company: str
+    voucher: str
+    account: str
+    currency: str
+    debit: str
+    credit: str
+
+
+def match_stocked_dispatch_cogs(company, order, currency, voucher, *, stock_value_difference,
+                                 expense_accounts, inventory_accounts, entries):
+    """Match one complete, simple outbound voucher's actual COGS to stock.
+
+    Both account lists must be independently resolved from this company's
+    exact eligible delivery lines and stock accounts before calling. COGS
+    must be posted as debits and the inventory offset as credits. This
+    intentionally excludes returns, rounding rows, foreign currency and
+    any other profile that requires a more detailed ledger mapping.
+    """
+    if (not isinstance(company, str) or not company or not isinstance(order, str) or not order
+            or not isinstance(voucher, str) or not voucher
+            or not isinstance(currency, str) or re.fullmatch(r"[A-Z]{3}", currency) is None
+            or not isinstance(entries, (list, tuple)) or len(entries) > 400):
+        raise ValueError("An exact bounded delivery ledger scope is required.")
+
+    def expected_accounts(values):
+        if (not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 100
+                or any(not isinstance(key, str) or not key for key in values) or len(set(values)) != len(values)):
+            raise ValueError("Distinct eligible delivery accounts are required.")
+        return set(values)
+
+    debit_accounts, credit_accounts = expected_accounts(expense_accounts), expected_accounts(inventory_accounts)
+    if debit_accounts & credit_accounts:
+        raise ValueError("Inventory and expense accounts must be different.")
+    stock_delta = None if stock_value_difference is None else _signed_amount(stock_value_difference)
+    if stock_delta is not None and stock_delta > 0:
+        raise ValueError("The expected stock value is an outbound movement.")
+    seen_rows, seen_accounts = set(), set()
+    with localcontext() as ctx:
+        ctx.prec = 80
+        debits = credits = Decimal(0)
+        for row in entries:
+            if (not isinstance(row, PostedDispatchGLRow) or (row.company, row.voucher, row.currency) != (company, voucher, currency)
+                    or not isinstance(row.identity, str) or not row.identity or row.identity in seen_rows
+                    or not isinstance(row.account, str) or row.account not in debit_accounts | credit_accounts):
+                raise ValueError("A posted GL row does not match the exact delivery and eligible account scope.")
+            seen_rows.add(row.identity)
+            seen_accounts.add(row.account)
+            debit, credit = _amount(row.debit), _amount(row.credit)
+            if row.account in debit_accounts:
+                if debit <= 0 or credit != 0:
+                    raise ValueError("Outbound COGS must debit the verified expense account only.")
+                debits += debit
+            else:
+                if credit <= 0 or debit != 0:
+                    raise ValueError("Outbound inventory must credit the verified stock account only.")
+                credits += credit
+        if stock_delta is None or seen_accounts != debit_accounts | credit_accounts:
+            return {"shipped_cogs": None, "returned_cogs": None, "missing_vouchers": (voucher,)}
+        if debits != credits:
+            raise ValueError("The posted delivery GL does not balance.")
+        return match_delivery_costs(company, order, currency, shipments=(voucher,), original_by_return={}, evidence=(
+            DeliveryCostEvidence(company, order, currency, voucher, None, stock_value_difference, format(debits, "f")),
+        ))

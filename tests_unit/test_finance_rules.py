@@ -419,3 +419,55 @@ class SingleDispatchStockValueTests(unittest.TestCase):
         ):
             with self.subTest(lines=len(lines), rows=len(rows)), self.assertRaises(ValueError):
                 self.match(rows, lines=lines)
+
+class SingleDispatchCOGSProjectionTests(unittest.TestCase):
+    def setUp(self):
+        from smartstock.profitability import PostedDispatchGLRow
+
+        self.cogs1 = PostedDispatchGLRow("GL-1", "Company A", "SYNTH-DN", "COGS-A", "EUR", "120.00", "0.00")
+        self.cogs2 = PostedDispatchGLRow("GL-2", "Company A", "SYNTH-DN", "COGS-A", "EUR", "60.01", "0")
+        self.offset = PostedDispatchGLRow("GL-3", "Company A", "SYNTH-DN", "STOCK-A", "EUR", "0.00", "180.01")
+        self.entries = [self.cogs1, self.cogs2, self.offset]
+
+    def match(self, entries=None, **changes):
+        from smartstock.profitability import match_stocked_dispatch_cogs
+
+        sources = {"stock_value_difference": "-180.01", "expense_accounts": ["COGS-A"],
+                   "inventory_accounts": ["STOCK-A"], "entries": self.entries if entries is None else entries}
+        return match_stocked_dispatch_cogs("Company A", "ORDER-A", "EUR", "SYNTH-DN", **{**sources, **changes})
+
+    def test_independent_balanced_gl_and_stock_produce_one_exact_cost(self):
+        self.assertEqual(self.match([self.offset, self.cogs2, self.cogs1]),
+                         {"shipped_cogs": "180.01", "returned_cogs": "0", "missing_vouchers": ()})
+
+    def test_missing_stock_or_eligible_gl_does_not_report_zero_or_a_partial_expense(self):
+        unknown = {"shipped_cogs": None, "returned_cogs": None, "missing_vouchers": ("SYNTH-DN",)}
+        self.assertEqual(self.match(stock_value_difference=None), unknown)
+        self.assertEqual(self.match(stock_value_difference="0", entries=[]), unknown)
+        self.assertEqual(self.match(entries=[self.cogs1, self.cogs2]), unknown)
+        self.assertEqual(self.match(expense_accounts=["COGS-A", "COGS-B"]), unknown)
+
+    def test_balanced_postings_that_do_not_match_stock_or_unbalanced_entries_are_rejected(self):
+        from dataclasses import replace
+
+        with self.assertRaises(ValueError):
+            self.match(stock_value_difference="-180")
+        with self.assertRaises(ValueError):
+            self.match(entries=[self.cogs1, self.cogs2, replace(self.offset, credit="180")])
+        with self.assertRaises(ValueError):
+            self.match(stock_value_difference="180.01")
+
+    def test_wrong_scope_account_direction_malformed_amount_or_duplicate_does_not_count(self):
+        from dataclasses import replace
+
+        for change in ({"company": "Company B"}, {"voucher": "OTHER-DN"}, {"currency": "USD"},
+                       {"identity": self.cogs2.identity}, {"account": "SHIPPING"},
+                       {"debit": "0", "credit": "120"}, {"debit": "NaN"}, {"credit": "0.01"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.match(entries=[replace(self.cogs1, **change), self.cogs2, self.offset])
+
+    def test_expected_expense_and_stock_accounts_must_not_overlap(self):
+        for settings in ({"expense_accounts": ["COGS-A", "COGS-A"]}, {"inventory_accounts": []},
+                         {"inventory_accounts": ["COGS-A"]}, {"inventory_accounts": [""]}):
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                self.match(**settings)
