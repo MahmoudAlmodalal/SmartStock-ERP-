@@ -34,12 +34,14 @@ describe("dashboard recent stock movements", () => {
       location_id: "private-location-id", location_code: "A-01", unit: "kg", quantity: i === 0 ? "0.000125" : "-2",
     })));
     const failed = ref(false);
+    const reading = ref(false);
     const canOpenWarehouse = ref(false);
     const retry = vi.fn();
     const root = document.createElement("div");
     app = createApp({ render: () => h(Dashboard, { companyId: "company-a", role: "Owner",
       views: canOpenWarehouse.value ? ["stock", "warehouse"] : ["stock"],
-      selected: "inventory", movements: movements.value, stockFailed: failed.value, saving: false, saveFailed: false, onRetry: retry }) });
+      selected: "inventory", movements: movements.value, movementBusy: reading.value, stockFailed: failed.value,
+      saving: false, saveFailed: false, onRetry: retry }) });
     app.mount(root);
     await flush();
     const section = root.querySelector('[data-test="dashboard-movements"]')!;
@@ -73,8 +75,14 @@ describe("dashboard recent stock movements", () => {
     expect(cards()).toHaveLength(0);
     section.querySelector("button")!.click();
     expect(retry).toHaveBeenCalledTimes(1);
+    reading.value = true;
+    await flush();
+    expect(section.querySelector('[role="status"]')?.textContent).toBe(t("loading"));
+    expect(section.textContent).not.toContain(t("noMovements"));
+    expect(section.querySelector("button")).toBeNull();
+    expect(cards()).toHaveLength(0);
     movements.value = [movements.value[1]];
-    failed.value = false;
+    failed.value = reading.value = false;
     await flush();
     expect(cards()).toHaveLength(1);
     expect(cards()[0].textContent).toContain("RAM-1");

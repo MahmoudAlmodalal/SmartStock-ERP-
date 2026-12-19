@@ -4642,6 +4642,37 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
 }
 
+// The Dashboard should not claim no movements before the movement read settles.
+{
+  const movementPage = await open("admin");
+  const movementUrl = url => url.pathname.endsWith(".list_movements") && !url.searchParams.has("product_id");
+  const movementSection = movementPage.locator('[data-test="dashboard-movements"]');
+  await movementPage.click('[data-test="nav-warehouse"]');
+  await movementSection.waitFor({ state: "detached" });
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await movementPage.route(movementUrl, async route => {
+    await held;
+    await route.fulfill({ status: 200, json: { message: { movements: [], total: 0, page: 1, page_size: 10 } } });
+  }, { times: 1 });
+  try {
+    const request = movementPage.waitForRequest(r => movementUrl(new URL(r.url())), { timeout: 15000 });
+    await movementPage.click('[data-test="nav-home"]');
+    await request;
+    const busy = movementSection.getByRole("status");
+    const empty = movementSection.getByText("No receipts yet.", { exact: true });
+    await busy.waitFor();
+    assert.equal(await empty.count(), 0);
+    assert.equal(await movementSection.locator('[data-test="dashboard-movement"]').count(), 0);
+    release();
+    await empty.waitFor();
+    check("Dashboard movements distinguish a delayed read from a verified empty result", await busy.count() === 0);
+  } finally {
+    release();
+    await movementPage.close();
+  }
+}
+
 // A large set of stored review rows is independently pageable.
 {
   const admin = await open("admin");

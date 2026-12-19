@@ -139,6 +139,7 @@ const dashboard = ref("overview");
 const saving = ref(false);
 const saveFailed = ref(false);
 const stockFailed = ref(false);
+const dashboardMovementBusy = ref(false);
 const balanceTotal = ref(0);
 type InstallRequest=Event & {prompt:()=>Promise<void>};
 const installer=ref<InstallRequest>();
@@ -557,10 +558,12 @@ async function refresh() {
   const request = ++refreshId;
   const token = generation;
   const stockView = view.value === "stock";
+  const dashboardRead = view.value === "home";
   const current = () => token === generation && id === companyId.value && request === refreshId &&
     (!stockView || view.value === "stock");
   stockFailed.value = false;
   if (stockView) stockUpdating.value = true;
+  if (dashboardRead) dashboardMovementBusy.value = true;
   const requestedPage = stockView ? stockPage.value : 1;
   const stockBalances = stockView
     ? readStockBalances(id, filter.value.trim(), requestedPage, current)
@@ -594,6 +597,7 @@ async function refresh() {
     });
   }
   if (m && view.value !== "stock") movements.value = m.movements;
+  if (dashboardRead && view.value === "home") dashboardMovementBusy.value = false;
   if (products.value.length === 1 && !receiptProduct.value) receiptProduct.value = products.value[0];
 }
 
@@ -929,6 +933,7 @@ watch([productId, () => product.value?.tracking, () => product.value?.unit_code,
   serialText.value = batchNumber.value = "";
 }, { flush: "sync" });
 watch(view, (next, previous) => {
+  if (next !== "home") dashboardMovementBusy.value = false;
   if (previous === "stock" && next !== "stock") {
     resetStockReport();
     resetMovementHistory();
@@ -1054,7 +1059,7 @@ const movementColumns=computed(()=>[
             data-test="open-pending-receipt">{{ t("openPendingReceipt") }}</a>
         </aside>
         <Dashboard v-if="view === 'home'" :key="companyId" :company-id="companyId" :role="current?.role ?? ''" :views="views" :selected="dashboard"
-          :movements="movements" :stock-failed="stockFailed" :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refresh" />
+          :movements="movements" :movement-busy="dashboardMovementBusy" :stock-failed="stockFailed" :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refresh" />
         <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }}
           <button type="button" class="underline" data-test="stock-read-retry" :disabled="expired || offline" @click="retryStockRead">{{ t("retry") }}</button>
         </div>
