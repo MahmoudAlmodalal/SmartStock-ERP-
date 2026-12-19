@@ -248,6 +248,54 @@ class TestInvoice(IntegrationTestCase):
                              [(credit.name, a, currency, money(110))])
             print("PASS internal receivables preview: 110 unused credit remains distinct from the 25 unallocated receipt",
                   flush=True)
+            with _as_erpnext():
+                self.assertEqual(money(frappe.db.get_value("Sales Invoice", credit.name, "outstanding_amount")), money(-110))
+                refund = get_payment_entry("Sales Invoice", credit.name, bank_account=cash, reference_date=day_two)
+                refund.update({"posting_date": day_two, "reference_no": f"SYNTH-AGING-{seed}-REFUND"})
+                self.assertEqual((refund.payment_type, refund.paid_from, refund.party, money(refund.paid_amount)),
+                                 ("Pay", cash, customer, money(110)))
+                self.assertEqual([(row.reference_doctype, row.reference_name, money(row.allocated_amount))
+                                  for row in refund.references], [("Sales Invoice", credit.name, money(-110))])
+                refund.flags.ignore_permissions = True
+                refund.insert()
+                refund.submit()
+                self.assertEqual(money(frappe.db.get_value("Sales Invoice", credit.name, "outstanding_amount")), money(0))
+                self.assertEqual(current_invoice_amounts([a, b]), [money(0), money(0)])
+                refund_entry = frappe.get_all("Payment Ledger Entry", filters={
+                    "company": company, "party": customer, "party_type": "Customer", "account_type": "Receivable",
+                    "voucher_type": "Payment Entry", "voucher_no": refund.name, "against_voucher_type": "Sales Invoice",
+                    "delinked": 0,
+                }, fields=["against_voucher_no", "posting_date", "account_currency", "amount_in_account_currency"])
+                self.assertEqual(
+                    [(row.against_voucher_no, str(row.posting_date), row.account_currency,
+                      money(row.amount_in_account_currency)) for row in refund_entry],
+                    [(credit.name, str(day_two), currency, money(110))],
+                )
+                settlement_total = sum(money(frappe.db.get_value("Payment Entry", name, "paid_amount"))
+                                       for name in (payment_a, payment_b))
+                self.assertEqual((settlement_total, settlement_total - money(refund.paid_amount)),
+                                 (money(352), money(242)))
+
+                payments_before = frappe.db.count("Payment Entry", {"company": company, "party": customer})
+                frappe.db.savepoint("recheck_consumed_customer_credit")
+                try:
+                    with self.assertRaises(frappe.ValidationError):
+                        repeat = get_payment_entry("Sales Invoice", credit.name, bank_account=cash, party_amount=-110,
+                                                   payment_type="Pay", reference_date=day_two)
+                        repeat.update({"posting_date": day_two, "reference_no": f"SYNTH-AGING-{seed}-SECOND-REFUND"})
+                        repeat.flags.ignore_permissions = True
+                        repeat.insert()
+                        repeat.submit()
+                    self.assertEqual(frappe.db.count("Payment Entry", {"company": company, "party": customer}),
+                                     payments_before)
+                finally:
+                    frappe.db.rollback(save_point="recheck_consumed_customer_credit")
+
+            after_refund = _customer_receivables_preview(COMPANY_A, customer_id, str(day_two))
+            self.assertEqual(after_refund, current)
+            self.assertEqual(_customer_receivables_preview(COMPANY_A, customer_id, str(day_one)), historical)
+            print("PASS native customer refund: one linked 110 offset, 242 net applied receipts, advance and old cutoff intact",
+                  flush=True)
             second_membership = frappe.db.exists("SmartStock Company Membership", {"company": COMPANY_B, "user": ADMINISTRATOR})
             if second_membership:
                 frappe.db.set_value("SmartStock Company Membership", second_membership, {"role": "Administrator", "active": 1})

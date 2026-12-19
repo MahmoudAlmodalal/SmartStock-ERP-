@@ -45,6 +45,8 @@ In the native report, select the fixture company and customer, use the invoice d
 
 Also record a separate day-2 advance of 25 without allocating it. It must appear as a standalone customer credit on day 2, not in day 1, and must not change either invoice's outstanding balance. After both invoices settle, the advance remains unused.
 
+A separate non-stock credit of 110 can be tracked by its own voucher. In the fixture, offset it with one native refund of 110 and verify zero unused credit, 242 net applied receipts (352 less 110), no second refund against the exhausted credit, and no stock entry. The independent unapplied receipt of 25 is not part of these applied-receipt totals. This does not verify a SmartStock refund action or bank transfer.
+
 The disposable fixture test is `smartstock.test_invoice.TestInvoice.test_native_receivables_cutoff_survives_next_day_customer_payment`. Compare the eventual SmartStock report and export to the same dated test before operator acceptance. Customer refund, tax, destination matching and Finance sign-off are separate checks.
 
 ## Partial customer returns
