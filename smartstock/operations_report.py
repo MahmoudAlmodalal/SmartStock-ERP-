@@ -184,6 +184,95 @@ def _customer_receivables_preview(company_id, customer_id, as_of, *, rehearsal_o
             "unallocated_credit_notes": sorted(credit_notes_open, key=lambda row: (row["currency"], row["voucher"]))}
 
 
+
+PAYABLES_CUTOFF_REHEARSAL_PROFILE = "smartstock_payables_cutoff_rehearsal"
+
+
+def _payables_cutoff_unverified():
+    return AccessError("payables_cutoff_unverified", 409,
+                       "Review unsupported or incomplete entries in ERPNext Accounts Payable.")
+
+
+def _payables_cutoff_amount(row, field):
+    try:
+        amount = Decimal(str(row.get(field)))
+    except (InvalidOperation, ValueError) as error:
+        raise _payables_cutoff_unverified() from error
+    if not amount.is_finite():
+        raise _payables_cutoff_unverified()
+    return amount
+
+
+def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of):
+    """Internal read-only rehearsal for submitted invoices and independent advances; no HTTP route."""
+    from smartstock.suppliers import SUPPLIER
+
+    access = require_company_access(public_uuid(company_id, "company_id"))
+    if "manage_invoices" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Supplier payable rehearsals require invoice access.")
+    site = getattr(frappe.local, "site", None)
+    enabled = frappe.conf.get(PAYABLES_CUTOFF_REHEARSAL_PROFILE)
+    if (not isinstance(site, str) or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", site)
+            or not isinstance(enabled, dict) or enabled.get(access.company_id) is not True):
+        raise AccessError("payables_cutoff_unavailable", 404, "The supplier payable rehearsal is not enabled here.")
+
+    supplier_id = public_uuid(supplier_id, "supplier_id")
+    cutoff = _date(as_of, "as_of")
+    if cutoff > frappe.utils.getdate():
+        raise _invalid("as_of", "Choose today or an earlier date.")
+    profiles = frappe.conf.get("smartstock_supplier_payables")
+    settings = profiles.get(access.company_id) if isinstance(profiles, dict) else None
+    suppliers = settings.get("suppliers") if isinstance(settings, dict) else None
+    native = suppliers.get(supplier_id) if isinstance(suppliers, dict) else None
+    if (not isinstance(native, str) or not native
+            or not frappe.db.exists(SUPPLIER, {"company": access.company_id, "name": supplier_id})
+            or not frappe.db.exists("Supplier", native)):
+        raise AccessError("supplier_not_found", 404, "The mapped supplier was not found in the selected company.")
+    if sum(value == native for value in suppliers.values()) != 1:
+        raise _payables_cutoff_unverified()
+
+    from erpnext.accounts.report.accounts_payable.accounts_payable import execute
+
+    with _as_erpnext():
+        _, rows, *_ = execute({"company": access.erpnext_company, "party_type": "Supplier", "party": [native],
+                                "report_date": str(cutoff), "ageing_based_on": "Due Date", "age_as_on": "Report Date",
+                                "show_future_payments": 0, "in_party_currency": 1})
+    invoices, advances, seen = [], [], set()
+    for row in rows:
+        if not row:
+            continue
+        kind, voucher, currency = (row.get(field) for field in ("voucher_type", "voucher_no", "account_currency"))
+        if (row.get("party") != native or kind not in ("Purchase Invoice", "Payment Entry")
+                or not isinstance(voucher, str) or not voucher
+                or not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency)
+                or (kind, voucher) in seen):
+            raise _payables_cutoff_unverified()
+        seen.add((kind, voucher))
+        billed, paid, credits, outstanding = (
+            _payables_cutoff_amount(row, field) for field in ("invoiced", "paid", "credit_note", "outstanding")
+        )
+        native_scope = {"name": voucher, "company": access.erpnext_company, "docstatus": 1,
+                        "posting_date": ["<=", str(cutoff)]}
+        if kind == "Purchase Invoice" and billed > 0 and paid >= 0 and credits >= 0 and outstanding > 0:
+            due = frappe.db.get_value(kind, {**native_scope, "supplier": native, "is_return": 0}, "due_date")
+            if not due:
+                raise _payables_cutoff_unverified()
+            invoices.append({"voucher": voucher, "currency": currency, "due_date": str(due),
+                             "billed": format(billed, "f"), "allocated_payments": format(paid, "f"),
+                             "allocated_credits": format(credits, "f"), "outstanding": format(outstanding, "f")})
+        elif kind == "Payment Entry" and billed == credits == 0 and paid > 0 and outstanding == -paid:
+            if not frappe.db.exists(kind, {**native_scope, "party_type": "Supplier", "party": native, "payment_type": "Pay"}):
+                raise _payables_cutoff_unverified()
+            advances.append({"voucher": voucher, "currency": currency, "unused": format(-outstanding, "f")})
+        else:
+            # No partial result when there is an unhandled credit or journal row.
+            raise _payables_cutoff_unverified()
+
+    return {"company_id": access.company_id, "supplier_id": supplier_id, "as_of": str(cutoff),
+            "invoices": sorted(invoices, key=lambda row: (row["currency"], row["due_date"], row["voucher"])),
+            "unallocated_advances": sorted(advances, key=lambda row: (row["currency"], row["voucher"]))}
+
+
 def audit(company_id, page=None, page_size=None):
     access = _access(company_id)
     page, size, offset = page_window(page, page_size)

@@ -52,6 +52,7 @@ class TestSuppliers(IntegrationTestCase):
         from erpnext.accounts.report.accounts_payable.accounts_payable import execute
         from frappe.utils import add_days, nowdate
 
+        from smartstock.operations_report import PAYABLES_CUTOFF_REHEARSAL_PROFILE, _supplier_payables_cutoff_preview
         from smartstock.restore_fixture import FIXTURE_SITE
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
@@ -70,6 +71,8 @@ class TestSuppliers(IntegrationTestCase):
         later = nowdate()
         earlier = str(add_days(later, -1))
         seed = uuid4().hex[:12]
+        internal = add_supplier({"company_id": COMPANY_A, "name": f"Synthetic mapped payable {seed}"})["supplier_id"]
+        other = add_supplier({"company_id": COMPANY_A, "name": f"Synthetic unmapped payable {seed}"})["supplier_id"]
         stock_before = tuple(frappe.db.count(doctype, {"company": company})
                              for doctype in ("Stock Entry", "Stock Ledger Entry"))
 
@@ -144,6 +147,40 @@ class TestSuppliers(IntegrationTestCase):
             self.assertEqual([money(frappe.db.get_value("Purchase Invoice", voucher, "outstanding_amount"))
                               for voucher in (first, second)], [money(60), money(60)])
 
+        def preview(day, supplier_id=internal):
+            return _supplier_payables_cutoff_preview(COMPANY_A, supplier_id, str(day))
+
+        self.assertEqual(code(self, lambda: preview(earlier)), "payables_cutoff_unavailable")
+        config = {
+            PAYABLES_CUTOFF_REHEARSAL_PROFILE: {COMPANY_A: True},
+            "smartstock_supplier_payables": {COMPANY_A: {"suppliers": {internal: supplier.name}}},
+        }
+        with patch.dict(frappe.conf, config):
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: preview(later)), "permission_denied")
+            self.assertEqual(code(self, lambda: preview(later, other)), "supplier_not_found")
+
+            def amounts(result):
+                return {row["voucher"]: (row["currency"], row["due_date"], money(row["billed"]),
+                                          money(row["allocated_payments"]), money(row["allocated_credits"]),
+                                          money(row["outstanding"])) for row in result["invoices"]}
+
+            before, after = preview(earlier), preview(later)
+            self.assertEqual((before["company_id"], before["supplier_id"], before["as_of"]), (COMPANY_A, internal, earlier))
+            self.assertEqual(after["as_of"], str(later))
+            self.assertEqual(amounts(before), {first: (currency, earlier, money(90), money(0), money(0), money(90)),
+                                               second: (currency, earlier, money(60), money(0), money(0), money(60))})
+            self.assertEqual(amounts(after), {first: (currency, earlier, money(90), money(30), money(0), money(60)),
+                                              second: amounts(before)[second]})
+            self.assertEqual(before["unallocated_advances"], [])
+            self.assertEqual([(row["voucher"], row["currency"], money(row["unused"])) for row in after["unallocated_advances"]],
+                             [(advance.name, currency, money(15))])
+            self.assertEqual(preview(earlier), before)
+            alias_config = {"smartstock_supplier_payables": {COMPANY_A: {"suppliers": {internal: supplier.name, other: supplier.name}}}}
+            with patch.dict(frappe.conf, alias_config):
+                self.assertEqual(code(self, lambda: preview(later)), "payables_cutoff_unverified")
+
+        print("PASS guarded internal supplier payables: 90 and 60 before, 60 and 60 later, independent advance 15", flush=True)
         self.assertEqual(tuple(frappe.db.count(doctype, {"company": company})
                                for doctype in ("Stock Entry", "Stock Ledger Entry")), stock_before)
         print("PASS dated native payables: original invoices 90 and 60 remain reproducible after a later 30 payment and a separate 15 advance",

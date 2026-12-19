@@ -59,3 +59,111 @@ class DatevFormatTests(unittest.TestCase):
             postings(entries, {"debtors": "10000"}, "debtors", "CR-1", self.posting_date)
         with self.assertRaisesRegex(DatevFormatError, "balanced receivable"):
             postings(entries[:-1], self.accounts, "debtors", "CR-1", self.posting_date)
+
+
+class PayablesCutoffRehearsalTests(unittest.TestCase):
+    def setUp(self):
+        from contextlib import ExitStack, nullcontext
+        from importlib import import_module
+        import sys
+        from unittest.mock import Mock, patch
+
+        import conftest  # noqa: F401
+        import frappe
+
+        with patch.dict(sys.modules, {
+            "smartstock.inventory_trace": SimpleNamespace(delivery_identities=None),
+            "smartstock.repairs": SimpleNamespace(financial_rows=None),
+        }):
+            self.report = import_module("smartstock.operations_report")
+        self.company = "b0000000-0000-4000-8000-000000000001"
+        self.supplier = "b0000000-0000-4000-8000-000000000008"
+        self.other_company = "b0000000-0000-4000-8000-000000000009"
+        self.access = SimpleNamespace(company_id=self.company, erpnext_company="Fixture ERPNext A", capabilities={"manage_invoices"})
+        self.local = SimpleNamespace(site="fixture-payable-a.smartstock.localhost")
+        self.vendor = "Synthetic supplier"
+        self.config = {
+            self.report.PAYABLES_CUTOFF_REHEARSAL_PROFILE: {self.company: True},
+            "smartstock_supplier_payables": {
+                self.company: {"suppliers": {self.supplier: self.vendor}},
+                self.other_company: {"suppliers": {self.supplier: "Other fixture supplier"}},
+            },
+        }
+        self.execute = Mock()
+        self.db = SimpleNamespace(exists=Mock(return_value=True), get_value=Mock(return_value=date(2026, 12, 12)))
+        self.today = "2026-12-13"
+        self.cutoff = "2026-12-12"
+        self.invoice = {"voucher_type": "Purchase Invoice", "voucher_no": "SYNTH-PINV", "party": self.vendor,
+                        "account_currency": "EUR", "invoiced": "90", "paid": "30", "credit_note": "0", "outstanding": "60"}
+        self.advance = {"voucher_type": "Payment Entry", "voucher_no": "SYNTH-ADV", "party": self.vendor,
+                        "account_currency": "EUR", "invoiced": "0", "paid": "15", "credit_note": "0", "outstanding": "-15"}
+        self.execute.return_value = ([], [self.invoice, self.advance], None)
+        stack = self.enterContext(ExitStack())
+        native = "erpnext.accounts.report.accounts_payable.accounts_payable"
+        stack.enter_context(patch.dict(sys.modules, {native: SimpleNamespace(execute=self.execute)}))
+        stack.enter_context(patch.object(frappe, "local", self.local, create=True))
+        stack.enter_context(patch.object(frappe, "conf", self.config, create=True))
+        stack.enter_context(patch.object(frappe, "db", self.db, create=True))
+        stack.enter_context(patch.object(frappe, "utils", SimpleNamespace(getdate=lambda: date.fromisoformat(self.today)), create=True))
+        stack.enter_context(patch.object(self.report, "require_company_access", return_value=self.access))
+        stack.enter_context(patch.object(self.report, "_as_erpnext", side_effect=nullcontext))
+
+    def read(self):
+        return self.report._supplier_payables_cutoff_preview(self.company, self.supplier, self.cutoff)
+
+    def assert_code(self, expected):
+        from smartstock.access import AccessError
+
+        with self.assertRaises(AccessError) as failure:
+            self.read()
+        self.assertEqual(failure.exception.code, expected)
+
+    def test_gate_does_not_touch_records_when_role_or_fixture_is_unavailable(self):
+        self.access.capabilities = {"view_catalog"}
+        self.assert_code("permission_denied")
+        self.access.capabilities = {"manage_invoices"}
+        self.local.site = "restore-payable.smartstock.localhost"
+        self.assert_code("payables_cutoff_unavailable")
+        self.local.site = "fixture-payable-a.smartstock.localhost"
+        self.config[self.report.PAYABLES_CUTOFF_REHEARSAL_PROFILE] = {self.other_company: True}
+        self.assert_code("payables_cutoff_unavailable")
+        self.db.exists.assert_not_called()
+        self.db.get_value.assert_not_called()
+        self.execute.assert_not_called()
+
+    def test_current_supplier_advances_are_separate_and_every_native_document_is_scoped(self):
+        result = self.read()
+        self.assertEqual(result["company_id"], self.company)
+        self.assertEqual(result["supplier_id"], self.supplier)
+        self.assertEqual(result["as_of"], self.cutoff)
+        self.assertEqual([row["outstanding"] for row in result["invoices"]], ["60"])
+        self.assertEqual(result["unallocated_advances"], [{"voucher": "SYNTH-ADV", "currency": "EUR", "unused": "15"}])
+        query = self.execute.call_args.args[0]
+        self.assertEqual(query, {"company": "Fixture ERPNext A", "party_type": "Supplier", "party": [self.vendor],
+                                 "report_date": self.cutoff, "ageing_based_on": "Due Date", "age_as_on": "Report Date",
+                                 "show_future_payments": 0, "in_party_currency": 1})
+        payable = self.db.get_value.call_args.args[1]
+        payment = self.db.exists.call_args.args[1]
+        self.assertEqual(payable["company"], "Fixture ERPNext A")
+        self.assertEqual(payable["supplier"], self.vendor)
+        self.assertEqual(payable["posting_date"], ["<=", self.cutoff])
+        self.assertEqual(payment["party"], self.vendor)
+        self.assertEqual(payment["company"], "Fixture ERPNext A")
+        self.assertEqual(payment["payment_type"], "Pay")
+
+    def test_invalid_supplier_mapping_never_opens_the_native_report(self):
+        for invalid in (["not a profile"], {self.company: {"suppliers": [self.vendor]}}):
+            with self.subTest(invalid=invalid):
+                self.config["smartstock_supplier_payables"] = invalid
+                self.assert_code("supplier_not_found")
+        self.execute.assert_not_called()
+        self.db.get_value.assert_not_called()
+
+    def test_untrusted_native_row_rejects_the_whole_snapshot(self):
+        for field, invalid in (("party", "Different supplier"), ("account_currency", "not-currency"),
+                               ("voucher_type", "Journal Entry"), ("outstanding", "NaN")):
+            with self.subTest(field=field):
+                self.execute.return_value = ([], [self.invoice, {**self.advance, field: invalid}], None)
+                self.assert_code("payables_cutoff_unverified")
+        self.execute.return_value = ([], [self.invoice, self.invoice], None)
+        self.assert_code("payables_cutoff_unverified")
