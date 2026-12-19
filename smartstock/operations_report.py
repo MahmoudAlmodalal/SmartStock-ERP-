@@ -342,6 +342,100 @@ def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of, *, include
     return result
 
 
+ORDER_COST_SCOPE_REHEARSAL_PROFILE = "smartstock_order_cost_scope_rehearsal"
+
+
+def _stocked_dispatch_cost_scope(company_id, order_id):
+    """Find exact source rows for one simple, fully posted fixture delivery."""
+    from smartstock.shipments import SHIPMENT
+
+    access = require_company_access(public_uuid(company_id, "company_id"))
+    if "manage_invoices" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Invoice access is required to review order cost.")
+    site = getattr(frappe.local, "site", None)
+    profile = frappe.conf.get(ORDER_COST_SCOPE_REHEARSAL_PROFILE)
+    if (not isinstance(site, str) or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", site)
+            or not isinstance(profile, dict) or profile.get(access.company_id) is not True):
+        raise AccessError("order_cost_rehearsal_unavailable", 404, "The order cost rehearsal is unavailable.")
+    order_id = public_uuid(order_id, "order_id")
+    order = frappe.db.get_value(ORDER, {"company": access.company_id, "name": order_id},
+                                ["status", "sales_order", "delivery_note", "delivery_return"], as_dict=True)
+    if not order:
+        raise AccessError("order_not_found", 404, "Choose an order from this company.")
+
+    def unverified():
+        return AccessError("order_cost_scope_unverified", 409, "The order needs review before reading cost.")
+
+    if (order.status != "dispatched" or not order.sales_order or not order.delivery_note or order.delivery_return
+            or frappe.db.exists(SHIPMENT, {"company": access.company_id, "order": order_id})):
+        raise unverified()
+    company = access.erpnext_company
+    currency = frappe.db.get_value("Company", company, "default_currency")
+    if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+        raise unverified()
+    sales = frappe.db.get_value("Sales Order", {"name": order.sales_order, "company": company, "docstatus": 1,
+                                                "currency": currency}, "customer")
+    if not sales or not frappe.db.exists("Delivery Note", {"name": order.delivery_note, "company": company,
+                                                           "currency": currency, "customer": sales, "docstatus": 1, "is_return": 0}):
+        raise unverified()
+    if (frappe.db.exists("Delivery Note", {"company": company, "return_against": order.delivery_note,
+                                           "docstatus": 1, "is_return": 1})
+            or frappe.db.exists("Packed Item", {"parenttype": "Delivery Note", "parent": order.delivery_note})):
+        raise unverified()
+
+    if frappe.db.exists("Delivery Note Item", {"parenttype": "Delivery Note", "parent": ["!=", order.delivery_note],
+                                                 "docstatus": 1, "against_sales_order": order.sales_order}):
+        raise unverified()
+
+    def whole_stock_quantity(row):
+        try:
+            quantity, units = Decimal(str(row.stock_qty)), Decimal(str(row.conversion_factor))
+        except (InvalidOperation, ValueError) as error:
+            raise unverified() from error
+        if (not quantity.is_finite() or quantity <= 0 or quantity != quantity.to_integral_value()
+                or not units.is_finite() or units != 1):
+            raise unverified()
+        return quantity
+
+    ordered = frappe.get_all("Sales Order Item", {"parenttype": "Sales Order", "parent": order.sales_order},
+                            ["name", "item_code", "stock_qty", "conversion_factor"],
+                            order_by="idx asc, name asc", limit_page_length=101)
+    if not ordered or len(ordered) > 100:
+        raise unverified()
+    expected, outstanding = {}, {}
+    for row in ordered:
+        if not row.name or not row.item_code or row.name in expected:
+            raise unverified()
+        expected[row.name] = row.item_code
+        outstanding[row.name] = whole_stock_quantity(row)
+
+    details = frappe.get_all("Delivery Note Item", {"parenttype": "Delivery Note", "parent": order.delivery_note},
+                             ["name", "item_code", "warehouse", "against_sales_order", "so_detail",
+                              "stock_qty", "conversion_factor"],
+                             order_by="idx asc, name asc", limit_page_length=101)
+    if not details or len(details) > 100:
+        raise unverified()
+    detail_ids, item_ids, evidence = set(), set(), []
+    for row in details:
+        if (not row.name or not row.item_code or not row.warehouse or row.name in detail_ids
+                or row.against_sales_order != order.sales_order or expected.get(row.so_detail) != row.item_code):
+            raise unverified()
+        quantity = whole_stock_quantity(row)
+        if quantity > outstanding[row.so_detail]:
+            raise unverified()
+        outstanding[row.so_detail] -= quantity
+        detail_ids.add(row.name)
+        item_ids.add(row.item_code)
+        evidence.append({"detail": row.name, "item": row.item_code, "warehouse": row.warehouse, "quantity": format(quantity, "f")})
+    if any(outstanding.values()):
+        raise unverified()
+    stocked = set(frappe.get_all("Item", {"name": ["in", sorted(item_ids)], "is_stock_item": 1}, pluck="name"))
+    if stocked != item_ids:
+        raise unverified()
+    return {"company_id": access.company_id, "native_company": company, "order_id": order_id,
+            "currency": currency, "delivery_note": order.delivery_note, "source_rows": evidence}
+
+
 def audit(company_id, page=None, page_size=None):
     access = _access(company_id)
     page, size, offset = page_window(page, page_size)

@@ -67,6 +67,74 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(ledger(), moves)
             self.assertEqual(print_invoice(COMPANY_A, order, "pdf")["document"], "invoice")
 
+    def test_internal_order_cost_scope_reads_only_the_selected_disposable_delivery(self):
+        import re
+
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _stocked_dispatch_cost_scope
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Order-cost scope evidence requires the disposable SmartStock fixture.")
+        with signed_in_as(ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            (order,) = reserved_orders(f"SYNTH-COST-SCOPE-{seed}\ti1\t2026-12-01\tRAM-001\t2")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            self.assertEqual(code(self, lambda: _stocked_dispatch_cost_scope(COMPANY_A, order)),
+                             "order_cost_rehearsal_unavailable")
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                self.assertEqual(code(self, lambda: _stocked_dispatch_cost_scope(COMPANY_A, order)),
+                                 "order_cost_scope_unverified")
+                self.assertEqual(code(self, lambda: _stocked_dispatch_cost_scope(COMPANY_A, str(uuid4()))),
+                                 "order_not_found")
+                confirm_pick(params)
+                delivery = dispatch_order(params)["delivery_note"]
+                count = ledger()
+                before = _stocked_dispatch_cost_scope(COMPANY_A, order)
+                self.assertEqual((before["company_id"], before["native_company"], before["order_id"],
+                                  before["currency"], before["delivery_note"]),
+                                 (COMPANY_A, "Fixture Company A", order, "EUR", delivery))
+                native = frappe.get_doc("Delivery Note", delivery)
+                self.assertEqual([(row["detail"], row["item"], row["warehouse"], Decimal(row["quantity"]))
+                                  for row in before["source_rows"]],
+                                 [(row.name, row.item_code, row.warehouse, Decimal(str(row.stock_qty))) for row in native.items])
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, lambda: _stocked_dispatch_cost_scope(COMPANY_A, order)),
+                                     "permission_denied")
+                original_get_all = frappe.get_all
+
+                def wrong_link(doctype, *args, **kwargs):
+                    rows = original_get_all(doctype, *args, **kwargs)
+                    if doctype == "Delivery Note Item" and rows:
+                        rows[0].against_sales_order = "other-fixture-order"
+                    return rows
+
+                with patch.object(frappe, "get_all", side_effect=wrong_link):
+                    self.assertEqual(code(self, lambda: _stocked_dispatch_cost_scope(COMPANY_A, order)),
+                                     "order_cost_scope_unverified")
+                def short_delivery(doctype, *args, **kwargs):
+                    rows = original_get_all(doctype, *args, **kwargs)
+                    if doctype == "Delivery Note Item" and rows:
+                        rows[0].stock_qty = 1
+                    return rows
+
+                with patch.object(frappe, "get_all", side_effect=short_delivery):
+                    self.assertEqual(code(self, lambda: _stocked_dispatch_cost_scope(COMPANY_A, order)),
+                                     "order_cost_scope_unverified")
+                original_exists = frappe.db.exists
+
+                def competing_delivery(doctype, filters=None, *args, **kwargs):
+                    if (doctype == "Delivery Note Item" and isinstance(filters, dict)
+                            and filters.get("against_sales_order") == native.items[0].against_sales_order):
+                        return "another-submitted-delivery-line"
+                    return original_exists(doctype, filters, *args, **kwargs)
+
+                with patch.object(frappe.db, "exists", side_effect=competing_delivery):
+                    self.assertEqual(code(self, lambda: _stocked_dispatch_cost_scope(COMPANY_A, order)),
+                                     "order_cost_scope_unverified")
+                self.assertEqual(_stocked_dispatch_cost_scope(COMPANY_A, order), before)
+                self.assertEqual(ledger(), count)
+        print("PASS internal order cost scope verifies one posted delivery without reading cost or changing stock", flush=True)
+
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
         """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
         import re
