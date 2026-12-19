@@ -36,6 +36,21 @@ async function smokeContext(options) {
 const results = [];
 const check = (name, ok) => { results.push([name, ok]); console.log(ok ? "PASS" : "FAIL", name); };
 
+async function receivablesRehearsalHttp(page, companyId) {
+  const search = new URLSearchParams({
+    company_id: companyId, customer_id: randomUUID(), as_of: "2026-12-01",
+  });
+  return page.evaluate(async query => {
+    const response = await fetch(`/api/method/smartstock.api.v1.customer_receivables_rehearsal?${query}`, {
+      headers: { Accept: "application/json" }, cache: "no-store",
+    });
+    const data = await response.json();
+    return { status: response.status, cache: response.headers.get("cache-control") ?? "",
+      code: data.error?.code, hasProjection: Boolean(data.message) };
+  }, search.toString());
+}
+
+
 const context = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
 const page = await context.newPage();
 
@@ -542,6 +557,10 @@ await shot("real-receipt-done");
     await ownerDashboard.click('[data-test="signin-submit"]');
     const nav = ownerDashboard.locator('[data-test="nav-home"]');
     await nav.waitFor();
+    const financeDenied = await receivablesRehearsalHttp(ownerDashboard, companyA);
+    check("real: receivables rehearsal HTTPS denies a signed-in non-Finance user without returning data",
+      financeDenied.status === 403 && financeDenied.code === "permission_denied" && !financeDenied.hasProjection
+      && /no-store/i.test(financeDenied.cache));
     await ownerDashboard.click('[data-test="nav-warehouse"]');
     await ownerDashboard.locator('[data-test="warehouse-shelf"]').first().waitFor();
     ownerDashboard.on("request", trackWrites);
@@ -5937,6 +5956,10 @@ if (results.every(([, ok]) => ok)) {
     await finance.fill('[data-test="pwd"]', PASSWORD);
     await finance.click('[data-test="signin-submit"]');
     await finance.waitForURL(`**#/${fixtureCompany}/home`);
+    const optInRequired = await receivablesRehearsalHttp(finance, fixtureCompany);
+    check("real: receivables rehearsal HTTPS stays disabled by default for signed-in Finance",
+      optInRequired.status === 404 && optInRequired.code === "receivables_rehearsal_unavailable"
+      && !optInRequired.hasProjection && /no-store/i.test(optInRequired.cache));
     await finance.click('[data-test="nav-catalog"]');
     await finance.fill('[data-test="supplier-name"]', "Restore Check Supplier");
     const added = await fixturePostReply(finance, "add_supplier", () => finance.click('[data-test="supplier-add"]'));

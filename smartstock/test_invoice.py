@@ -296,6 +296,27 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(_customer_receivables_preview(COMPANY_A, customer_id, str(day_one)), historical)
             print("PASS native customer refund: one linked 110 offset, 242 net applied receipts, advance and old cutoff intact",
                   flush=True)
+            from smartstock.api.v1 import customer_receivables_rehearsal
+            from smartstock.operations_report import RECEIVABLES_REHEARSAL_PROFILE, _receivables_rehearsal_enabled
+
+            def guarded_read():
+                return _customer_receivables_preview(COMPANY_A, customer_id, str(day_one), rehearsal_only=True)
+
+            with patch("erpnext.accounts.report.accounts_receivable.accounts_receivable.execute") as ledger_read:
+                for off in (None, [COMPANY_A], {COMPANY_A: "true"}, {COMPANY_B: True}):
+                    with patch.dict(frappe.conf, {RECEIVABLES_REHEARSAL_PROFILE: off}):
+                        self.assertEqual(code(self, guarded_read), "receivables_rehearsal_unavailable")
+                ledger_read.assert_not_called()
+            with patch.dict(frappe.conf, {RECEIVABLES_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                self.assertFalse(_receivables_rehearsal_enabled(COMPANY_A, "erp.production.example"))
+                self.assertFalse(_receivables_rehearsal_enabled(COMPANY_B, frappe.local.site))
+                self.assertEqual(customer_receivables_rehearsal(COMPANY_A, customer_id, str(day_one)), historical)
+                self.assertEqual(customer_receivables_rehearsal(COMPANY_A, customer_id, str(day_two)), after_refund)
+                with acting_as(VIEWER), patch("erpnext.accounts.report.accounts_receivable.accounts_receivable.execute") as ledger_read:
+                    self.assertEqual(code(self, guarded_read), "permission_denied")
+                    ledger_read.assert_not_called()
+            print("PASS customer receivables rehearsal is disabled by default and reads only an explicitly enabled fixture",
+                  flush=True)
             second_membership = frappe.db.exists("SmartStock Company Membership", {"company": COMPANY_B, "user": ADMINISTRATOR})
             if second_membership:
                 frappe.db.set_value("SmartStock Company Membership", second_membership, {"role": "Administrator", "active": 1})

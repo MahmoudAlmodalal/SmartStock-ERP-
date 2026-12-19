@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
@@ -82,11 +83,26 @@ def _receivables_amount(row, field):
     return amount
 
 
-def _customer_receivables_preview(company_id, customer_id, as_of):
-    """Internal, single-customer ledger projection. Not a published API or a full Finance report."""
+RECEIVABLES_REHEARSAL_PROFILE = "smartstock_receivables_rehearsal"
+
+
+def _receivables_rehearsal_enabled(company_id, site):
+    profile = frappe.conf.get(RECEIVABLES_REHEARSAL_PROFILE)
+    return (
+        isinstance(site, str)
+        and re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", site) is not None
+        and isinstance(profile, dict)
+        and profile.get(company_id) is True
+    )
+
+
+def _customer_receivables_preview(company_id, customer_id, as_of, *, rehearsal_only=False):
+    """Single-customer ledger projection. HTTP access is confined to opted-in disposable fixtures."""
     access = require_company_access(public_uuid(company_id, "company_id"))
     if "manage_invoices" not in access.capabilities:
         raise AccessError("permission_denied", 403, "Receivables require invoice access.")
+    if rehearsal_only and not _receivables_rehearsal_enabled(access.company_id, getattr(frappe.local, "site", None)):
+        raise AccessError("receivables_rehearsal_unavailable", 404, "The receivables rehearsal is not enabled here.")
     customer_id = public_uuid(customer_id, "customer_id")
     cutoff = _date(as_of, "as_of")
     if cutoff > frappe.utils.getdate():
