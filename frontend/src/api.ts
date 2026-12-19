@@ -87,6 +87,8 @@ export type ApiErrorCode =
   | "datev_configuration"
   | "datev_empty"
   | "receivables_rehearsal_unavailable"
+  | "payables_cutoff_unavailable"
+  | "payables_cutoff_unverified"
   | "receivables_unverified"
   | "return_quarantine_unavailable"
   | "payables_configuration"
@@ -112,6 +114,8 @@ export class ApiError extends Error {
 
 const KNOWN: ApiErrorCode[] = [
   "receivables_rehearsal_unavailable",
+  "payables_cutoff_unavailable",
+  "payables_cutoff_unverified",
   "receivables_unverified",
   "stale_price_proposal",
   "stale_company_profile",
@@ -258,6 +262,7 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
 export interface Capabilities { company_id: string; capabilities: string[] }
 export interface Context {
   receivables_rehearsal?: true;
+  payables_cutoff_rehearsal?: true;
   user: { login: string; name: string };
   companies: { company_id: string; name: string; role: string }[];
   company_id?: string;
@@ -359,6 +364,17 @@ export interface RepairReplacement {
 }
 export type RepairDetail = Repair & { replacements?: RepairReplacement[]; installations?: RepairInstallation[]; requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified"; part_serial?: string } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
+export interface SupplierPayableChoices {
+  company_id: string; search: string; business_date: string; has_more: boolean;
+  suppliers: { supplier_id: string; display_name: string }[];
+}
+export interface SupplierPayableSnapshot {
+  company_id: string; supplier_id: string; as_of: string;
+  invoices: { voucher: string; currency: string; due_date: string; billed: string;
+    allocated_payments: string; allocated_credits: string; outstanding: string }[];
+  unallocated_advances: { voucher: string; currency: string; unused: string }[];
+}
+
 export interface ReceivablesRehearsal {
   company_id: string;
   as_of: string;
@@ -694,6 +710,10 @@ export const api = {
     call<{ orders: Order[] }>("GET", "list_orders", { company_id, order_reference }, "no-store").then(r => r.data),
   sales: (company_id: string, search?:string) =>
     call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
+  supplierPayablesChoices: (company_id: string, search = "") =>
+    call<SupplierPayableChoices>("GET", "supplier_payables_rehearsal_options", { company_id, search }, "no-store").then(r => r.data),
+  supplierPayablesSnapshot: (company_id: string, supplier_id: string, as_of: string) =>
+    call<SupplierPayableSnapshot>("GET", "supplier_payables_rehearsal", { company_id, supplier_id, as_of }, "no-store").then(r => r.data),
   receivablesRehearsalOptions: (company_id: string, search = "") =>
     call<{ company_id: string; search: string; business_date: string; has_more: boolean; customers: Pick<SalesCustomer, "customer_id" | "display_name">[] }>(
       "GET", "customer_receivables_rehearsal_options", { company_id, search }, "no-store").then(r => r.data),

@@ -4898,6 +4898,70 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
 }
 
+// The disposable supplier read stays isolated from any payment action, including on a narrow RTL screen.
+{
+  const finance = await open("admin", "ar");
+  const company = "a0000000-0000-4000-8000-000000000001";
+  const supplier = "a0000000-0000-4000-9000-000000000008";
+  const today = "2026-12-19", cutoff = "2026-12-18";
+  let reads = 0, posts = 0;
+  try {
+    await finance.setViewportSize({ width: 375, height: 860 });
+    await finance.route(url => url.pathname.endsWith(".context"), async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      if (data.message?.company_id === company) data.message.payables_cutoff_rehearsal = true;
+      await route.fulfill({ response, json: data });
+    });
+    await finance.route(url => url.pathname.endsWith(".supplier_payables_rehearsal_options"), route => {
+      const request = route.request();
+      const query = new URL(request.url()).searchParams;
+      assert.deepEqual([request.method(), query.get("company_id"), query.get("search") ?? ""], ["GET", company, ""]);
+      return route.fulfill({ json: { message: {
+        company_id: company, search: "", business_date: today, has_more: false,
+        suppliers: [{ supplier_id: supplier, display_name: "مورّد تجريبي" }],
+      } } });
+    });
+    await finance.route(url => url.pathname.endsWith(".supplier_payables_rehearsal"), route => {
+      const request = route.request();
+      const query = new URL(request.url()).searchParams;
+      assert.deepEqual([request.method(), query.get("company_id"), query.get("supplier_id"), query.get("as_of")],
+        ["GET", company, supplier, cutoff]);
+      reads++;
+      return route.fulfill({ json: { message: {
+        company_id: company, supplier_id: supplier, as_of: cutoff,
+        invoices: [{ voucher: "SYNTH-SUPPLIER-INV", currency: "EUR", due_date: cutoff, billed: "90.00",
+          allocated_payments: "30.00", allocated_credits: "0.00", outstanding: "60.00" }],
+        unallocated_advances: [{ voucher: "SYNTH-SUPPLIER-ADV", currency: "EUR", unused: "15.00" }],
+      } } });
+    });
+    finance.on("request", request => {
+      if (request.method() !== "GET" && /supplier_payables|supplier_payment/.test(new URL(request.url()).pathname)) posts++;
+    });
+    await finance.reload();
+    await finance.locator('[data-test="dashboard"]').waitFor();
+    await finance.locator('[data-test="nav-more"]').click();
+    await finance.locator('[data-test="nav-finance"]').click();
+    const panel = finance.locator('[data-test="supplier-payables-rehearsal"]');
+    await panel.locator('[data-test="payables-supplier"]').selectOption(supplier);
+    const day = panel.locator('[data-test="payables-cutoff"]');
+    assert.equal(await day.inputValue(), today);
+    await day.fill(cutoff);
+    assert.equal(reads, 0);
+    await panel.locator('[data-test="payables-read"]').click();
+    const invoice = panel.locator('[data-test="payables-invoice"]');
+    await invoice.waitFor();
+    assert.deepEqual(await invoice.locator("dd").allTextContents(), ["90.00 EUR", "30.00 EUR", "0.00 EUR", "60.00 EUR"]);
+    assert.match(await panel.locator('[data-test="payables-advance"]').innerText(), /15[.]00 EUR/);
+    const fits = await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
+      document.documentElement.scrollWidth <= window.innerWidth + 1);
+    check("Supplier payable fixture is read-only on Arabic mobile and shows the advance separately",
+      fits && reads === 1 && posts === 0 && await finance.locator("html").getAttribute("dir") === "rtl");
+  } finally {
+    await finance.context().close();
+  }
+}
+
 // A large set of stored review rows is independently pageable.
 {
   const admin = await open("admin");

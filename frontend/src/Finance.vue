@@ -3,8 +3,9 @@ import { useDraft } from "./useDraft";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type DatevBatch, type ReceivablesRehearsal, type SalesCustomer } from "./api";
 import { t } from "./i18n";
+import SupplierPayablesRehearsal from "./SupplierPayablesRehearsal.vue";
 
-const props = defineProps<{ record?:string; companyId: string; receivablesRehearsal?: boolean }>();
+const props = defineProps<{ record?:string; companyId: string; receivablesRehearsal?: boolean; payablesRehearsal?: boolean }>();
 const batches = ref<DatevBatch[]>([]);
 const start = ref("");
 const end = ref("");
@@ -268,6 +269,7 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
 <template>
   <section class="space-y-4" data-test="finance">
     <h2 class="text-xl font-semibold">{{ t("datevTitle") }}</h2>
+    <SupplierPayablesRehearsal v-if="props.payablesRehearsal === true" :key="props.companyId" :company-id="props.companyId" />
     <div v-if="props.receivablesRehearsal === true" class="panel space-y-3" data-test="finance-rehearsal">
       <h3 class="font-semibold">{{ t("receivablesRehearsal.title") }}</h3>
       <p>{{ t("receivablesRehearsal.readOnly") }}</p>

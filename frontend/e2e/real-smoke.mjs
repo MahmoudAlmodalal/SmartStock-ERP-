@@ -5946,6 +5946,7 @@ try {
 // The earlier purchasing tests deliberately used reference-only invoices.
 if (results.every(([, ok]) => ok)) {
   const financeContext = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  let disableSupplierPayables;
   try {
     assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
     const fixtureCompany = "a0000000-0000-4000-8000-000000000001";
@@ -5956,6 +5957,11 @@ if (results.every(([, ok]) => ok)) {
     await finance.fill('[data-test="pwd"]', PASSWORD);
     await finance.click('[data-test="signin-submit"]');
     await finance.waitForURL(`**#/${fixtureCompany}/home`);
+    await finance.click('[data-test="nav-finance"]');
+    await finance.waitForURL(`**#/${fixtureCompany}/finance`);
+    await finance.locator('[data-test="finance"]').waitFor();
+    check("real: the supplier payables preview is absent before fixture opt-in",
+      await finance.locator('[data-test="supplier-payables-rehearsal"]').count() === 0);
     const optInRequired = await receivablesRehearsalHttp(finance, fixtureCompany);
     check("real: receivables rehearsal HTTPS stays disabled by default for signed-in Finance",
       optInRequired.status === 404 && optInRequired.code === "receivables_rehearsal_unavailable"
@@ -6197,6 +6203,10 @@ if (results.every(([, ok]) => ok)) {
     assert.ok(config[fixtureCompany]?.suppliers?.[added.data.supplier_id]);
     bench("set-config", "-p", "--", "smartstock_supplier_payables", JSON.stringify(config));
     bench("set-config", "-p", "--", "smartstock_supplier_bill_lot_evidence", `{"${fixtureCompany}":True}`);
+    const setSupplierPayablesRehearsal = enabled =>
+      bench("set-config", "-p", "--", "smartstock_payables_cutoff_rehearsal", enabled ? `{"${fixtureCompany}":True}` : "{}");
+    disableSupplierPayables = () => setSupplierPayablesRehearsal(false);
+    setSupplierPayablesRehearsal(true);
     compose("restart", "backend");
     const deadline = Date.now() + 45000;
     let live = false;
@@ -6212,6 +6222,15 @@ if (results.every(([, ok]) => ok)) {
       if (!live) await new Promise(resolve => setTimeout(resolve, 500));
     } while (!live && Date.now() < deadline);
     assert.ok(live, "The disposable ERPNext web workers did not restart over HTTPS");
+    const beforeBillingDay = await finance.evaluate(async companyId => {
+      const searchParams = new URLSearchParams({ company_id: companyId, search: "Restore Check Supplier" });
+      const response = await fetch(`/api/method/smartstock.api.v1.supplier_payables_rehearsal_options?${searchParams}`, {
+        cache: "no-store", signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error("Cannot read the fixture site date before billing: " + response.status);
+      return (await response.json()).message.business_date;
+    }, fixtureCompany);
+    assert.match(beforeBillingDay, /^\d{4}-\d{2}-\d{2}$/);
 
     await row.locator('[data-test="invoice-amount"]').fill("10");
     await row.locator('[data-test="invoice-ref"]').fill("RESTORE-NATIVE-LOT-1");
@@ -6236,6 +6255,87 @@ if (results.every(([, ok]) => ok)) {
       (await first.locator('[data-test="supplier-invoice-lot-shelf"]').allInnerTexts()).join() === "A-01" &&
       (await second.locator('[data-test="supplier-invoice-lot-shelf"]').allInnerTexts()).join() === "B-03" &&
       dates.length === 2 && dates.every(date => /^\d{4}-\d{2}-\d{2}$/.test(date)));
+    const payables = await financeContext.newPage();
+    const unexpectedWrites = [];
+    const observePayables = request => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith("/api/") && !["GET", "HEAD"].includes(request.method())) {
+        unexpectedWrites.push(pathname);
+      }
+    };
+    payables.on("request", observePayables);
+    let payableCheck = "real: fixture Finance shows the exact native purchase invoice over read-only HTTPS";
+    try {
+      await payables.goto(`${BASE}/smartstock?company=${fixtureCompany}#/${fixtureCompany}/finance`);
+      const panel = payables.locator('[data-test="supplier-payables-rehearsal"]');
+      await panel.waitFor();
+      const supplierName = "Restore Check Supplier";
+      await panel.locator('[data-test="payables-search"]').fill(supplierName);
+      const [choiceResponse] = await Promise.all([
+        payables.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.request().method() === "GET" && url.pathname.endsWith(".supplier_payables_rehearsal_options")
+            && url.searchParams.get("company_id") === fixtureCompany && url.searchParams.get("search") === supplierName;
+        }, { timeout: 15000 }),
+        panel.locator('[data-test="payables-search-submit"]').click(),
+      ]);
+      assert.equal(choiceResponse.status(), 200);
+      assert.match(choiceResponse.headers()["cache-control"] ?? "", /no-store/i);
+      const { message: choice } = await choiceResponse.json();
+      assert.deepEqual(choice.suppliers, [{ supplier_id: added.data.supplier_id, display_name: supplierName }]);
+      const cutoff = panel.locator('[data-test="payables-cutoff"]');
+      await panel.locator('[data-test="payables-supplier"]').selectOption(added.data.supplier_id);
+      assert.match(choice.business_date, /^\d{4}-\d{2}-\d{2}$/);
+      assert.equal(await cutoff.inputValue(), choice.business_date);
+      const read = async date => {
+        const [response] = await Promise.all([
+          payables.waitForResponse(result => {
+            const url = new URL(result.url());
+            return result.request().method() === "GET" && url.pathname.endsWith(".supplier_payables_rehearsal")
+              && url.searchParams.get("company_id") === fixtureCompany
+              && url.searchParams.get("supplier_id") === added.data.supplier_id && url.searchParams.get("as_of") === date;
+          }, { timeout: 15000 }),
+          panel.locator('[data-test="payables-read"]').click(),
+        ]);
+        assert.equal(response.status(), 200);
+        assert.match(response.headers()["cache-control"] ?? "", /no-store/i);
+        const { message } = await response.json();
+        assert.equal(message.as_of, date);
+        return message;
+      };
+      const snapshot = await read(choice.business_date);
+      assert.deepEqual(snapshot.invoices.map(row => [row.voucher, row.currency, Number(row.billed),
+        Number(row.allocated_payments), Number(row.allocated_credits), Number(row.outstanding)]),
+      [[bill.data.purchase_invoice, "EUR", 10, 0, 0, 10]]);
+      assert.deepEqual(snapshot.unallocated_advances, []);
+      const shown = panel.locator('[data-test="payables-invoice"]');
+      await shown.getByText(bill.data.purchase_invoice, { exact: true }).waitFor();
+      assert.deepEqual((await shown.locator("dd bdi").allTextContents())
+        .map(value => [Number(value.split(" ")[0]), value.split(" ")[1]]), [[10, "EUR"], [0, "EUR"], [0, "EUR"], [10, "EUR"]]);
+      assert.equal(await panel.locator('[data-test="payables-advance"]').count(), 0);
+      check(payableCheck, true);
+      payableCheck = "real: an earlier supplier date excludes the later invoice without posting anything";
+      // Anchor the earlier cutoff before posting this invoice. This remains
+      // before the bill if the fixture crosses midnight during the test.
+      const previousDay = new Date(Date.parse(beforeBillingDay + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
+      await cutoff.fill(previousDay);
+      const earlier = await read(previousDay);
+      assert.deepEqual(earlier.invoices, []);
+      assert.deepEqual(earlier.unallocated_advances, []);
+      const result = panel.locator('[data-test="payables-result"]');
+      await result.getByText(previousDay, { exact: true }).waitFor();
+      assert.equal(await shown.count(), 0);
+      assert.deepEqual(unexpectedWrites, []);
+      check(payableCheck, true);
+    } catch (error) {
+      console.log("real supplier payables HTTPS fixture failed:", String(error).slice(0, 500));
+      check(payableCheck, false);
+    } finally {
+      payables.off("request", observePayables);
+      await payables.close();
+      disableSupplierPayables();
+      disableSupplierPayables = undefined;
+    }
     // Preserve the original order and its two billed receipts for the restore verification.
     // Use an independent, unpaid supplier order to exercise the linked return credit.
     await finance.selectOption('[data-test="order-supplier"]', { label: "Restore Check Supplier" });
@@ -6396,7 +6496,11 @@ if (results.every(([, ok]) => ok)) {
     console.log("native backup evidence fixture failed:", String(error).slice(0, 1500));
     check("real: native supplier evidence for backup", false);
   } finally {
-    await financeContext.close();
+    try {
+      disableSupplierPayables?.();
+    } finally {
+      await financeContext.close();
+    }
   }
 }
 

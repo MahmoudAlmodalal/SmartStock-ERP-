@@ -1,6 +1,19 @@
 import type en from "./en";
 
 const de: typeof en = {
+  payablesRehearsal: {
+    title: "Testansicht für Verbindlichkeiten",
+    readOnly: "Schreibgeschützte Lieferantensalden auf dieser Testseite. Es wird keine Zahlung gebucht.",
+    search: "Zugeordnete Lieferanten suchen",
+    noneFound: "Keine zugeordneten Lieferanten entsprechen dieser Suche.",
+    more: "Weitere Lieferanten sind vorhanden. Bitte die Suche eingrenzen.",
+    choose: "Lieferanten auswählen",
+    read: "Verbindlichkeiten abrufen",
+    bills: "Offene Lieferantenrechnungen",
+    advances: "Nicht zugeordnete Lieferantenvorauszahlungen",
+    unavailable: "Die Testansicht für Verbindlichkeiten ist nicht verfügbar.",
+    reviewNative: "Einige Einträge für diesen Lieferanten und Stichtag müssen in der Kreditorenbuchhaltung von ERPNext geprüft werden.",
+  },
   receivablesRehearsal: {
     current: "Nicht überfällig",
     days1to30: "1–30 Tage überfällig",

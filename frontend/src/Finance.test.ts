@@ -1,6 +1,6 @@
 import { createApp, h, nextTick, ref, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, type DatevBatch, type ReceivablesRehearsal, toApiError } from "./api";
+import { api, ApiError, type DatevBatch, type ReceivablesRehearsal, type SupplierPayableSnapshot, toApiError } from "./api";
 import Finance from "./Finance.vue";
 
 vi.mock("./useDraft", () => ({ useDraft: () => ({ status: null, canRetryRead: false }) }));
@@ -345,5 +345,120 @@ describe("fixture-only Finance receivables panel", () => {
     await flush();
     expect(pick("result")).toBeNull();
     expect(host.querySelector('[data-test="finance-rehearsal"] [role="alert"]')).not.toBeNull();
+  });
+});
+
+describe("fixture-only supplier payable panel", () => {
+  const company = "company-a", cutoff = "2026-12-19";
+  const choices = { company_id: company, search: "", business_date: cutoff, has_more: false,
+    suppliers: [{ supplier_id: "S1", display_name: "Fixture supplier" }, { supplier_id: "S2", display_name: "Other supplier" }] };
+  const amounts = (supplier_id: string, billed = "90", outstanding = "60"): SupplierPayableSnapshot => ({
+    company_id: company, supplier_id, as_of: cutoff,
+    invoices: [{ voucher: "PINV-" + supplier_id, currency: "EUR", due_date: cutoff, billed,
+      allocated_payments: "30", allocated_credits: "0", outstanding }],
+    unallocated_advances: [{ voucher: "ADV-" + supplier_id, currency: "EUR", unused: "15" }],
+  });
+
+  let host: HTMLDivElement;
+  let page: App;
+  let enabled: ReturnType<typeof ref<boolean>>;
+  const field = <T extends HTMLElement = HTMLElement>(name: string) =>
+    host.querySelector<T>(`[data-test="payables-${name}"]`);
+  async function select(id: string) {
+    const picker = field<HTMLSelectElement>("supplier")!;
+    picker.value = id;
+    picker.dispatchEvent(new Event("change"));
+    await flush();
+  }
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.append(host);
+    enabled = ref(false);
+    page = createApp({ render: () => h(Finance, { companyId: company, payablesRehearsal: enabled.value }) });
+    vi.spyOn(api, "datevBatches").mockResolvedValue({ batches: [] });
+  });
+  afterEach(() => { page.unmount(); host.remove(); vi.restoreAllMocks(); });
+
+  it("checks the latest fixture opt-in, uses the site cutoff and keeps the advance separate", async () => {
+    const get = vi.spyOn(api, "supplierPayablesChoices").mockResolvedValue(choices);
+    const read = vi.spyOn(api, "supplierPayablesSnapshot").mockResolvedValue(amounts("S1"));
+    page.mount(host);
+    await flush();
+    expect(host.querySelector('[data-test="supplier-payables-rehearsal"]')).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    enabled.value = true;
+    await flush();
+    expect(get).toHaveBeenCalledExactlyOnceWith(company, "");
+    expect(field<HTMLInputElement>("cutoff")?.value).toBe(cutoff);
+    await select("S1");
+    expect(read).not.toHaveBeenCalled();
+    field("read")!.click();
+    await flush();
+    expect(read).toHaveBeenCalledExactlyOnceWith(company, "S1", cutoff);
+    expect(field("invoice")?.textContent).toContain("60 EUR");
+    expect(field("advance")?.textContent).toContain("15 EUR");
+    expect(field("invoice")?.textContent).not.toContain("15 EUR");
+    enabled.value = false;
+    await flush();
+    expect(field("result")).toBeNull();
+  });
+
+  it("rejects a late older supplier result and does not read a new supplier implicitly", async () => {
+    vi.spyOn(api, "supplierPayablesChoices").mockResolvedValue(choices);
+    let finish!: (response: SupplierPayableSnapshot) => void;
+    const pending = new Promise<SupplierPayableSnapshot>(resolve => { finish = resolve; });
+    const read = vi.spyOn(api, "supplierPayablesSnapshot")
+      .mockReturnValueOnce(pending).mockResolvedValueOnce(amounts("S2", "110", "80"));
+    enabled.value = true;
+    page.mount(host);
+    await flush();
+    await select("S1");
+    field("read")!.click();
+    await flush();
+    await select("S2");
+    expect(read).toHaveBeenCalledTimes(1);
+    field("read")!.click();
+    await flush();
+    expect(field("invoice")?.textContent).toContain("PINV-S2");
+    finish(amounts("S1"));
+    await flush();
+    expect(field("invoice")?.textContent).toContain("PINV-S2");
+    expect(host.textContent).not.toContain("PINV-S1");
+  });
+
+  it("never presents wrong-company figures and directs Finance to ERPNext for unsupported rows", async () => {
+    vi.spyOn(api, "supplierPayablesChoices").mockResolvedValueOnce(choices).mockResolvedValueOnce({
+      ...choices, search: "Fixture", suppliers: choices.suppliers.slice(0, 1),
+    });
+    const read = vi.spyOn(api, "supplierPayablesSnapshot")
+      .mockResolvedValueOnce({ ...amounts("S1"), company_id: "old-company" })
+      .mockResolvedValueOnce(amounts("S1"))
+      .mockRejectedValueOnce(new ApiError("payables_cutoff_unverified", 409, "diagnostic not meant for operator"));
+    enabled.value = true;
+    page.mount(host);
+    await flush();
+    await select("S1");
+    field("read")!.click();
+    await flush();
+    expect(field("result")).toBeNull();
+    expect(field("read-error")).not.toBeNull();
+
+    field("read")!.click();
+    await flush();
+    expect(field("result")).not.toBeNull();
+    const search = field<HTMLInputElement>("search")!;
+    search.value = "Fixture";
+    search.dispatchEvent(new Event("input"));
+    field("search-submit")!.click();
+    await flush();
+    expect(field<HTMLSelectElement>("supplier")?.value).toBe("S1");
+    expect(field("result")).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+
+    field("read")!.click();
+    await flush();
+    expect(field("result")).toBeNull();
+    expect(field("read-error")?.textContent).toContain("ERPNext");
+    expect(host.textContent).not.toContain("diagnostic not meant for operator");
   });
 });

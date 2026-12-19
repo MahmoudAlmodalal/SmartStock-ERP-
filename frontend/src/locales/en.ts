@@ -1,4 +1,17 @@
 export default {
+  payablesRehearsal: {
+    title: "Supplier payables rehearsal",
+    readOnly: "Read-only supplier balance on this test site. No payment is posted.",
+    search: "Search mapped suppliers",
+    noneFound: "No mapped suppliers match this search.",
+    more: "More suppliers are available. Narrow the search.",
+    choose: "Select a supplier",
+    read: "Read payables",
+    bills: "Open supplier bills",
+    advances: "Unallocated supplier advances",
+    unavailable: "Supplier payables rehearsal is unavailable.",
+    reviewNative: "Some entries need review in ERPNext Accounts Payable for this supplier and date.",
+  },
   receivablesRehearsal: {
     current: "Current",
     days1to30: "1–30 days overdue",
