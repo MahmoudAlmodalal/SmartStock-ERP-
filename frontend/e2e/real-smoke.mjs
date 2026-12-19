@@ -5519,8 +5519,59 @@ try {
     await admin.waitForFunction(() => Boolean(document.querySelector('[data-test="planning-period-end"]')?.value));
     const siteDay = await dates.inputValue();
     const future = new Date(Date.parse(siteDay) + 86400000).toISOString().slice(0, 10);
-    await plan.locator('[data-test="planning-schedule-open"]').click();
-    await plan.locator('[data-test="planning-bom"]').selectOption(bom);
+    const bomQuery = plan.locator('[data-test="planning-bom-query"]');
+    const searchButton = plan.locator("form").filter({ has: bomQuery }).getByRole("button");
+    const bomSelect = plan.locator('[data-test="planning-bom"]');
+    const bomsMethod = url => url.pathname.endsWith(".manufacturing_boms");
+    const initialBomRead = url => bomsMethod(url) && !url.searchParams.has("search");
+    let releaseBom;
+    const oldBomGate = new Promise(resolve => { releaseBom = resolve; });
+    let resolveOldBom;
+    const oldBomResult = new Promise(resolve => { resolveOldBom = resolve; });
+    let oldBomDeadline;
+    const deferOldBom = async route => {
+      try {
+        const reply = await route.fetch({ timeout: 15000 });
+        const body = await reply.json();
+        resolveOldBom(reply.ok() ? body.message?.boms?.find(row => row.name === bom) : null);
+        await oldBomGate;
+        await route.fulfill({ response: reply });
+      } catch {
+        resolveOldBom(null);
+        await route.abort().catch(() => {});
+      }
+    };
+    await admin.route(initialBomRead, deferOldBom, { times: 1 });
+    try {
+      await plan.locator('[data-test="planning-schedule-open"]').click();
+      const selected = await Promise.race([oldBomResult, new Promise(resolve => {
+        oldBomDeadline = setTimeout(() => resolve(null), 18000);
+      })]);
+      assert.ok(selected?.item_name, "The original ERPNext query must contain the synthetic BOM.");
+      await bomQuery.fill(selected.item_name);
+      releaseBom();
+      await admin.waitForFunction(() => {
+        const input = document.querySelector('[data-test="planning-bom-query"]');
+        const button = input?.closest("form")?.querySelector("button");
+        return button && !button.disabled;
+      }, null, { timeout: 15000 });
+      const ignored = await bomSelect.locator("option").count() === 1;
+      const [fresh] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && bomsMethod(url) && url.searchParams.get("search") === selected.item_name;
+        }, { timeout: 30000 }),
+        searchButton.click(),
+      ]);
+      assert.ok((await fresh.json()).message.boms.some(row => row.name === bom));
+      await bomSelect.selectOption(bom);
+      check("real: manufacturing planning ignores the older BOM response and uses the searched ERPNext option",
+        ignored && await bomQuery.inputValue() === selected.item_name && await bomSelect.inputValue() === bom);
+    } finally {
+      clearTimeout(oldBomDeadline);
+      releaseBom();
+      await admin.unroute(initialBomRead, deferOldBom);
+    }
     const planned = future + "T09:00";
     await plan.locator('[data-test="planning-time"]').fill(planned);
     const buildQuantity = plan.locator('[data-test="planning-quantity"]');
