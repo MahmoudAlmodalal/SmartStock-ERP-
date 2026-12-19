@@ -111,9 +111,13 @@ Select the bill of materials and planned start in the site's time zone. Enter a 
 
 ## Manufacturing plan after a confirmed release
 
-On a disposable site, release one fixture work order and interrupt the first plan read after the release is confirmed. Record the work order reference shown by the application. Choose **Reload the plan** to read the same period and reopen that order; do not choose **Release work order** again. Verify that the same work order is visible and remains unstarted and unproduced. This is different from a missing release acknowledgement, which uses the original retry reference.
+If a work-order number appears but the plan does not load, keep the same company, sign-in and browser tab. Note that number. Choose **Reload the plan** to read the saved period and reopen that order. Do not choose **Release work order** again.
 
-The [isolated ERPNext browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49795118762) confirmed one release request and one returned work order after retrying the read.
+If you already refreshed the page in that tab, look for the same work-order number and then choose **Reload the plan**. Refreshing the page does not release anything. If you see **Retry this work order** instead of a confirmed number, the previous result is still uncertain in that tab. Use that button to reuse the original reference; do not start a new release or change the saved request.
+
+During a disposable-site exercise, interrupt the first planning read after ERPNext confirms the release. Reload the same tab and verify that the reference and dates are unchanged, the new release button is unavailable, and no planning read is sent until you choose **Reload the plan**. Then verify that the same work order is visible and remains unstarted with zero units produced.
+
+The [isolated ERPNext browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50440907327) verified same-tab reload, one explicit planning read and no second release. It also checked that a failed read for a different period leaves the last verified period visible.
 
 ## Recover an unconfirmed customer return receipt
 

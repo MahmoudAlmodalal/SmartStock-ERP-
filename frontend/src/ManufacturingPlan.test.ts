@@ -104,6 +104,48 @@ describe("manufacturing planning", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it("keeps the original release reference if saving the acknowledgement is blocked", async () => {
+    vi.spyOn(api, "manufacturingBoms").mockResolvedValue({ boms: [{ name: "BOM-FIXTURE", item_name: "Synthetic assembly" }] });
+    const release = vi.spyOn(api, "scheduleBuild")
+      .mockResolvedValue({ work_order: work.work_order, status: "released", shortages: [] });
+    const read = vi.spyOn(api, "manufacturingOverview")
+      .mockRejectedValueOnce(new ApiError("server", 503, "Readback not available"))
+      .mockResolvedValueOnce(report);
+    const key = "smartstock:pending-build:company:fixture";
+    const save = Storage.prototype.setItem;
+    const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
+      if (name === key && JSON.parse(value)?.released) throw new DOMException("Storage blocked", "QuotaExceededError");
+      return save.call(this, name, value);
+    });
+    app.mount(host);
+    field("schedule-open").click();
+    await flush();
+    set("bom", "BOM-FIXTURE", "change");
+    set("time", "2027-01-16T10:00");
+    field("time").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    const original = release.mock.calls[0][0];
+    expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual({ request: original, label: "Synthetic assembly" });
+    expect(host.textContent).toContain(work.work_order);
+    expect(field("release-readback")).not.toBeNull();
+
+    storage.mockRestore();
+    app.unmount();
+    app = createApp(Planning, { companyId: "company", userLogin: "fixture", businessDate: "2027-01-15", input: "", button: "" });
+    app.mount(host);
+    await flush();
+    expect(field("pending")).not.toBeNull();
+    expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(true);
+    expect(release).toHaveBeenCalledExactlyOnceWith(original);
+    expect(read).toHaveBeenCalledTimes(1);
+    field("retry").click();
+    await flush();
+    expect(release.mock.calls).toEqual([[original], [original]]);
+    expect(read.mock.calls).toEqual([["company", "2027-01-16", "2027-01-16"], ["company", "2027-01-16", "2027-01-16"]]);
+    expect(field("applied-period").textContent).toContain("2027-01-16 – 2027-01-16");
+    expect(sessionStorage.getItem(key)).toBeNull();
+  });
+
   it.each(["response", "failure"] as const)("ignores an old BOM search %s without resetting the next query", async outcome => {
     const prior = { name: "BOM-OLD", item_name: "Old assembly" };
     const next = { name: "BOM-NEXT", item_name: "Current assembly" };

@@ -113,7 +113,11 @@ The local mock browser sent exactly 80.25 when the user entered Arabic keypad di
 
 ### Arabic keypad quantity in a manufacturing release
 
-[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50040843064) blocked a fractional quantity before release, then scheduled one unit on the selected site date from **١**. The plan read was interrupted after the release. Reloading opened that work order without another release. All 256 browser checks and the second-site restore passed. See [the manufacturing quantity and retry steps](runbook.md#enter-a-manufacturing-work-order-quantity-on-an-arabic-keyboard).
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50040843064) blocked a fractional quantity before release, then scheduled one unit on the selected site date from **١**. The plan read was interrupted after the release. Choosing **Reload the plan** reopened that work order without another release. All 256 browser checks and the second-site restore passed. See [the manufacturing quantity and retry steps](runbook.md#enter-a-manufacturing-work-order-quantity-on-an-arabic-keyboard).
+
+### Recover an acknowledged manufacturing release after refreshing the browser
+
+The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50440907327) interrupted the planning read after one confirmed release, then refreshed the same browser tab. The same work-order reference and dates reappeared. Choosing **Reload the plan** sent one read and no second release; the original order still had zero units produced. A failed read for another period kept the verified order and its dates visible until a new read succeeded. All 369 Frappe tests, 311 browser checks and the second-site restore passed. A separate local test verifies that blocked browser storage retains the original request reference for an explicit retry. See [manufacturing plan recovery](runbook.md#manufacturing-plan-after-a-confirmed-release).
 
 ### Arabic keypad values in a replenishment rule
 
