@@ -5707,6 +5707,46 @@ try {
         console.log("real manufacturing displayed period failed:", String(error).slice(0, 450));
         check("real: manufacturing results keep their last verified period until the new native read succeeds", false);
       }
+
+      const setPlannerRole = role => execFileSync("../runtime/compose", [
+        "exec", "-T", "backend", "bench", "--site", SITE, "execute",
+        "smartstock.fixtures.set_browser_planning_role", "--args", JSON.stringify([role]),
+      ], { timeout: 60000, encoding: "utf8", stdio: "pipe" });
+      const apply = plan.getByRole("button", { name: "Apply period", exact: true });
+      const work = plan.getByRole("button").filter({ hasText: id });
+      const dayRead = response => {
+        const url = new URL(response.url());
+        return response.request().method() === "GET" && overview(url) && url.searchParams.get("company_id") === company
+          && url.searchParams.get("period_start") === future && url.searchParams.get("period_end") === future;
+      };
+      await plan.locator('[data-test="planning-period-start"]').fill(future);
+      await dates.fill(future);
+      await Promise.all([admin.waitForResponse(r => dayRead(r) && r.ok(), { timeout: 15000 }), apply.click()]);
+      await work.waitFor();
+      await nativeWarning("Synthetic overloaded station").waitFor();
+      try {
+        setPlannerRole("Viewer");
+        const [denied] = await Promise.all([
+          admin.waitForResponse(r => dayRead(r) && r.status() === 403, { timeout: 15000 }), apply.click(),
+        ]);
+        assert.equal((await denied.json()).error.code, "permission_denied");
+        await plan.getByRole("alert").waitFor();
+        await work.waitFor({ state: "detached" });
+        assert.equal(await plan.locator('[data-test="planning-capacity-row"]').count(), 0);
+        assert.equal(await plan.locator('[data-test="planning-applied-period"]').count(), 0);
+        assert(await plan.locator('[data-test="planning-schedule-open"]').isDisabled());
+      } finally {
+        setPlannerRole("Administrator");
+      }
+      assert.equal(await work.count(), 0, "Restoring the fixture role does not repopulate the report by itself.");
+      const [restored] = await Promise.all([
+        admin.waitForResponse(r => dayRead(r) && r.ok(), { timeout: 15000 }), apply.click(),
+      ]);
+      assert((await restored.json()).message.work_orders.some(row => row.work_order === id));
+      await work.waitFor();
+      await nativeWarning("Synthetic overloaded station").waitFor();
+      assert.equal(releases, 1);
+      check("real: withdrawing planning permission clears the report until a new authorized ERPNext read", true);
     } finally { admin.off("request", countRelease); }
   } catch (error) {
     console.log("real manufacturing plan readback failed:", String(error).slice(0, 450));

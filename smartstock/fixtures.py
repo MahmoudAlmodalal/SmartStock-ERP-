@@ -613,6 +613,25 @@ def seed_browser_assembly(profile="untracked") -> str:
     return bom.name
 
 
+def set_browser_planning_role(role: str) -> None:
+    """Switch the one synthetic planner between two known roles on the disposable site."""
+    _require_browser_fixture()
+    if role not in ("Administrator", "Viewer"):
+        raise ValueError("Use a supported planner fixture role.")
+    if frappe.db.get_value("SmartStock Company", data.COMPANY_A, "company") != "Fixture Company A":
+        raise ValueError("The exact synthetic company is required.")
+    table = "SmartStock Company Membership"
+    member = frappe.db.get_value(
+        table, {"company": data.COMPANY_A, "user": data.ADMINISTRATOR, "active": 1},
+        ["name", "role"], as_dict=True,
+    )
+    if not member or member.role not in ("Administrator", "Viewer"):
+        raise ValueError("The exact active planner fixture membership is required.")
+    if member.role != role:
+        frappe.db.set_value(table, member.name, "role", role)
+        frappe.db.commit()
+
+
 def seed_browser_planning_capacity(work_order: str, day: str) -> None:
     """Add report-only workstation data to the exact disposable planning work order."""
     from datetime import datetime, time, timedelta
