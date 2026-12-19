@@ -358,3 +358,131 @@ def match_split_dispatch_scope(company, native_company, order, sales_order, *, o
     if any(undelivered.values()) or any(qty for quantities in by_voucher.values() for qty in quantities.values()):
         raise ValueError("The native deliveries do not fully reconcile to the saved shipments and Sales Order.")
     return {voucher: tuple(sorted(lines, key=lambda line: line.detail)) for voucher, lines in sorted(result.items())}
+
+
+@dataclass(frozen=True)
+class RegisteredRestockedReturn:
+    company: str
+    order: str
+    return_id: str
+    original_voucher: str
+    return_voucher: str
+    restock_entry: str
+    quarantine: str
+    destination: str
+    item_quantities: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class PostedReturnDetail:
+    native_company: str
+    voucher: str
+    return_against: str
+    detail: str
+    original_detail: str
+    item: str
+    warehouse: str
+    quantity: str
+
+
+@dataclass(frozen=True)
+class PostedRestockDetail:
+    native_company: str
+    entry: str
+    detail: str
+    item: str
+    source: str
+    destination: str
+    quantity: str
+
+
+def match_restocked_return_scope(company, native_company, order, *, dispatches, returns, posted_returns, restock_rows):
+    """Verify physical returns and restocks before treating them as cost offsets.
+
+    Callers must enumerate the exact order's eligible original dispatches and
+    all associated returns, verify authorization, the final restock disposition,
+    posted native vouchers and distinct company warehouses, and exclude scrap,
+    unfinished inspection, tracked products, price-only credits and conversions.
+    Empty evidence is not proof that an order has no returns.
+    """
+    def identity(value):
+        return isinstance(value, str) and bool(value.strip()) and value.strip() == value
+
+    def whole(value, *, returned=False):
+        qty = _signed_amount(value) if returned else _amount(value)
+        if qty != qty.to_integral_value() or (qty >= 0 if returned else qty <= 0):
+            raise ValueError("Return evidence requires exact whole movement quantities and direction.")
+        return abs(int(qty))
+
+    if (not all(identity(v) for v in (company, native_company, order))
+            or not isinstance(dispatches, dict) or not 1 <= len(dispatches) <= 50
+            or not isinstance(returns, (list, tuple)) or not 1 <= len(returns) <= 50
+            or not isinstance(posted_returns, (list, tuple)) or not 1 <= len(posted_returns) <= 5000
+            or not isinstance(restock_rows, (list, tuple)) or not 1 <= len(restock_rows) <= 5000):
+        raise ValueError("An exact bounded physical-return scope is required.")
+
+    original_lines = {}
+    for voucher, lines in dispatches.items():
+        if not identity(voucher) or not isinstance(lines, (tuple, list)) or not 1 <= len(lines) <= 100:
+            raise ValueError("Original posted deliveries must be exact and bounded.")
+        for line in lines:
+            if (not isinstance(line, StockDispatchLine) or not all(identity(v) for v in (line.detail, line.item, line.warehouse))
+                    or line.detail in original_lines):
+                raise ValueError("Original outbound stock details must be unique.")
+            original_lines[line.detail] = [voucher, line.item, whole(line.quantity)]
+
+    by_return, by_entry, return_ids, expected, expected_restock = {}, {}, set(), {}, {}
+    for record in returns:
+        if (not isinstance(record, RegisteredRestockedReturn) or (record.company, record.order) != (company, order)
+                or not all(identity(v) for v in (record.return_id, record.original_voucher, record.return_voucher,
+                                                  record.restock_entry, record.quarantine, record.destination))
+                or record.return_id in return_ids or record.restock_entry in by_entry or record.return_voucher in by_return
+                or record.original_voucher not in dispatches or record.return_voucher in dispatches
+                or record.quarantine == record.destination or not isinstance(record.item_quantities, (list, tuple))
+                or not 1 <= len(record.item_quantities) <= 100):
+            raise ValueError("Each approved restock requires a distinct exact return and stock entry.")
+        counts = {}
+        for row in record.item_quantities:
+            if (not isinstance(row, (tuple, list)) or len(row) != 2 or not identity(row[0]) or row[0] in counts):
+                raise ValueError("Each registered return must specify distinct exact items.")
+            counts[row[0]] = whole(row[1])
+        return_ids.add(record.return_id)
+        by_return[record.return_voucher] = record
+        by_entry[record.restock_entry] = record
+        expected[record.return_voucher] = counts
+        expected_restock[record.restock_entry] = counts.copy()
+
+    seen, seen_restock = set(), set()
+    for row in posted_returns:
+        if (not isinstance(row, PostedReturnDetail) or row.native_company != native_company
+                or not all(identity(x) for x in (row.voucher, row.detail, row.original_detail, row.item))
+                or row.detail in seen or row.detail in original_lines
+                or row.voucher not in by_return or row.original_detail not in original_lines):
+            raise ValueError("Native return does not match the requested order details.")
+        approved = by_return[row.voucher]
+        original = original_lines[row.original_detail]
+        qty = whole(row.quantity, returned=True)
+        remaining = expected[row.voucher]
+        if ((row.return_against, row.warehouse) != (approved.original_voucher, approved.quarantine)
+                or original[:2] != [approved.original_voucher, row.item]
+                or qty > original[2] or qty > remaining.get(row.item, 0)):
+            raise ValueError("Returned stock exceeds or does not match the exact original delivery and approval.")
+        original[2] -= qty
+        remaining[row.item] -= qty
+        seen.add(row.detail)
+
+    for row in restock_rows:
+        if (not isinstance(row, PostedRestockDetail) or row.native_company != native_company
+                or not all(identity(x) for x in (row.entry, row.detail, row.item))
+                or row.detail in seen_restock or row.entry not in by_entry):
+            raise ValueError("The restock movement is outside the exact approved physical receipts.")
+        approved = by_entry[row.entry]
+        remaining = expected_restock[row.entry]
+        qty = whole(row.quantity)
+        if (row.source, row.destination) != (approved.quarantine, approved.destination) or qty > remaining.get(row.item, 0):
+            raise ValueError("The posted restock movement does not match approved location and quantities.")
+        remaining[row.item] -= qty
+        seen_restock.add(row.detail)
+    if any(qty for contents in (expected, expected_restock) for quantities in contents.values() for qty in quantities.values()):
+        raise ValueError("One or more approved physical returns or restock movements are missing or incomplete.")
+    return {voucher: record.original_voucher for voucher, record in sorted(by_return.items())}

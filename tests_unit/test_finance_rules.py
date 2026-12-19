@@ -528,3 +528,63 @@ class SplitDispatchSourceScopeTests(unittest.TestCase):
                       {"item_quantities": (("RAM", "1"), ("RAM", "1"))}):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 self.match(shipments=[self.reg[0], replace(self.reg[1], **edits)])
+
+class RestockedReturnSourceScopeTests(unittest.TestCase):
+    def setUp(self):
+        from smartstock.profitability import (PostedRestockDetail, PostedReturnDetail, RegisteredRestockedReturn,
+                                              StockDispatchLine)
+
+        self.shipments = {"DN-A": (StockDispatchLine("A-LINE", "RAM", "OUT", "2"),),
+                          "DN-B": (StockDispatchLine("B-LINE", "RAM", "OUT", "1"),)}
+        self.registered = RegisteredRestockedReturn("TENANT", "ORD", "REG-1", "DN-A", "RET-X", "RESTOCK-X",
+                                                   "QUARANTINE", "SALE-1", (("RAM", "1"),))
+        self.returned = PostedReturnDetail("ERP CO", "RET-X", "DN-A", "RET-LINE", "A-LINE", "RAM", "QUARANTINE", "-1")
+        self.stock = PostedRestockDetail("ERP CO", "RESTOCK-X", "STOCK-LINE", "RAM", "QUARANTINE", "SALE-1", "1")
+
+    def match(self, **change):
+        from smartstock.profitability import match_restocked_return_scope
+
+        values = {"dispatches": self.shipments, "returns": [self.registered],
+                  "posted_returns": [self.returned], "restock_rows": [self.stock]}
+        return match_restocked_return_scope("TENANT", "ERP CO", "ORD", **{**values, **change})
+
+    def test_accepts_exact_linked_physical_return_and_restock_no_monetary_inference(self):
+        self.assertEqual(self.match(), {"RET-X": "DN-A"})
+
+    def test_same_sku_on_a_different_split_shipment_does_not_establish_provenance(self):
+        from dataclasses import replace
+
+        for changed in ({"original_detail": "B-LINE"}, {"return_against": "DN-B"}, {"native_company": "OTHER"},
+                        {"quantity": "1"}, {"quantity": "-2"}, {"item": "OTHER"}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self.match(posted_returns=[replace(self.returned, **changed)])
+
+    def test_movement_to_wrong_shelf_or_handling_type_is_not_proof_of_restock(self):
+        from dataclasses import replace
+
+        for changed in ({"destination": "SCRAP"}, {"source": "OTHER"}, {"native_company": "TENANT"},
+                        {"quantity": "2"}, {"entry": "OTHER-ENTRY"}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self.match(restock_rows=[replace(self.stock, **changed)])
+        with self.assertRaises(ValueError):
+            self.match(restock_rows=[])
+        with self.assertRaises(ValueError):
+            self.match(restock_rows=[self.stock, self.stock])
+
+    def test_multiple_linked_returns_cannot_exceed_original_quantity_or_reuse_stock_entry(self):
+        from dataclasses import replace
+
+        second = replace(self.registered, return_id="REG-2", return_voucher="RET-Y", restock_entry="RESTOCK-Y")
+        third = replace(self.registered, return_id="REG-3", return_voucher="RET-Z", restock_entry="RESTOCK-Z")
+        second_line = replace(self.returned, voucher="RET-Y", detail="RET-LINE-Y")
+        third_line = replace(self.returned, voucher="RET-Z", detail="RET-LINE-Z")
+        second_move = replace(self.stock, entry="RESTOCK-Y", detail="STOCK-LINE-Y")
+        third_move = replace(self.stock, entry="RESTOCK-Z", detail="STOCK-LINE-Z")
+        self.assertEqual(self.match(returns=[second, self.registered], posted_returns=[second_line, self.returned],
+                                    restock_rows=[second_move, self.stock]),
+                         {"RET-X": "DN-A", "RET-Y": "DN-A"})
+        with self.assertRaises(ValueError):
+            self.match(returns=[self.registered, second, third], posted_returns=[self.returned, second_line, third_line],
+                       restock_rows=[self.stock, second_move, third_move])
+        with self.assertRaises(ValueError):
+            self.match(returns=[self.registered, replace(second, restock_entry="RESTOCK-X")])
