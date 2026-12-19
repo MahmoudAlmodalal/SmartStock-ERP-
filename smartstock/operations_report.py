@@ -436,6 +436,48 @@ def _stocked_dispatch_cost_scope(company_id, order_id):
             "currency": currency, "delivery_note": order.delivery_note, "source_rows": evidence}
 
 
+def _stocked_dispatch_stock_value(company_id, order_id):
+    """Read only the scoped stock movement on an opted-in disposable fixture.
+
+    This is not a GL projection or a verified expense. No endpoint exposes it.
+    """
+    from smartstock.profitability import PostedDispatchStockRow, StockDispatchLine, match_dispatch_stock_value
+
+    scope = _stocked_dispatch_cost_scope(company_id, order_id)
+    company, note = scope["native_company"], scope["delivery_note"]
+
+    def unverified():
+        return AccessError("order_stock_value_unverified", 409, "The order's posted stock value needs review.")
+
+    items = {line["item"] for line in scope["source_rows"]}
+    plain = set(frappe.get_all("Item", {"name": ["in", sorted(items)], "is_stock_item": 1,
+                                        "has_serial_no": 0, "has_batch_no": 0}, pluck="name"))
+    if items != plain:
+        raise unverified()
+    # A pending company valuation may move this expense later, even when its
+    # triggering voucher is an earlier purchase and not this delivery note.
+    if frappe.db.exists("Repost Item Valuation", {"company": company, "docstatus": 1,
+                                                  "status": ["not in", ["Completed", "Skipped"]]}):
+        raise unverified()
+
+    native = frappe.get_all("Stock Ledger Entry", {
+        "company": company, "voucher_type": "Delivery Note", "voucher_no": note, "is_cancelled": 0,
+    }, ["company", "voucher_no", "voucher_detail_no", "item_code", "warehouse", "actual_qty",
+        "stock_value_difference"], order_by="name asc", limit_page_length=101)
+    try:
+        matched = match_dispatch_stock_value(
+            company, note, lines=[StockDispatchLine(**line) for line in scope["source_rows"]],
+            rows=[PostedDispatchStockRow(row.company, row.voucher_no, row.voucher_detail_no, row.item_code,
+                                         row.warehouse, format(Decimal(str(row.actual_qty)), "f"),
+                                         format(Decimal(str(row.stock_value_difference)), "f")) for row in native],
+        )
+    except (InvalidOperation, ValueError) as error:
+        raise unverified() from error
+    return {"company_id": scope["company_id"], "order_id": scope["order_id"], "currency": scope["currency"],
+            "delivery_note": note, "stock_value_difference": matched["stock_value_difference"],
+            "missing_details": matched["missing_details"]}
+
+
 def audit(company_id, page=None, page_size=None):
     access = _access(company_id)
     page, size, offset = page_window(page, page_size)

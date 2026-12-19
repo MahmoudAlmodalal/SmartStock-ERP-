@@ -135,6 +135,62 @@ class TestInvoice(IntegrationTestCase):
                 self.assertEqual(ledger(), count)
         print("PASS internal order cost scope verifies one posted delivery without reading cost or changing stock", flush=True)
 
+    def test_internal_order_stock_read_uses_posted_delivery_detail_without_writing(self):
+        import re
+
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _stocked_dispatch_stock_value
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Order stock evidence requires the disposable SmartStock fixture.")
+        with signed_in_as(ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            (order,) = reserved_orders(f"SYNTH-STOCK-VALUE-{seed}\ti1\t2026-12-01\tRAM-001\t2")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            confirm_pick(params)
+            delivery = dispatch_order(params)["delivery_note"]
+            native = frappe.get_doc("Delivery Note", delivery)
+            before = tuple(frappe.db.count(kind) for kind in ("Delivery Note", "Stock Ledger Entry", "GL Entry"))
+            self.assertEqual(code(self, lambda: _stocked_dispatch_stock_value(COMPANY_A, order)),
+                             "order_cost_rehearsal_unavailable")
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                result = _stocked_dispatch_stock_value(COMPANY_A, order)
+                self.assertEqual((result["company_id"], result["order_id"], result["delivery_note"], result["currency"]),
+                                 (COMPANY_A, order, delivery, "EUR"))
+                self.assertEqual((Decimal(result["stock_value_difference"]), result["missing_details"]),
+                                 (Decimal("-20"), ()))
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, lambda: _stocked_dispatch_stock_value(COMPANY_A, order)), "permission_denied")
+
+                read = frappe.get_all
+
+                def omit_movement(doctype, *args, **kwargs):
+                    if doctype == "Stock Ledger Entry":
+                        self.assertEqual(args[0], {"company": native.company, "voucher_type": "Delivery Note",
+                                                   "voucher_no": delivery, "is_cancelled": 0})
+                        return []
+                    return read(doctype, *args, **kwargs)
+
+                with patch.object(frappe, "get_all", side_effect=omit_movement):
+                    no_amount = _stocked_dispatch_stock_value(COMPANY_A, order)
+                self.assertIsNone(no_amount["stock_value_difference"])
+                self.assertEqual(no_amount["missing_details"], (native.items[0].name,))
+
+                exists = frappe.db.exists
+
+                def pending_revaluation(doctype, filters=None, *args, **kwargs):
+                    if doctype == "Repost Item Valuation":
+                        self.assertEqual(filters["company"], native.company)
+                        return "internal-synthetic-unfinished-valuation"
+                    return exists(doctype, filters, *args, **kwargs)
+
+                with patch.object(frappe.db, "exists", side_effect=pending_revaluation):
+                    self.assertEqual(code(self, lambda: _stocked_dispatch_stock_value(COMPANY_A, order)),
+                                     "order_stock_value_unverified")
+            self.assertEqual(tuple(frappe.db.count(kind) for kind in ("Delivery Note", "Stock Ledger Entry", "GL Entry")),
+                             before)
+        print("PASS internal stock value reads exact posted minus 20 for two units without write or GL inference", flush=True)
+
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
         """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
         import re
