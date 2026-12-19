@@ -2950,6 +2950,56 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const cutoff = await reports.locator('input[type="date"]').nth(1).inputValue();
     check("real: the stock ageing CSV filename uses the displayed cutoff", !!cutoff &&
       download.suggestedFilename() === `stock-ageing-${cutoff}.csv`);
+    // Hold one genuine ERPNext export while the operator changes the date.
+    const ageingButton = reports.getByRole("button", { name: /ageing/i });
+    const endDate = reports.locator('input[type="date"]').nth(1);
+    const currentCutoff = new Date(Date.parse(cutoff) - 86400000).toISOString().slice(0, 10);
+    const downloadNames = [];
+    const saveDownloadName = file => downloadNames.push(file.suggestedFilename());
+    let allowOldDownload;
+    const oldDownloadGate = new Promise(resolve => { allowOldDownload = resolve; });
+    let oldRequestArrived;
+    let oldReadDeadline;
+    const oldRequestStarted = new Promise(resolve => { oldRequestArrived = resolve; });
+    const oldAgeing = url => url.pathname.endsWith(".stock_ageing_csv") && url.searchParams.get("as_of") === cutoff;
+    const oldRequest = async route => {
+      try {
+        const response = await route.fetch({ timeout: 15000 });
+        oldRequestArrived(response.ok());
+        await oldDownloadGate;
+        await route.fulfill({ response });
+      } catch {
+        oldRequestArrived(false);
+        await route.abort().catch(() => {});
+      }
+    };
+    admin.on("download", saveDownloadName);
+    await admin.route(oldAgeing, oldRequest, { times: 1 });
+    try {
+      await ageingButton.click();
+      await endDate.fill(currentCutoff);
+      const notice = reports.locator('[data-test="reports-ageing-date-changed"]');
+      await notice.waitFor({ timeout: 15000 });
+      const oldReadOk = await Promise.race([oldRequestStarted, new Promise(resolve => {
+        oldReadDeadline = setTimeout(() => resolve(false), 18000);
+      })]);
+      if (!oldReadOk) throw new Error("Old stock ageing read did not finish on ERPNext.");
+      allowOldDownload();
+      await admin.waitForFunction(() => {
+        const form = document.querySelector('[data-test="reports-summary-period"]');
+        return form && [...form.querySelectorAll("button")].some(button => /ageing/i.test(button.textContent || "") && !button.disabled);
+      }, null, { timeout: 15000 });
+      const [newDownload] = await Promise.all([admin.waitForEvent("download", { timeout: 30000 }), ageingButton.click()]);
+      check("real: changing the cutoff suppresses the old export and downloads only the newly selected day",
+        newDownload.suggestedFilename() === `stock-ageing-${currentCutoff}.csv` &&
+        downloadNames.length === 1 && downloadNames[0] === newDownload.suggestedFilename() &&
+        (await notice.count()) === 0);
+    } finally {
+      clearTimeout(oldReadDeadline);
+      allowOldDownload();
+      admin.off("download", saveDownloadName);
+      await admin.unroute(oldAgeing, oldRequest);
+    }
     // Simulate one interrupted read, then let the browser retry against the disposable ERPNext site.
     const reportMethod = (url, method) => new URL(url).pathname.endsWith("." + method);
     await admin.click('[data-test="nav-stock"]');
