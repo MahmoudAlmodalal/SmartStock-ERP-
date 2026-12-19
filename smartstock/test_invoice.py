@@ -257,6 +257,56 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
         print("PASS internal dispatch reconciles exactly 20 COGS against both posted ledgers without writing", flush=True)
 
+    def test_internal_split_scope_proves_both_posted_deliveries_without_reading_cost(self):
+        import re
+
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _stocked_split_dispatch_scope
+        from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.shipments import SHIPMENT
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Split dispatch scope verification requires the disposable SmartStock fixture.")
+        with signed_in_as(ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            (order,) = reserved_orders(f"SYNTH-SPLIT-SOURCE-{seed}\ti1\t2026-12-01\tRAM-001\t3")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            confirm_pick(params)
+            (line,) = shipment_options(COMPANY_A, order)["lines"]
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                first = dispatch_order({**params, "operation_reference": str(uuid4()),
+                                        "lines": [{"item_code": line["item_code"], "quantity": 2}]})
+                self.assertEqual(code(self, lambda: _stocked_split_dispatch_scope(COMPANY_A, order)),
+                                 "split_cost_scope_unverified")
+                second = dispatch_order({**params, "operation_reference": str(uuid4())})
+                self.assertEqual(second["status"], "dispatched")
+                before = tuple(frappe.db.count(kind) for kind in ("Delivery Note", "Stock Ledger Entry", "GL Entry"))
+                real = frappe.get_all
+
+                def forbid_money(doctype, *args, **kwargs):
+                    self.assertNotIn(doctype, {"Stock Ledger Entry", "GL Entry", "Account"})
+                    return real(doctype, *args, **kwargs)
+
+                with patch.object(frappe, "get_all", side_effect=forbid_money):
+                    matched = _stocked_split_dispatch_scope(COMPANY_A, order)
+                    with acting_as(VIEWER):
+                        self.assertEqual(code(self, lambda: _stocked_split_dispatch_scope(COMPANY_A, order)),
+                                         "permission_denied")
+                self.assertEqual((matched["company_id"], matched["order_id"], matched["currency"]), (COMPANY_A, order, "EUR"))
+                quantities = {voucher: sum(Decimal(item["quantity"]) for item in items)
+                              for voucher, items in matched["deliveries"].items()}
+                self.assertEqual(quantities, {first["delivery_note"]: Decimal("2"), second["delivery_note"]: Decimal("1")})
+
+                def missing_shipment(doctype, *args, **kwargs):
+                    rows = real(doctype, *args, **kwargs)
+                    return rows[:1] if doctype == SHIPMENT else rows
+
+                with patch.object(frappe, "get_all", side_effect=missing_shipment):
+                    self.assertEqual(code(self, lambda: _stocked_split_dispatch_scope(COMPANY_A, order)),
+                                     "split_cost_scope_unverified")
+                self.assertEqual(tuple(frappe.db.count(kind) for kind in ("Delivery Note", "Stock Ledger Entry", "GL Entry")),
+                                 before)
+        print("PASS internal split scope reconciles both posted deliveries and all three units without reading cost", flush=True)
+
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
         """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
         import re

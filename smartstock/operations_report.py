@@ -345,10 +345,7 @@ def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of, *, include
 ORDER_COST_SCOPE_REHEARSAL_PROFILE = "smartstock_order_cost_scope_rehearsal"
 
 
-def _stocked_dispatch_cost_scope(company_id, order_id):
-    """Find exact source rows for one simple, fully posted fixture delivery."""
-    from smartstock.shipments import SHIPMENT
-
+def _order_cost_rehearsal_access(company_id):
     access = require_company_access(public_uuid(company_id, "company_id"))
     if "manage_invoices" not in access.capabilities:
         raise AccessError("permission_denied", 403, "Invoice access is required to review order cost.")
@@ -357,6 +354,14 @@ def _stocked_dispatch_cost_scope(company_id, order_id):
     if (not isinstance(site, str) or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", site)
             or not isinstance(profile, dict) or profile.get(access.company_id) is not True):
         raise AccessError("order_cost_rehearsal_unavailable", 404, "The order cost rehearsal is unavailable.")
+    return access
+
+
+def _stocked_dispatch_cost_scope(company_id, order_id):
+    """Find exact source rows for one simple, fully posted fixture delivery."""
+    from smartstock.shipments import SHIPMENT
+
+    access = _order_cost_rehearsal_access(company_id)
     order_id = public_uuid(order_id, "order_id")
     order = frappe.db.get_value(ORDER, {"company": access.company_id, "name": order_id},
                                 ["status", "sales_order", "delivery_note", "delivery_return"], as_dict=True)
@@ -549,6 +554,114 @@ def _stocked_dispatch_cogs(company_id, order_id):
     except (InvalidOperation, ValueError) as error:
         raise unverified() from error
     return {**result, **matching}
+
+
+def _stocked_split_dispatch_scope(company_id, order_id):
+    """Verify the stock-unit sources of a fully dispatched fixture split, without reading cost."""
+    import json
+
+    from smartstock.profitability import (ExpectedSalesOrderStockLine, PostedSplitDispatchLine,
+                                          RegisteredSplitDispatch, StockDispatchLine, match_split_dispatch_scope)
+    from smartstock.shipment_returns import SHIPMENT_RETURN
+    from smartstock.shipments import SHIPMENT
+
+    access = _order_cost_rehearsal_access(company_id)
+    order_id = public_uuid(order_id, "order_id")
+    filters = {"company": access.company_id, "name": order_id}
+    order = frappe.db.get_value(ORDER, filters, ["status", "sales_order", "delivery_note", "delivery_return"], as_dict=True)
+    if not order:
+        raise AccessError("order_not_found", 404, "Choose an order from this company.")
+
+    def unverified():
+        return AccessError("split_cost_scope_unverified", 409, "The split delivery needs review before reading cost.")
+
+    scope = {"company": access.company_id, "order": order_id}
+    if (order.status != "dispatched" or not order.sales_order or order.delivery_note or order.delivery_return
+            or frappe.db.exists(SHIPMENT_RETURN, scope)):
+        raise unverified()
+    raw = frappe.get_all(SHIPMENT, scope, ["name", "company", "order", "status", "delivery_note",
+                         "partial_return_id", "delivery_return", "request_json"],
+                         order_by="creation asc, name asc", limit_page_length=51)
+    if not 2 <= len(raw) <= 50:
+        raise unverified()
+    registered = []
+    for shipment in raw:
+        if (shipment.status != "dispatched" or not shipment.delivery_note
+                or shipment.partial_return_id or shipment.delivery_return):
+            raise unverified()
+        try:
+            saved = json.loads(shipment.request_json)
+        except (ValueError, TypeError) as error:
+            raise unverified() from error
+        lines = saved.get("lines") if isinstance(saved, dict) else None
+        if (not isinstance(lines, list) or not 1 <= len(lines) <= 100
+                or any(not isinstance(row, dict) or set(row) != {"item_code", "sku", "quantity"}
+                       or type(row["quantity"]) is not int for row in lines)):
+            raise unverified()
+        registered.append(RegisteredSplitDispatch(shipment.company, shipment.order, shipment.name, shipment.delivery_note,
+                                                   tuple((row["item_code"], str(row["quantity"])) for row in lines)))
+    ids = sorted({record.voucher for record in registered})
+    if len(ids) != len(registered):
+        raise unverified()
+    company = access.erpnext_company
+    currency = frappe.db.get_value("Company", company, "default_currency")
+    if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+        raise unverified()
+    customer = frappe.db.get_value("Sales Order", {"name": order.sales_order, "company": company, "docstatus": 1,
+                                                    "currency": currency}, "customer")
+    if not customer:
+        raise unverified()
+    notes = frappe.get_all("Delivery Note", {"name": ["in", ids], "company": company, "docstatus": 1,
+                          "currency": currency, "customer": customer, "is_return": 0, "is_internal_customer": 0},
+                          pluck="name", limit_page_length=51)
+    if sorted(notes) != ids:
+        raise unverified()
+    if (frappe.db.exists("Delivery Note", {"company": company, "return_against": ["in", ids],
+                                           "docstatus": 1, "is_return": 1})
+            or frappe.db.exists("Packed Item", {"parenttype": "Delivery Note", "parent": ["in", ids]})
+            or frappe.db.exists("Delivery Note Item", {"parenttype": "Delivery Note", "parent": ["not in", ids],
+                                                       "docstatus": 1, "against_sales_order": order.sales_order})):
+        raise unverified()
+
+    def units(row):
+        try:
+            qty, factor = Decimal(str(row.stock_qty)), Decimal(str(row.conversion_factor))
+        except (ValueError, InvalidOperation) as error:
+            raise unverified() from error
+        if not qty.is_finite() or not factor.is_finite() or factor != 1:
+            raise unverified()
+        return format(qty, "f")
+
+    ordered = frappe.get_all("Sales Order Item", {"parenttype": "Sales Order", "parent": order.sales_order},
+                            ["name", "item_code", "stock_qty", "conversion_factor"], order_by="idx asc, name asc",
+                            limit_page_length=101)
+    rows = frappe.get_all("Delivery Note Item", {"parenttype": "Delivery Note", "parent": ["in", ids], "docstatus": 1},
+                         ["parent", "name", "item_code", "warehouse", "against_sales_order", "so_detail",
+                          "stock_qty", "conversion_factor", "target_warehouse", "serial_and_batch_bundle",
+                          "serial_no", "batch_no"], order_by="parent asc, idx asc, name asc", limit_page_length=5001)
+    if len(ordered) > 100 or len(rows) > 5000 or any(
+        row.target_warehouse or row.serial_and_batch_bundle or row.serial_no or row.batch_no for row in rows
+    ):
+        raise unverified()
+    expected = [ExpectedSalesOrderStockLine(row.name, row.item_code, units(row)) for row in ordered]
+    posted = [PostedSplitDispatchLine(company, row.against_sales_order, row.so_detail, row.parent,
+                                     StockDispatchLine(row.name, row.item_code, row.warehouse, units(row))) for row in rows]
+    try:
+        matched = match_split_dispatch_scope(access.company_id, company, order_id, order.sales_order,
+                                             ordered=expected, shipments=registered, posted=posted)
+    except ValueError as error:
+        raise unverified() from error
+    item_ids, warehouse_ids = {row.item_code for row in rows}, {row.warehouse for row in rows}
+    plain = frappe.get_all("Item", {"name": ["in", sorted(item_ids)], "is_stock_item": 1,
+                                   "has_serial_no": 0, "has_batch_no": 0}, pluck="name")
+    warehouses = frappe.get_all("Warehouse", {"name": ["in", sorted(warehouse_ids)], "company": company, "is_group": 0},
+                                pluck="name")
+    if set(plain) != item_ids or set(warehouses) != warehouse_ids:
+        raise unverified()
+    return {"company_id": access.company_id, "order_id": order_id, "currency": currency,
+            "deliveries": {voucher: [{"detail": line.detail, "item": line.item, "warehouse": line.warehouse,
+                                      "quantity": line.quantity} for line in lines]
+                           for voucher, lines in matched.items()}}
 
 
 def audit(company_id, page=None, page_size=None):
