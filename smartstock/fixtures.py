@@ -886,3 +886,106 @@ def verify_partial_bill_native_preview_browser(order_id: str):
     if on_hand != 6 or moves != 1:
         raise ValueError("The read-only preview must leave six units in the original shelf.")
     print("PASS native partial bill browser preview leaves one bill, zero payments and six units unchanged", flush=True)
+
+
+
+def _confirm_partial_preview_worker(site, sites_path, payload, gate):
+    from unittest.mock import patch
+    from smartstock.access import AccessError
+    from smartstock.supplier_partial_bills import BROWSER_NATIVE_PREVIEW_SITE, confirm_reviewed_partial_bill_fixture
+    from smartstock.test_receiving import signed_in_as
+
+    if site != BROWSER_NATIVE_PREVIEW_SITE:
+        raise ValueError("Partial-bill race worker needs the dedicated disposable site.")
+    try:
+        frappe.init(site=site, sites_path=sites_path)
+        frappe.connect()
+        if frappe.conf.get("allow_tests") is not True:
+            raise ValueError("Partial-bill race worker requires explicit test permission.")
+        get_value = frappe.db.get_value
+
+        def synchronize(*args, **kwargs):
+            if args[:3] == ("SmartStock Company", data.COMPANY_A, "name") and kwargs.get("for_update"):
+                gate.wait(timeout=35)
+            return get_value(*args, **kwargs)
+
+        with signed_in_as(data.ADMINISTRATOR), patch.object(frappe.local.db, "get_value", side_effect=synchronize):
+            native = confirm_reviewed_partial_bill_fixture(payload)
+            frappe.db.commit()
+        return native, None
+    except AccessError as error:
+        frappe.db.rollback()
+        return None, error.code
+    finally:
+        frappe.destroy()
+
+
+def verify_partial_bill_concurrent_confirmation(order_id: str):
+    """Verify only one reviewed write in independent transactions on the synthetic site."""
+    from concurrent.futures import ThreadPoolExecutor
+    from decimal import Decimal
+    from threading import Barrier
+    from unittest.mock import patch
+
+    from smartstock.supplier_partial_bills import (BROWSER_NATIVE_PREVIEW_SITE, confirm_reviewed_partial_bill_fixture,
+                                                     preview_partial_bill_native_total_fixture, review_partial_bill_fixture)
+    from smartstock.test_invitations import acting_as
+
+    site = frappe.local.site
+    if site != BROWSER_NATIVE_PREVIEW_SITE or frappe.conf.get("allow_tests") is not True:
+        raise ValueError("Confirm only on the exact disposable site with tests enabled.")
+    verify_partial_bill_native_preview_browser(order_id)
+    scope = {"company_id": data.COMPANY_A, "order_id": order_id}
+    with patch.object(frappe, "in_test", True):
+        with acting_as(data.ADMINISTRATOR):
+            before = review_partial_bill_fixture(data.COMPANY_A, order_id)
+            lot, = before["receipt_lines"]
+            payloads = []
+            for reference in ("SYNTHETIC-CONFIRM-RACE-A", "SYNTHETIC-CONFIRM-RACE-B"):
+                request = {**scope, "reference": reference,
+                           "lines": [{"receipt_line_id": lot["receipt_line_id"], "quantity": 4}]}
+                preview = preview_partial_bill_native_total_fixture(request)
+                if preview["receipt_subtotal"] != "40.00" or preview["native_grand_total"] != "44.00":
+                    raise ValueError("The two reviews must see the same four units and native totals.")
+                payloads.append({**request, "amount": "44", "confirmation": preview["confirmation"]})
+        frappe.db.rollback()
+        gate = Barrier(2)
+        sites_path = frappe.local.sites_path
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            work = [pool.submit(_confirm_partial_preview_worker, site, sites_path, payload, gate) for payload in payloads]
+            results = [task.result(timeout=120) for task in work]
+        winners = [(payload, invoice) for payload, (invoice, error) in zip(payloads, results, strict=True)
+                   if invoice and not error]
+        rejected = [error for invoice, error in results if not invoice]
+        if len(winners) != 1 or rejected != ["bill_exceeds_unbilled"]:
+            raise ValueError("Exactly one reviewed bill must submit; the other must find the receipt exhausted.")
+        payload, winner = winners[0]
+        frappe.db.rollback()
+        with acting_as(data.ADMINISTRATOR):
+            if (winner["replayed"] or confirm_reviewed_partial_bill_fixture(payload) != {**winner, "replayed": True}):
+                raise ValueError("The successful reference must recover the same native invoice when retried.")
+            after = review_partial_bill_fixture(data.COMPANY_A, order_id)
+        bills = {row["purchase_invoice"]: row for row in after["invoices"]}
+        prior, = before["invoices"]
+        new = bills.get(winner["purchase_invoice"], {})
+        if (len(bills) != 2 or bills.get(prior["purchase_invoice"]) != prior
+            or (new.get("reference"), new.get("amount"), new.get("outstanding_amount")) != (payload["reference"], "44.00", "44.00")
+            or [(row["receipt_line_id"], row["received_quantity"], row["billed_quantity"], row["unbilled_quantity"])
+                for row in after["receipt_lines"]] != [(lot["receipt_line_id"], 6, 6, 0)]):
+            raise ValueError("The receipt and invoice ledger must show one new bill and no excess allocation.")
+        company = "Fixture Company A"
+        if frappe.db.exists("Payment Entry Reference", {"reference_doctype": "Purchase Invoice", "reference_name": ["in", list(bills)]}):
+            raise ValueError("Confirming invoices must not allocate payments.")
+        if frappe.db.get_value("SmartStock Supplier Order", order_id, "status") != "partial":
+            raise ValueError("Confirming invoices must not mark an open order fully received.")
+        item = frappe.db.get_value("SmartStock Company Product", {"company": data.COMPANY_A,
+                                   "sku": "SYNTH-NATIVE-BILL-PREVIEW"}, "item")
+        warehouse = frappe.db.get_value("SmartStock Location", data.LOCATION_A1_A01, "erpnext_warehouse")
+        if not item or not warehouse:
+            raise ValueError("The synthetic product and shelf must remain mapped.")
+        balance = Decimal(str(frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty") or 0))
+        moves = frappe.db.count("Stock Ledger Entry", {"company": company, "item_code": item,
+                                                        "warehouse": warehouse, "is_cancelled": 0})
+        if balance != 6 or moves != 1:
+            raise ValueError("Concurrent billing must not receive or move stock.")
+        print("PASS concurrent reviewed partial billing commits one native invoice and exact retry without stock or payment", flush=True)
