@@ -387,6 +387,15 @@ jobs:
           args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1]))}))' "$RACE_ORDER")
           runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
             execute smartstock.fixtures.verify_partial_bill_same_reference_concurrent_retry --kwargs "$args"
+      - name: Verify distinct original rates in a combined partial bill preview
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') && contains(github.event.head_commit.message, '[partial-bill-multi-rate-ci]') && !contains(github.event.head_commit.message, '[partial-bill-race-ci]') }}
+        timeout-minutes: 5
+        env:
+          FIXTURE_ORDER: ${{ steps.partial_bill_native_preview.outputs.order }}
+        run: |
+          args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1]))}))' "$FIXTURE_ORDER")
+          runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
+            execute smartstock.fixtures.verify_native_partial_preview_distinct_lot_rates --kwargs "$args"
       - name: Collect logs on failure
         if: failure()
         run: |

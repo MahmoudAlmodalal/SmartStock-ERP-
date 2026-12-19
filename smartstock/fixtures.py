@@ -1058,3 +1058,70 @@ def verify_partial_bill_same_reference_concurrent_retry(order_id: str):
         if balance != 8 or moves != 2 or frappe.db.get_value("SmartStock Supplier Order", order_id, "status") != "received":
             raise ValueError("The two supplier receipts must be the only source of eight units.")
         print("PASS simultaneous exact partial bill retries share one native invoice with no payment or stock change", flush=True)
+
+
+def verify_native_partial_preview_distinct_lot_rates(order_id: str):
+    """Verify a browser-facing preview over two differently priced synthetic posted lots."""
+    from unittest.mock import patch
+    from uuid import uuid4
+
+    from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
+    from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal
+    from smartstock.supplier_partial_bills import (BROWSER_NATIVE_PREVIEW_SITE, preview_partial_bill_for_browser_fixture,
+                                                     review_partial_bill_fixture)
+    from smartstock.suppliers import receive_supplier_order
+    from smartstock.test_invitations import acting_as
+
+    if frappe.local.site != BROWSER_NATIVE_PREVIEW_SITE or frappe.conf.get("allow_tests") is not True:
+        raise ValueError("Use only the dedicated native preview fixture with tests allowed.")
+    verify_partial_bill_native_preview_browser(order_id)
+    scope = {"company_id": data.COMPANY_A, "order_id": order_id}
+    product = frappe.db.get_value("SmartStock Company Product", {"company": data.COMPANY_A,
+                                   "sku": "SYNTH-NATIVE-BILL-PREVIEW"}, "name")
+    if not product:
+        raise ValueError("Expected the exact fixture SKU.")
+    with patch.dict(frappe.conf, {PROPOSAL_PROFILE: {data.COMPANY_A: True}, APPROVED_PRICE_PROFILE: {data.COMPANY_A: True}}):
+        with acting_as(data.ADMINISTRATOR):
+            proposal = propose_outstanding_price({**scope, "product_id": product,
+                "operation_reference": str(uuid4()), "expected_open_units": 2, "expected_price_revision": 1,
+                "expected_currency": "EUR", "expected_unit_rate": "10", "proposed_unit_rate": "12",
+                "reason": "Synthetic two-rate native preview"})
+        with acting_as(data.OWNER):
+            result = approve_supplier_proposal({"company_id": data.COMPANY_A, "proposal_id": proposal["proposal_id"],
+                                               "review_reason": "Synthetic independent approval of the later two units"})
+            if result["status"] != "approved":
+                raise ValueError("Expected independent approval for the two units still open.")
+        with acting_as(data.ADMINISTRATOR):
+            receive_supplier_order({**scope, "location_id": data.LOCATION_A1_A01,
+                                    "reference": "SYNTHETIC-PREVIEW-LATER-RATE"})
+    with acting_as(data.ADMINISTRATOR):
+        before = review_partial_bill_fixture(data.COMPANY_A, order_id, browser_read=True)
+        lots = {row["received_quantity"]: row for row in before["receipt_lines"]}
+        if set(lots) != {2, 6} or len(before["invoices"]) != 1 or before.get("native_preview_available") is not True:
+            raise ValueError("Expected two different posted lots with only the earlier bill recorded.")
+        lines = [{"receipt_line_id": lots[6]["receipt_line_id"], "quantity": 4},
+                 {"receipt_line_id": lots[2]["receipt_line_id"], "quantity": 2}]
+        preview = preview_partial_bill_for_browser_fixture({**scope, "reference": "SYNTHETIC-COMBINED-PREVIEW", "lines": lines})
+        after = review_partial_bill_fixture(data.COMPANY_A, order_id, browser_read=True)
+    rows = {row["receipt_line_id"]: row for row in preview["lines"]}
+    from decimal import Decimal
+    values = [(rows[line["receipt_line_id"]]["stock_entry"], rows[line["receipt_line_id"]]["quantity"],
+               Decimal(rows[line["receipt_line_id"]]["unit_rate"]), rows[line["receipt_line_id"]]["subtotal"]) for line in lines]
+    if (len(rows) != 2 or values != [(lots[6]["stock_entry"], 4, Decimal(10), "40.00"),
+                                    (lots[2]["stock_entry"], 2, Decimal(12), "24.00")]
+        or (preview["currency"], preview["receipt_subtotal"], preview["native_grand_total"], preview["posted"])
+        != ("EUR", "64.00", "70.40", False) or "confirmation" in preview or after != before):
+        raise ValueError("The calculation must retain each receipt's original rate and leave the existing bill unchanged.")
+    invoice = before["invoices"][0]["purchase_invoice"]
+    if frappe.db.exists("Payment Entry Reference", {"reference_doctype": "Purchase Invoice", "reference_name": invoice}):
+        raise ValueError("The combined preview must not create a payment allocation.")
+    item = frappe.db.get_value("SmartStock Company Product", product, "item")
+    warehouse = frappe.db.get_value("SmartStock Location", data.LOCATION_A1_A01, "erpnext_warehouse")
+    if not item or not warehouse:
+        raise ValueError("Expected the exact fixture stock mapping.")
+    balance = Decimal(str(frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty") or 0))
+    moves = frappe.db.count("Stock Ledger Entry", {"company": "Fixture Company A", "item_code": item,
+                                                    "warehouse": warehouse, "is_cancelled": 0})
+    if balance != 8 or moves != 2:
+        raise ValueError("The two synthetic receipts must remain the only stock movement.")
+    print("PASS native combined preview retains two posted rates and EUR 70.40 without changing the bill or stock", flush=True)
