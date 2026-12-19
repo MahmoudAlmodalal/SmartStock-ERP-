@@ -67,6 +67,113 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(ledger(), moves)
             self.assertEqual(print_invoice(COMPANY_A, order, "pdf")["document"], "invoice")
 
+    def test_native_receivables_cutoff_survives_next_day_customer_payment(self):
+        """Read-back proof for #20; native settlement only, no external accounting transfer."""
+        import re
+
+        from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+        from erpnext.accounts.report.accounts_receivable.accounts_receivable import execute
+        from frappe.utils import add_days, nowdate
+
+        from smartstock.access import require_company_access
+        from smartstock.orders import _as_erpnext
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Disposable SmartStock A fixture required")
+
+        def money(value):
+            return Decimal(str(value)).quantize(Decimal("0.01"))
+
+        day_two = nowdate()
+        day_one = add_days(day_two, -1)
+        with signed_in_as(ADMINISTRATOR):
+            access = require_company_access(COMPANY_A)
+            company = access.erpnext_company
+            seed = uuid4().hex[:12]
+            customer_id = create_customer({
+                "company_id": COMPANY_A, "display_name": f"Synthetic aging {seed}",
+                "shipping_address": "Fixture address", "destination_country": "DE",
+            })["customer_id"]
+            customer = frappe.db.get_value(CUSTOMER, customer_id, "erp_customer")
+            item = frappe.db.get_value("SmartStock Company Product", {"company": COMPANY_A, "sku": "RAM-001"}, "item")
+            currency, cash = frappe.db.get_value("Company", company, ["default_currency", "default_cash_account"])
+            self.assertTrue(customer and item and cash)
+            before_stock = ledger()
+
+            def invoice(total):
+                # Exact acceptance totals; isolate the settlement test from tax/freight configuration.
+                doc = frappe.get_doc({
+                    "doctype": "Sales Invoice", "company": company, "customer": customer,
+                    "currency": currency, "posting_date": day_one, "set_posting_time": 1,
+                    "due_date": day_one, "update_stock": 0,
+                    "items": [{"item_code": item, "qty": 1, "rate": total}],
+                })
+                doc.flags.ignore_permissions = True
+                doc.insert()
+                doc.submit()
+                self.assertEqual((doc.docstatus, doc.update_stock, money(doc.grand_total)), (1, 0, money(total)))
+                return doc.name
+
+            def pay(reference, posting_date, allocations):
+                first, amount = allocations[0]
+                entry = get_payment_entry("Sales Invoice", first, bank_account=cash, party_amount=amount)
+                total = sum(a for _, a in allocations)
+                entry.update({"posting_date": posting_date, "reference_date": posting_date,
+                              "reference_no": reference, "paid_amount": total, "received_amount": total})
+                self.assertEqual(len(entry.references), 1)
+                self.assertEqual((entry.references[0].reference_name, money(entry.references[0].allocated_amount)),
+                                 (first, money(amount)))
+                for name, amount in allocations[1:]:
+                    bill = frappe.get_doc("Sales Invoice", name)
+                    entry.append("references", {"reference_doctype": "Sales Invoice", "reference_name": name,
+                                                "total_amount": bill.grand_total, "outstanding_amount": bill.outstanding_amount,
+                                                "allocated_amount": amount})
+                entry.flags.ignore_permissions = True
+                entry.insert()
+                entry.submit()
+                self.assertEqual([(row.reference_name, money(row.allocated_amount)) for row in entry.references],
+                                 [(name, money(amount)) for name, amount in allocations])
+                return entry.name
+
+            def current_invoice_amounts(names):
+                return [money(frappe.db.get_value("Sales Invoice", name, "outstanding_amount")) for name in names]
+
+            def report(cutoff):
+                _, rows, *_ = execute({"company": company, "party_type": "Customer", "party": [customer],
+                                        "report_date": cutoff, "ageing_based_on": "Due Date", "age_as_on": "Report Date",
+                                        "show_future_payments": 0, "in_party_currency": 1})
+                relevant = [row for row in rows if row.get("voucher_type") == "Sales Invoice"
+                            and row.get("voucher_no") in (a, b)]
+                self.assertEqual(len(relevant), len({row.voucher_no for row in relevant}))
+                self.assertTrue(all(row.party == customer and row.account_currency == currency for row in relevant))
+                return {row.voucher_no: (money(row.invoiced), money(row.paid), money(row.outstanding)) for row in relevant}
+
+            with _as_erpnext():
+                a, b = invoice(231), invoice(121)
+                payment_a = pay(f"SYNTH-AGING-{seed}-1", day_one, [(a, 150)])
+                self.assertEqual(current_invoice_amounts([a, b]), [money(81), money(121)])
+                expected = {a: (money(231), money(150), money(81)), b: (money(121), money(0), money(121))}
+                self.assertEqual(report(day_one), expected)
+                payment_b = pay(f"SYNTH-AGING-{seed}-2", day_two, [(a, 81), (b, 121)])
+                self.assertEqual(current_invoice_amounts([a, b]), [money(0), money(0)])
+                self.assertEqual(report(day_two), {})
+                self.assertEqual(report(day_one), expected)
+                entries = frappe.get_all("Payment Ledger Entry", filters={
+                    "company": company, "party": customer, "party_type": "Customer", "account_type": "Receivable",
+                    "voucher_type": "Payment Entry", "voucher_no": ["in", [payment_a, payment_b]],
+                    "against_voucher_type": "Sales Invoice", "delinked": 0,
+                }, fields=["voucher_no", "against_voucher_no", "posting_date", "account_currency", "amount_in_account_currency"])
+                self.assertCountEqual(
+                    [(row.voucher_no, row.against_voucher_no, str(row.posting_date), row.account_currency,
+                      money(row.amount_in_account_currency)) for row in entries],
+                    [(payment_a, a, str(day_one), currency, money(-150)), (payment_b, a, str(day_two), currency, money(-81)),
+                     (payment_b, b, str(day_two), currency, money(-121))],
+                )
+            self.assertEqual(ledger(), before_stock)
+            print("PASS native dated customer receivables: 81 and 121 stay outstanding at day-one cutoff after later settlement",
+                  flush=True)
+
     def test_only_a_dispatched_order_can_be_invoiced(self):
         with signed_in_as(ADMINISTRATOR):
             (order,) = reserved_orders("I-2\ti1\t2026-12-01\tRAM-001\t1")

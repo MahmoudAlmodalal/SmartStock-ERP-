@@ -31,6 +31,20 @@ Configure `smartstock_supplier_payables` by SmartStock company ID. For each prof
 
 Record the bill after the order is fully received. Its lines use the recorded receipt valuation, and the submitted total must match the amount on the supplier's bill. A posted bill enables recording an already-made payment with a unique bank reference for part or all of the outstanding amount. The order shows posted allocations and the remaining balance. A goods return creates a linked ERPNext purchase return invoice. Reconcile any supplier refund or unapplied credit in ERPNext. Existing reference-only supplier invoices stay readable and need separate Finance review if they are to be migrated into the ledger.
 
+## Exercise the historical receivables cutoff
+
+Use only a disposable site and one synthetic customer, company and currency. This exercise checks ERPNext's own Accounts Receivable report and Payment Ledger, not a SmartStock receivables screen or a live accounting integration.
+
+| Checkpoint | Invoice A (231) | Invoice B (121) |
+| --- | ---: | ---: |
+| Day 1 after allocating 150 to A | 81 due | 121 due |
+| Day 2 after allocating 81 to A and 121 to B | 0 due | 0 due |
+| Reopen the day-1 report after the day-2 posting | 81 due | 121 due |
+
+In the native report, select the fixture company and customer, use the invoice due date as the ageing basis, and leave future payments off. Compare each invoice and allocation by its native voucher. The second report may omit already settled invoices. Reopen the day-1 report after the second payment without changing its date. Do not calculate that earlier balance from today's Sales Invoice outstanding field.
+
+The disposable fixture test is `smartstock.test_invoice.TestInvoice.test_native_receivables_cutoff_survives_next_day_customer_payment`. Compare the eventual SmartStock report and export to the same dated test before operator acceptance. Customer refund, tax, destination matching and Finance sign-off are separate checks.
+
 ## Partial customer returns
 
 After the shipment invoice is posted, select the returned items and whole quantities in Orders. This option applies to individually shipped items in their stock units. Receive each installment into quarantine and finish its inspection before receiving the next installment. Approve restocking to an active shelf or scrap the goods. Each approved installment posts a linked sales credit note for its own quantities. DATEV and the operations report include every posted credit note. The order remains partially returned while quantities are still outstanding.
