@@ -83,6 +83,74 @@ describe("manufacturing planning", () => {
     expect(release).not.toHaveBeenCalled();
   });
 
+  it("clears cached plan data and the release form only when a refresh is refused", async () => {
+    const cached = { ...report, capacity: [{ workstation: "Previous station", date: "2027-01-15",
+      scheduled_minutes: "90", capacity_minutes: "60" }] };
+    const overview = vi.spyOn(api, "manufacturingOverview").mockResolvedValueOnce(cached)
+      .mockRejectedValueOnce(new ApiError("server", 503, "Temporary failure"))
+      .mockRejectedValueOnce(new ApiError("permission_denied", 403, "Access revoked"))
+      .mockResolvedValueOnce({ ...report, work_orders: [{ ...work, work_order: "WO-CURRENT" }] });
+    vi.spyOn(api, "manufacturingBoms").mockResolvedValue({ boms: [{ name: "BOM-FIXTURE", item_name: "Synthetic assembly" }] });
+    const release = vi.spyOn(api, "scheduleBuild");
+    app.mount(host);
+    const submit = () => field("period-end").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    submit();
+    await flush();
+    field("schedule-open").click();
+    await flush();
+    set("bom", "BOM-FIXTURE", "change");
+    submit();
+    await flush();
+    expect(host.textContent).toContain(work.work_order);
+    expect(host.textContent).toContain("Previous station");
+    expect(field<HTMLSelectElement>("bom").value).toBe("BOM-FIXTURE");
+    submit();
+    await flush();
+    expect(host.textContent).not.toContain(work.work_order);
+    expect(host.textContent).not.toContain("Previous station");
+    expect(field("applied-period")).toBeNull();
+    expect(field("bom")).toBeNull();
+    expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(true);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(t("errors.permission_denied"));
+    submit();
+    await flush();
+    expect(host.textContent).toContain("WO-CURRENT");
+    expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(false);
+    expect(overview).toHaveBeenCalledTimes(4);
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it("keeps acknowledged recovery read-only while planning access is refused", async () => {
+    const key = "smartstock:pending-build:company:fixture";
+    const saved = JSON.stringify({
+      request: { company_id: "company", bom: "BOM-FIXTURE", planned_start: "2027-01-16T10:00",
+        quantity: 1, operation_reference: "fixture-operation" },
+      label: "Synthetic assembly",
+      released: { start: "2027-01-16", end: "2027-01-16", work: work.work_order },
+    });
+    sessionStorage.setItem(key, saved);
+    const overview = vi.spyOn(api, "manufacturingOverview")
+      .mockRejectedValueOnce(new ApiError("authentication_required", 401, "Access refused"))
+      .mockResolvedValueOnce(report);
+    const release = vi.spyOn(api, "scheduleBuild");
+    app.mount(host);
+    await flush();
+    expect(field("release-readback").textContent).toContain(work.work_order);
+    field("reload-released").click();
+    await flush();
+    expect(host.textContent).not.toContain(work.work_order);
+    expect(field("reload-released")).not.toBeNull();
+    expect(sessionStorage.getItem(key)).toBe(saved);
+    expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(true);
+    field("reload-released").click();
+    await flush();
+    expect(host.textContent).toContain(work.work_order);
+    expect(field("reload-released")).toBeNull();
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(overview.mock.calls).toEqual([["company", "2027-01-16", "2027-01-16"], ["company", "2027-01-16", "2027-01-16"]]);
+    expect(release).not.toHaveBeenCalled();
+  });
+
   it("keeps the acknowledgement, requires the exact work order, and retries only the correct date read", async () => {
     vi.spyOn(api, "manufacturingBoms").mockResolvedValue({ boms: [{ name: "BOM-FIXTURE", item_name: "Synthetic assembly" }] });
     const release = vi.spyOn(api, "scheduleBuild").mockResolvedValue({ work_order: work.work_order, status: "released", shortages: [] });

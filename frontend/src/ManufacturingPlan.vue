@@ -33,6 +33,7 @@ const error = ref<ApiError | null>(null);
 const selected = ref("");
 const value = (amount: string | null) => amount === null ? "–" : numberFormat.value.format(Number(amount));
 const arranging = ref(false);
+const planDenied = ref(false);
 const search = ref("");
 const bomQuery = computed(() => search.value.trim());
 let bomSearchRevision = 0;
@@ -98,10 +99,35 @@ async function run(action: () => Promise<void>) {
     busy.value = false;
   }
 }
+function isDenied(failure: unknown) {
+  return failure instanceof ApiError && ([401, 403].includes(failure.status) ||
+    ["authentication_required", "permission_denied", "company_inactive"].includes(failure.code));
+}
+
+async function readPlan(range: { start: string; end: string }) {
+  try {
+    const fresh = await api.manufacturingOverview(props.companyId, range.start, range.end);
+    planDenied.value = false;
+    return fresh;
+  } catch (failure) {
+    // Retain the last verified period only for a transient read failure.
+    if (isDenied(failure)) {
+      planDenied.value = true;
+      displayed.value = null;
+      selected.value = "";
+      workQuery.value = "";
+      choices.value = [];
+      bom.value = "";
+      arranging.value = false;
+    }
+    throw failure;
+  }
+}
+
 const load = () => run(async () => {
   if (releasedRefresh.value || !start.value || !end.value) return;
   const period = { start: start.value, end: end.value };
-  const report = await api.manufacturingOverview(props.companyId, period.start, period.end);
+  const report = await readPlan(period);
   displayed.value = { ...period, report };
   selected.value = "";
 });
@@ -116,8 +142,7 @@ const findBoms = () => run(async () => {
     if (!choices.value.some((candidate) => candidate.name === bom.value)) bom.value = "";
   } catch (failure) {
     if (scope !== bomAccessScope) return;
-    const denied = failure instanceof ApiError && ([401, 403].includes(failure.status) ||
-      ["authentication_required", "permission_denied", "company_inactive"].includes(failure.code));
+    const denied = isDenied(failure);
     if (denied) {
       choices.value = [];
       bom.value = "";
@@ -126,7 +151,7 @@ const findBoms = () => run(async () => {
   }
 });
 function toggleSchedule() {
-  if (pending.value || releasedRefresh.value || busy.value) return;
+  if (pending.value || releasedRefresh.value || busy.value || planDenied.value) return;
   arranging.value = !arranging.value;
   if (arranging.value && !choices.value.length) void findBoms();
 }
@@ -163,7 +188,7 @@ function restoreDraft(build: PendingBuild) {
 async function refreshReleased() {
   const lookup = releasedRefresh.value;
   if (!lookup) return;
-  const updated = await api.manufacturingOverview(props.companyId, lookup.start, lookup.end);
+  const updated = await readPlan(lookup);
   if (!Array.isArray(updated?.work_orders) || !updated.work_orders.some(row => row.work_order === lookup.work)) {
     throw new ApiError("server", 502, "Released work order not yet visible in the plan.");
   }
@@ -219,7 +244,7 @@ const sendBuild = (build: PendingBuild) => run(async () => {
 
 function schedule() {
   const units = releaseQuantity.value;
-  if (busy.value || pending.value || releasedRefresh.value || !bom.value || !planned.value || units === null) return;
+  if (busy.value || pending.value || releasedRefresh.value || planDenied.value || !bom.value || !planned.value || units === null) return;
   storageIssue.value = null;
   const build: PendingBuild = {
     request: { company_id: props.companyId, bom: bom.value, quantity: units,
@@ -254,7 +279,7 @@ function retryBuild() {
       <label>{{ t("datevStart") }}<input v-model="start" :class="input" type="date" required :disabled="!!releasedRefresh" data-test="planning-period-start"></label>
       <label>{{ t("datevEnd") }}<input v-model="end" :class="input" type="date" :min="start" required :disabled="!!releasedRefresh" data-test="planning-period-end"></label>
       <button :class="button" :disabled="busy || !!releasedRefresh || !start || !end">{{ t("reportApplyPeriod") }}</button>
-      <button type="button" :class="button" :aria-expanded="arranging" :disabled="busy || !!pending || !!releasedRefresh" data-test="planning-schedule-open" @click="toggleSchedule">{{ t("manufacturingScheduleBuild") }}</button>
+      <button type="button" :class="button" :aria-expanded="arranging" :disabled="busy || !!pending || !!releasedRefresh || planDenied" data-test="planning-schedule-open" @click="toggleSchedule">{{ t("manufacturingScheduleBuild") }}</button>
     </form>
     <p v-if="storageIssue" role="alert" data-test="planning-storage-error">{{ t(storageIssue === "cleanup" ? "manufacturingCleanupError" : "manufacturingStorageError") }}</p>
     <div v-if="pending" class="space-y-2" data-test="planning-pending">
@@ -285,12 +310,12 @@ function retryBuild() {
         <button :class="button" :disabled="busy || !bom || !planned || releaseQuantity === null" data-test="planning-release">{{ t("manufacturingRelease") }}</button>
       </form>
     </template>
-    <p v-if="scheduled?.work_order" role="status">{{ t("manufacturingReleased") }} <span class="code">{{ scheduled.work_order }}</span></p>
-    <ul v-if="scheduled?.shortages.length" role="status" class="space-y-1 text-amber-900 dark:text-amber-200">
+    <p v-if="!planDenied && scheduled?.work_order" role="status">{{ t("manufacturingReleased") }} <span class="code">{{ scheduled.work_order }}</span></p>
+    <ul v-if="!planDenied && scheduled?.shortages.length" role="status" class="space-y-1 text-amber-900 dark:text-amber-200">
       <li v-for="shortage in scheduled.shortages" :key="shortage.item_code">{{ t("orderMissing") }} · {{ shortage.item_code }} × {{ shortage.missing }}</li>
     </ul>
     <div v-if="releasedRefresh" class="space-y-2" data-test="planning-release-readback">
-      <p role="status">{{ t("manufacturingPlanRefresh") }} <bdi v-if="!scheduled?.work_order">{{ releasedRefresh.work }}</bdi></p>
+      <p v-if="!planDenied" role="status">{{ t("manufacturingPlanRefresh") }} <bdi v-if="!scheduled?.work_order">{{ releasedRefresh.work }}</bdi></p>
       <button type="button" :class="button" :disabled="busy" data-test="planning-reload-released" @click="retryReleased">{{ t("manufacturingReloadPlan") }}</button>
     </div>
     <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>

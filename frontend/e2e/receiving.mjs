@@ -4617,6 +4617,27 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       (await planning.locator('[data-test="planning-applied-period"] bdi').innerText()) === "2027-01-02 – 2027-01-02");
   } finally {
     admin.off("request", countFilterRead);
+  }
+
+  try {
+    await planning.locator('[data-test="planning-work-filter"]').fill("");
+    const station = capacity.filter({ hasText: "Overloaded test bench" });
+    const applyPeriod = planning.getByRole("button", { name: "Apply period", exact: true });
+    await station.waitFor();
+    await admin.route(planningOverview, route => route.fulfill({
+      status: 403, json: { error: { code: "permission_denied", message: "Mock manufacturing access refused" } },
+    }), { times: 1 });
+    await applyPeriod.click();
+    await planning.getByRole("alert").waitFor();
+    await station.waitFor({ state: "detached" });
+    assert(await planning.locator('[data-test="planning-schedule-open"]').isDisabled());
+    assert.equal(await planning.locator('[data-test="planning-applied-period"]').count(), 0);
+    assert.equal(await planning.getByRole("button").filter({ hasText: retriedBuild.data.work_order }).count(), 0);
+    await applyPeriod.click();
+    await planning.getByRole("button").filter({ hasText: retriedBuild.data.work_order }).waitFor();
+    check("a refused manufacturing refresh removes cached work orders and capacity until an explicit authorized read",
+      await planning.locator('[data-test="planning-schedule-open"]').isEnabled() && releasePosts === 1);
+  } finally {
     admin.off("request", countBuildPost);
   }
 }
