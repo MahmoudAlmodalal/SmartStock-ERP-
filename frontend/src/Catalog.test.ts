@@ -330,6 +330,13 @@ describe("catalog product editor", () => {
     expect(result.textContent).toContain("20.00 EUR");
     expect(result.textContent).toContain("22.00 EUR");
     expect(result.textContent).toContain(translate(locale.value, "partialBillNativeEstimated"));
+    const line = result.querySelector('[data-test="partial-bill-native-result-line"]')!;
+    expect(line.textContent).toContain("RECEIPT-2");
+    expect(line.textContent).toContain("SKU-A");
+    expect(line.textContent).toContain("10 EUR");
+    expect(line.textContent).toContain("20.00 EUR");
+    expect(line.textContent).not.toContain("22.00 EUR");
+    expect(line.textContent).not.toContain("RECEIPT-1");
     click("partial-bill-native-preview");
     await flush();
     expect(root.querySelector('[data-test="partial-bill-native-result"]')).toBeNull();

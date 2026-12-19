@@ -160,6 +160,10 @@ onBeforeUnmount(() => {
 });
 const validPartialMoney = (value: unknown): value is string => typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value);
 const canonicalPartialMoney = (value: string) => value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
+function partialNativeProductLabel(order: SupplierOrder, receiptLine: string) {
+  const product = partialBillReview.value?.data?.receipt_lines.find(row => row.receipt_line_id === receiptLine)?.product_id;
+  return order.lines.find(row => row.product_id === product)?.sku || product;
+}
 function setPartialNativeQuantity(lot: string, event: Event) {
   partialNativeQuantities.value.set(lot, (event.target as HTMLInputElement).value);
   invalidatePartialNativePreview();
@@ -1494,6 +1498,14 @@ const catalogColumns=computed(()=>[
                       </button>
                     </div>
                     <div v-else-if="partialNativePreview?.data" role="status" data-test="partial-bill-native-result">
+                      <ul class="space-y-1 break-words">
+                        <li v-for="line in partialNativePreview.data.lines" :key="line.receipt_line_id" data-test="partial-bill-native-result-line">
+                          <bdi>{{ line.stock_entry }}</bdi> · <bdi>{{ partialNativeProductLabel(o, line.receipt_line_id) }}</bdi> ·
+                          {{ t("supplierBillPreviewLineQty") }} <bdi>{{ line.quantity }}</bdi> ·
+                          {{ t("supplierBillPreviewLineRate") }} <bdi>{{ line.unit_rate }} {{ partialNativePreview.data.currency }}</bdi> ·
+                          {{ t("supplierBillPreviewLineAmount") }} <bdi>{{ line.subtotal }} {{ partialNativePreview.data.currency }}</bdi>
+                        </li>
+                      </ul>
                       <p>{{ t("supplierBillPreviewSubtotal") }}: <bdi>{{ partialNativePreview.data.receipt_subtotal }} {{ partialNativePreview.data.currency }}</bdi></p>
                       <p>{{ t("partialBillNativeEstimated") }}: <bdi>{{ partialNativePreview.data.native_grand_total }} {{ partialNativePreview.data.currency }}</bdi></p>
                     </div>
