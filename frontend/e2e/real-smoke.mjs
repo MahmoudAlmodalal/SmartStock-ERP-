@@ -5597,11 +5597,33 @@ try {
       await retry.waitFor();
       await plan.getByText(id, { exact: true }).waitFor();
       assert(await plan.locator('[data-test="planning-schedule-open"]').isDisabled());
-      const [recovered] = await Promise.all([
-        admin.waitForResponse(response => response.ok() && response.request().method() === "GET"
-          && overview(new URL(response.url()))),
-        retry.click(),
-      ]);
+      // The release was acknowledged before the planning read failed. Reload
+      // the same operator tab, then read the saved work order without a POST.
+      const planningReads = [];
+      const observeRead = request => {
+        if (request.method() === "GET" && overview(new URL(request.url()))) planningReads.push(request.url());
+      };
+      admin.on("request", observeRead);
+      let recovered;
+      try {
+        await admin.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
+        const readback = plan.locator('[data-test="planning-release-readback"]');
+        await readback.getByText(id, { exact: true }).waitFor({ timeout: 30000 });
+        assert(await plan.locator('[data-test="planning-schedule-open"]').isDisabled());
+        assert.equal(await plan.locator('[data-test="planning-pending"]').count(), 0);
+        assert.equal(await plan.locator('[data-test="planning-period-start"]').inputValue(), future);
+        assert.equal(await dates.inputValue(), future);
+        assert.equal(planningReads.length, 0, "Reload must wait for an explicit planning read.");
+        assert.equal(releases, 1, "Reload must not issue another work order.");
+        [recovered] = await Promise.all([
+          admin.waitForResponse(response => response.ok() && response.request().method() === "GET"
+            && overview(new URL(response.url())), { timeout: 30000 }),
+          retry.click(),
+        ]);
+        assert.equal(planningReads.length, 1);
+      } finally {
+        admin.off("request", observeRead);
+      }
       const query = new URL(recovered.url()).searchParams;
       assert.equal(query.get("period_start"), future);
       assert.equal(query.get("period_end"), future);
@@ -5612,7 +5634,7 @@ try {
       await retry.waitFor({ state: "detached" });
       await plan.locator('button[aria-expanded="true"]').filter({ hasText: id }).waitFor();
       assert.equal(releases, 1);
-      check("real: a released work order survives a failed planning read and reopens without another release", true);
+      check("real: an acknowledged work order survives tab reload and reopens with one explicit read and no second release", true);
 
       try {
         // Keep the recovered native work order labelled with its exact dates if
@@ -5652,7 +5674,7 @@ try {
     } finally { admin.off("request", countRelease); }
   } catch (error) {
     console.log("real manufacturing plan readback failed:", String(error).slice(0, 450));
-    check("real: a released work order survives a failed planning read and reopens without another release", false);
+    check("real: an acknowledged work order survives tab reload and reopens with one explicit read and no second release", false);
   } finally { await ctx.close(); }
 }
 
