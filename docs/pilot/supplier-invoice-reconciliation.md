@@ -76,4 +76,4 @@ This is an acceptance exercise for the disposable Finance fixture, not a procedu
 
 A historical supplier balance and exact invoice-to-receipt links answer different questions. Neither proves that a real transfer settled or that a bill may be paid.
 
-See [the exact synthetic test evidence](acceptance-evidence.md#historical-supplier-payables-read-only-rehearsal).
+See [the exact synthetic test evidence](acceptance-evidence.md#historical-supplier-payables-read-only-rehearsal). The isolated restore compared the exact synthetic bill, credit and ledger without reopening the preview on the restored site. A successful rehearsal does not certify recovery with live records.
