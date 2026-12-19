@@ -2,6 +2,9 @@ import type en from "./en";
 
 const de: typeof en = {
   receivablesRehearsal: {
+    search: "Kunden suchen",
+    moreCustomers: "Weitere Kunden sind verfügbar. Grenzen Sie die Suche ein.",
+    noCustomers: "Keine Kunden für {search} gefunden.",
     billed: "Berechnet",
     appliedPayments: "Verrechnete Zahlungen",
     appliedCredits: "Verrechnete Gutschriften",

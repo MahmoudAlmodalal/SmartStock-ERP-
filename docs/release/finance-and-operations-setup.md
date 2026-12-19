@@ -49,6 +49,16 @@ A separate non-stock credit of 110 can be tracked by its own voucher. In the fix
 
 The disposable fixture test is `smartstock.test_invoice.TestInvoice.test_native_receivables_cutoff_survives_next_day_customer_payment`. Compare the eventual SmartStock report and export to the same dated test before operator acceptance. Customer refund, tax, destination matching and Finance sign-off are separate checks.
 
+### Check the read-only SmartStock rehearsal panel
+
+Use the Finance panel only in an opted-in disposable company, with a user who has invoice permission. If it is not visible, check the fixture site, company and role. Do not enable it as a production workaround.
+
+1. Select the synthetic customer and the ERPNext site date for the historical cutoff. Select **Read receivables**.
+2. Record the invoice reference, due date, currency, billed amount, applied payments, applied credits and outstanding. Compare those exact amounts with ERPNext for the same company, customer, currency and cutoff.
+3. Check the separately displayed unapplied receipts and unused credit notes. They must not be netted into an unrelated invoice. This panel reads posted evidence; it does not post, allocate, refund or export funds.
+4. After a later synthetic payment, read today and then return to the identical earlier cutoff. The earlier balances must match the original evidence. Selecting another customer or date clears the old amounts until the new read succeeds.
+5. Record the tested candidate, site cutoff, fixture voucher IDs and reviewer decision. Automated rehearsal and Finance acceptance are separate. No real account, live document, production export or sign-off is needed for this fixture check.
+
 ## Partial customer returns
 
 After the shipment invoice is posted, select the returned items and whole quantities in Orders. This option applies to individually shipped items in their stock units. Receive each installment into quarantine and finish its inspection before receiving the next installment. Approve restocking to an active shelf or scrap the goods. Each approved installment posts a linked sales credit note for its own quantities. DATEV and the operations report include every posted credit note. The order remains partially returned while quantities are still outstanding.

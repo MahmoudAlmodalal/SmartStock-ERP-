@@ -689,6 +689,9 @@ export const api = {
     call<{ orders: Order[] }>("GET", "list_orders", { company_id, order_reference }, "no-store").then(r => r.data),
   sales: (company_id: string, search?:string) =>
     call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
+  receivablesRehearsalOptions: (company_id: string, search = "") =>
+    call<{ company_id: string; search: string; business_date: string; has_more: boolean; customers: Pick<SalesCustomer, "customer_id" | "display_name">[] }>(
+      "GET", "customer_receivables_rehearsal_options", { company_id, search }, "no-store").then(r => r.data),
   receivablesRehearsal: (company_id: string, customer_id: string, as_of: string) =>
     call<ReceivablesRehearsal>("GET", "customer_receivables_rehearsal", { company_id, customer_id, as_of }, "no-store").then(r => r.data),
   getSalesQuote: (company_id: string, quote_id: string) =>

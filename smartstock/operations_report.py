@@ -96,13 +96,35 @@ def _receivables_rehearsal_enabled(company_id, site):
     )
 
 
-def _customer_receivables_preview(company_id, customer_id, as_of, *, rehearsal_only=False):
-    """Single-customer ledger projection. HTTP access is confined to opted-in disposable fixtures."""
+def _receivables_access(company_id, *, rehearsal_only=False):
     access = require_company_access(public_uuid(company_id, "company_id"))
     if "manage_invoices" not in access.capabilities:
         raise AccessError("permission_denied", 403, "Receivables require invoice access.")
     if rehearsal_only and not _receivables_rehearsal_enabled(access.company_id, getattr(frappe.local, "site", None)):
         raise AccessError("receivables_rehearsal_unavailable", 404, "The receivables rehearsal is not enabled here.")
+    return access
+
+
+def _receivables_rehearsal_customer_options(company_id, search=""):
+    access = _receivables_access(company_id, rehearsal_only=True)
+    if not isinstance(search, str) or len(search.strip()) > 80:
+        raise _invalid("search", "Enter up to 80 characters for a customer name.")
+    term = search.strip()
+    filters = {"company": access.company_id}
+    if term:
+        literal = term.translate(str.maketrans({'\\': '\\\\', '%': '\\%', '_': '\\_'}))
+        filters["display_name"] = ["like", f"%{literal}%"]
+    limit = 50
+    rows = frappe.get_all(CUSTOMER, filters=filters, fields=["name", "display_name"],
+                          order_by="display_name asc, name asc", limit_page_length=limit + 1)
+    return {"company_id": access.company_id, "search": term, "business_date": str(frappe.utils.getdate()),
+            "has_more": len(rows) > limit,
+            "customers": [{"customer_id": row.name, "display_name": row.display_name} for row in rows[:limit]]}
+
+
+def _customer_receivables_preview(company_id, customer_id, as_of, *, rehearsal_only=False):
+    """Single-customer ledger projection. HTTP access is confined to opted-in disposable fixtures."""
+    access = _receivables_access(company_id, rehearsal_only=rehearsal_only)
     customer_id = public_uuid(customer_id, "customer_id")
     cutoff = _date(as_of, "as_of")
     if cutoff > frappe.utils.getdate():

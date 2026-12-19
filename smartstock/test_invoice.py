@@ -297,7 +297,7 @@ class TestInvoice(IntegrationTestCase):
             print("PASS native customer refund: one linked 110 offset, 242 net applied receipts, advance and old cutoff intact",
                   flush=True)
             from smartstock.access import get_context
-            from smartstock.api.v1 import customer_receivables_rehearsal
+            from smartstock.api.v1 import customer_receivables_rehearsal, customer_receivables_rehearsal_options
             from smartstock.operations_report import RECEIVABLES_REHEARSAL_PROFILE, _receivables_rehearsal_enabled
 
             def guarded_read():
@@ -315,11 +315,16 @@ class TestInvoice(IntegrationTestCase):
                 self.assertIs(get_context(COMPANY_A)["receivables_rehearsal"], True)
                 with acting_as(VIEWER):
                     self.assertNotIn("receivables_rehearsal", get_context(COMPANY_A))
+                choices = customer_receivables_rehearsal_options(COMPANY_A, "Synthetic aging " + seed)
+                self.assertEqual(choices, {"company_id": COMPANY_A, "search": "Synthetic aging " + seed,
+                                          "business_date": str(day_two), "has_more": False,
+                                          "customers": [{"customer_id": customer_id, "display_name": "Synthetic aging " + seed}]})
                 self.assertEqual(customer_receivables_rehearsal(COMPANY_A, customer_id, str(day_one)), historical)
                 self.assertEqual(customer_receivables_rehearsal(COMPANY_A, customer_id, str(day_two)), after_refund)
                 with acting_as(VIEWER), patch("erpnext.accounts.report.accounts_receivable.accounts_receivable.execute") as ledger_read:
                     self.assertEqual(code(self, guarded_read), "permission_denied")
                     ledger_read.assert_not_called()
+            print("PASS rehearsal customer name search returns only the scoped identifier and display label", flush=True)
             print("PASS customer receivables rehearsal is disabled by default and reads only an explicitly enabled fixture",
                   flush=True)
             second_membership = frappe.db.exists("SmartStock Company Membership", {"company": COMPANY_B, "user": ADMINISTRATOR})

@@ -1,5 +1,8 @@
 export default {
   receivablesRehearsal: {
+    search: "Search customers",
+    moreCustomers: "More customers are available. Narrow your search.",
+    noCustomers: "No customers match {search}.",
     billed: "Billed",
     appliedPayments: "Payments applied",
     appliedCredits: "Credits applied",

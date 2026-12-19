@@ -604,6 +604,11 @@ def operations_summary(company_id: str, period_start: str | None = None, period_
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
+def customer_receivables_rehearsal_options(company_id: str, search: str = ""):
+    return _guard(lambda: operations_report._receivables_rehearsal_customer_options(company_id, search))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
 def customer_receivables_rehearsal(company_id: str, customer_id: str, as_of: str):
     return _guard(lambda: operations_report._customer_receivables_preview(
         company_id, customer_id, as_of, rehearsal_only=True,

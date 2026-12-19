@@ -6012,7 +6012,25 @@ if (results.every(([, ok]) => ok)) {
       await finance.click('[data-test="nav-finance"]');
       const financeTrial = finance.locator('[data-test="finance-rehearsal"]');
       await financeTrial.waitFor();
+      const customerSearch = "Synthetic HTTPS receivables";
+      await financeTrial.locator('[data-test="receivables-rehearsal-search"]').fill(customerSearch);
+      const [chosenOptions] = await Promise.all([
+        finance.waitForResponse(result => {
+          const url = new URL(result.url());
+          return result.ok() && url.pathname.endsWith(".customer_receivables_rehearsal_options")
+            && url.searchParams.get("company_id") === fixtureCompany && url.searchParams.get("search") === customerSearch;
+        }),
+        financeTrial.locator('[data-test="receivables-rehearsal-search-submit"]').click(),
+      ]);
+      const options = (await chosenOptions.json()).message;
+      assert.deepEqual(Object.keys(options).sort(), ["business_date", "company_id", "customers", "has_more", "search"]);
+      assert.equal(options.business_date, sample.cutoff);
+      assert.equal(options.has_more, false);
+      assert.equal(options.customers.length, 1);
+      assert.equal(options.customers[0].customer_id, sample.customer_id);
+      assert.deepEqual(Object.keys(options.customers[0]).sort(), ["customer_id", "display_name"]);
       await financeTrial.locator('[data-test="receivables-rehearsal-customer"]').selectOption(sample.customer_id);
+      check("real: Finance search returns only the scoped synthetic customer label and no quote data", true);
       assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-date"]').inputValue(), sample.cutoff);
       await financeTrial.locator('[data-test="receivables-rehearsal-read"]').click();
       const shownInvoice = financeTrial.locator('[data-test="receivables-rehearsal-invoice"]');

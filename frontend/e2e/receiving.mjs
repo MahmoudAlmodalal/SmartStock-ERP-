@@ -4824,9 +4824,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       if (data.message?.company_id === company) data.message.receivables_rehearsal = true;
       await route.fulfill({ response, json: data });
     });
-    await finance.route(url => url.pathname.endsWith(".list_sales"), route => route.fulfill({ json: { message: {
-      business_date: cutoff, customers: [{ customer_id: customer, display_name: "عميل تجريبي", destination_country: "DE" }],
-      price_lists: [], quotes: [],
+    await finance.route(url => url.pathname.endsWith(".customer_receivables_rehearsal_options"), route => route.fulfill({ json: { message: {
+      company_id: company, search: "", business_date: cutoff, has_more: false,
+      customers: [{ customer_id: customer, display_name: "عميل تجريبي" }],
     } } }));
     await finance.route(url => url.pathname.endsWith(".customer_receivables_rehearsal"), async route => {
       const request = route.request();

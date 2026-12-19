@@ -131,7 +131,7 @@ describe("fixture-only Finance receivables panel", () => {
   afterEach(() => { app.unmount(); host.remove(); vi.restoreAllMocks(); });
 
   it("does not read customers or show the panel without the flag", async () => {
-    const list = vi.spyOn(api, "sales");
+    const list = vi.spyOn(api, "receivablesRehearsalOptions");
     const read = vi.spyOn(api, "receivablesRehearsal");
     app.mount(host);
     await flush();
@@ -142,9 +142,9 @@ describe("fixture-only Finance receivables panel", () => {
 
   it("uses the site day and removes a late previous customer result", async () => {
     enabled.value = true;
-    vi.spyOn(api, "sales").mockResolvedValue({ business_date: cutoff, price_lists: [], quotes: [], customers: [
-      { customer_id: "A", display_name: "Fixture A", destination_country: "DE" },
-      { customer_id: "B", display_name: "Fixture B", destination_country: "DE" },
+    vi.spyOn(api, "receivablesRehearsalOptions").mockResolvedValue({ company_id: company, search: "", business_date: cutoff, has_more: false, customers: [
+      { customer_id: "A", display_name: "Fixture A" },
+      { customer_id: "B", display_name: "Fixture B" },
     ] });
     let release!: (value: ReceivablesRehearsal) => void;
     const delayed = new Promise<ReceivablesRehearsal>(resolve => { release = resolve; });
@@ -174,10 +174,38 @@ describe("fixture-only Finance receivables panel", () => {
     expect(host.querySelector('[data-test="finance-rehearsal"]')).toBeNull();
   });
 
+  it("searches scoped customer labels without reading quote data or changing the cutoff", async () => {
+    enabled.value = true;
+    const choices = vi.spyOn(api, "receivablesRehearsalOptions").mockResolvedValueOnce({
+      company_id: company, search: "", business_date: cutoff, has_more: true,
+      customers: [{ customer_id: "A", display_name: "Fixture A" }],
+    }).mockResolvedValueOnce({
+      company_id: company, search: "Nearby", business_date: cutoff, has_more: false,
+      customers: [{ customer_id: "B", display_name: "Nearby Fixture B" }],
+    });
+    const quotes = vi.spyOn(api, "sales");
+    app.mount(host);
+    await flush();
+    const day = pick("date") as HTMLInputElement;
+    day.value = "2026-12-01";
+    day.dispatchEvent(new Event("input"));
+    const search = pick("search") as HTMLInputElement;
+    search.value = "Nearby";
+    search.dispatchEvent(new Event("input"));
+    await flush();
+    pick("search-submit")!.click();
+    await flush();
+    expect(choices.mock.calls).toEqual([[company, ""], [company, "Nearby"]]);
+    expect(quotes).not.toHaveBeenCalled();
+    expect(pick("customer")?.textContent).toContain("Nearby Fixture B");
+    expect(pick("customer")?.textContent).not.toContain("Fixture A");
+    expect(day.value).toBe("2026-12-01");
+  });
+
   it("does not display a malformed set of financial values as a match", async () => {
     enabled.value = true;
-    vi.spyOn(api, "sales").mockResolvedValue({ business_date: cutoff, price_lists: [], quotes: [], customers: [
-      { customer_id: "A", display_name: "Fixture A", destination_country: "DE" },
+    vi.spyOn(api, "receivablesRehearsalOptions").mockResolvedValue({ company_id: company, search: "", business_date: cutoff, has_more: false, customers: [
+      { customer_id: "A", display_name: "Fixture A" },
     ] });
     const malformed = payload("A", "not an amount");
     vi.spyOn(api, "receivablesRehearsal").mockResolvedValue(malformed);

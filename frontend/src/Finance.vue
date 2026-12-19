@@ -21,7 +21,11 @@ const outcomeUnclear = ref(false);
 let attemptedDecision: { batch: string; status: DatevBatch["status"]; reference: string } | undefined;
 let active = true;
 onBeforeUnmount(() => { active = false; });
-const rehearsalCustomers = ref<SalesCustomer[]>([]);
+const rehearsalCustomers = ref<Pick<SalesCustomer, "customer_id" | "display_name">[]>([]);
+const rehearsalSearch = ref("");
+const rehearsalAppliedSearch = ref("");
+const rehearsalHasMore = ref(false);
+const rehearsalOptionsLoaded = ref(false);
 const rehearsalCustomer = ref("");
 const rehearsalCutoff = ref("");
 const rehearsalToday = ref("");
@@ -50,14 +54,24 @@ async function loadRehearsalCustomers() {
   if (!active || !eligibleRehearsal.value || rehearsalListBusy.value) return;
   const company = props.companyId, revision = ++listRevision;
   const current = () => active && props.companyId === company && revision === listRevision;
+  const search = rehearsalSearch.value.trim();
   rehearsalListBusy.value = true;
   rehearsalListError.value = false;
+  rehearsalOptionsLoaded.value = false;
+  rehearsalCustomers.value = [];
+  rehearsalCustomer.value = "";
+  rehearsalHasMore.value = false;
   try {
-    const rows = await api.sales(company);
+    const rows = await api.receivablesRehearsalOptions(company, search);
     if (!current()) return;
-    if (!validDay.test(rows?.business_date) || !Array.isArray(rows?.customers)) throw Error("Invalid fixture customer list");
+    if (rows?.company_id !== company || rows.search !== search || !validDay.test(rows.business_date)
+      || typeof rows.has_more !== "boolean" || !Array.isArray(rows.customers)) throw Error("Invalid fixture customer list");
     rehearsalCustomers.value = rows.customers;
-    rehearsalToday.value = rehearsalCutoff.value = rows.business_date;
+    rehearsalToday.value = rows.business_date;
+    if (!rehearsalCutoff.value || rehearsalCutoff.value > rows.business_date) rehearsalCutoff.value = rows.business_date;
+    rehearsalAppliedSearch.value = search;
+    rehearsalHasMore.value = rows.has_more;
+    rehearsalOptionsLoaded.value = true;
   } catch (reason) {
     if (current()) {
       rehearsalCustomers.value = [];
@@ -79,6 +93,8 @@ watch(() => [props.companyId, props.receivablesRehearsal] as const, () => {
   readRevision++;
   rehearsalCustomers.value = [];
   rehearsalCustomer.value = rehearsalCutoff.value = rehearsalToday.value = "";
+  rehearsalSearch.value = rehearsalAppliedSearch.value = "";
+  rehearsalHasMore.value = rehearsalOptionsLoaded.value = false;
   rehearsalSnapshot.value = undefined;
   rehearsalListBusy.value = rehearsalReadBusy.value = rehearsalReadError.value = rehearsalListError.value = rehearsalDenied.value = false;
   if (props.receivablesRehearsal === true) void loadRehearsalCustomers();
@@ -231,7 +247,17 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
       <template v-else>
         <p v-if="rehearsalListBusy || rehearsalReadBusy" role="status">{{ t("loading") }}</p>
         <p v-if="rehearsalListError || rehearsalReadError" role="alert">{{ t("loadFailed") }}</p>
-        <button v-if="rehearsalListError" type="button" class="action" @click="loadRehearsalCustomers">{{ t("retry") }}</button>
+        <form class="flex flex-wrap items-end gap-3" @submit.prevent="loadRehearsalCustomers">
+          <label>{{ t("receivablesRehearsal.search") }}
+            <input v-model="rehearsalSearch" type="search" maxlength="80" autocomplete="off" class="field"
+              data-test="receivables-rehearsal-search">
+          </label>
+          <button type="submit" class="action" :disabled="rehearsalListBusy"
+            data-test="receivables-rehearsal-search-submit">{{ t(rehearsalListError ? "retry" : "receivablesRehearsal.search") }}</button>
+        </form>
+        <p v-if="rehearsalHasMore" role="status">{{ t("receivablesRehearsal.moreCustomers") }}</p>
+        <p v-else-if="rehearsalOptionsLoaded && !rehearsalCustomers.length" role="status"
+          data-test="receivables-rehearsal-no-customers">{{ t("receivablesRehearsal.noCustomers", { search: rehearsalAppliedSearch }) }}</p>
         <form v-if="rehearsalToday" class="flex flex-wrap items-end gap-3" @submit.prevent="readRehearsal">
           <label>{{ t("quoteCustomer") }}
             <select v-model="rehearsalCustomer" class="field" required data-test="receivables-rehearsal-customer">

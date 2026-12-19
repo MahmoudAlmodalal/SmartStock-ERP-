@@ -2,6 +2,9 @@ import type en from "./en";
 
 const ar: typeof en = {
   receivablesRehearsal: {
+    search: "البحث عن العملاء",
+    moreCustomers: "هناك عملاء إضافيون. ضيّق نطاق البحث.",
+    noCustomers: "لا يوجد عملاء يطابقون {search}.",
     billed: "المبلغ المفوتر",
     appliedPayments: "الدفعات المخصّصة",
     appliedCredits: "الأرصدة الدائنة المخصّصة",
