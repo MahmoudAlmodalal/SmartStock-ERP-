@@ -44,6 +44,112 @@ class TestSuppliers(IntegrationTestCase):
         self.assertEqual(list_suppliers(COMPANY_A)["suppliers"], [])
 
 
+    def test_native_payables_cutoff_survives_a_later_payment_and_separate_advance(self):
+        import re
+        from uuid import uuid4
+
+        from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+        from erpnext.accounts.report.accounts_payable.accounts_payable import execute
+        from frappe.utils import add_days, nowdate
+
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("This dated Accounts Payable test requires the disposable SmartStock fixture.")
+
+        def money(value):
+            return Decimal(str(value)).quantize(Decimal("0.01"))
+
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        self.assertEqual(company, "Fixture Company A")
+        accounts = frappe.get_doc("Company", company)
+        currency = accounts.default_currency
+        item = frappe.db.get_value("SmartStock Company Product", {"company": COMPANY_A, "name": PRODUCT_A}, "item")
+        self.assertTrue(currency and item and accounts.default_cash_account and accounts.default_payable_account
+                        and accounts.stock_adjustment_account)
+        later = nowdate()
+        earlier = str(add_days(later, -1))
+        seed = uuid4().hex[:12]
+        stock_before = tuple(frappe.db.count(doctype, {"company": company})
+                             for doctype in ("Stock Entry", "Stock Ledger Entry"))
+
+        with _as_erpnext():
+            supplier = frappe.get_doc({
+                "doctype": "Supplier", "supplier_name": f"Synthetic dated payable {seed}",
+                "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name"),
+                "supplier_type": "Company",
+            }).insert(ignore_permissions=True)
+
+            def bill(total, sequence):
+                doc = frappe.get_doc({
+                    "doctype": "Purchase Invoice", "company": company, "supplier": supplier.name,
+                    "posting_date": earlier, "set_posting_time": 1, "due_date": earlier, "currency": currency,
+                    "bill_date": earlier, "bill_no": f"SYNTH-DATED-PAYABLE-{seed}-{sequence}",
+                    "update_stock": 0, "credit_to": accounts.default_payable_account,
+                    "items": [{"item_code": item, "qty": 1, "rate": total, "expense_account": accounts.stock_adjustment_account}],
+                })
+                doc.flags.ignore_permissions = True
+                doc.insert()
+                doc.submit()
+                self.assertEqual((doc.docstatus, doc.update_stock, money(doc.grand_total)), (1, 0, money(total)))
+                self.assertEqual(money(frappe.db.get_value("Purchase Invoice", doc.name, "outstanding_amount")), money(total))
+                return doc.name
+
+            first, second = bill(90, 1), bill(60, 2)
+
+            def read(cutoff):
+                _, rows, *_ = execute({"company": company, "party_type": "Supplier", "party": [supplier.name],
+                                       "report_date": cutoff, "ageing_based_on": "Due Date", "age_as_on": "Report Date",
+                                       "show_future_payments": 0, "in_party_currency": 1})
+                result = {}
+                for row in rows:
+                    if not row:
+                        continue
+                    self.assertEqual((row.party, row.account_currency), (supplier.name, currency))
+                    identity = (row.voucher_type, row.voucher_no)
+                    self.assertNotIn(identity, result)
+                    result[identity] = (money(row.invoiced), money(row.paid), money(row.credit_note), money(row.outstanding))
+                return result
+
+            original = {
+                ("Purchase Invoice", first): (money(90), money(0), money(0), money(90)),
+                ("Purchase Invoice", second): (money(60), money(0), money(0), money(60)),
+            }
+            self.assertEqual(read(earlier), original)
+
+            def outgoing(amount, reference, *, allocated):
+                entry = get_payment_entry("Purchase Invoice", first, bank_account=accounts.default_cash_account,
+                                          party_amount=amount, reference_date=later)
+                entry.update({"posting_date": later, "reference_date": later, "reference_no": f"SYNTH-{seed}-{reference}"})
+                self.assertEqual((entry.payment_type, entry.party), ("Pay", supplier.name))
+                if not allocated:
+                    entry.set("references", [])
+                    entry.update({"paid_amount": amount, "received_amount": amount})
+                entry.flags.ignore_permissions = True
+                entry.insert()
+                entry.submit()
+                return entry
+
+            payment = outgoing(30, "PAY", allocated=True)
+            self.assertEqual([(row.reference_doctype, row.reference_name, money(row.allocated_amount)) for row in payment.references],
+                             [("Purchase Invoice", first, money(30))])
+            advance = outgoing(15, "ADVANCE", allocated=False)
+            self.assertEqual((len(advance.references), money(advance.unallocated_amount)), (0, money(15)))
+            self.assertEqual(read(earlier), original)
+            self.assertEqual(read(later), {
+                ("Purchase Invoice", first): (money(90), money(30), money(0), money(60)),
+                ("Purchase Invoice", second): original[("Purchase Invoice", second)],
+                ("Payment Entry", advance.name): (money(0), money(15), money(0), money(-15)),
+            })
+            self.assertEqual([money(frappe.db.get_value("Purchase Invoice", voucher, "outstanding_amount"))
+                              for voucher in (first, second)], [money(60), money(60)])
+
+        self.assertEqual(tuple(frappe.db.count(doctype, {"company": company})
+                               for doctype in ("Stock Entry", "Stock Ledger Entry")), stock_before)
+        print("PASS dated native payables: original invoices 90 and 60 remain reproducible after a later 30 payment and a separate 15 advance",
+              flush=True)
+
+
 class TestSupplierOrders(IntegrationTestCase):
     def setUp(self):
         session = signed_in_as(ADMINISTRATOR)
