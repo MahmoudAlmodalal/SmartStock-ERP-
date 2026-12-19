@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ArrowUpRight, Boxes, Layers, PackageCheck, ShoppingBag, Truck, LockKeyhole, Wallet, Receipt, Clock } from "@lucide/vue";
 import { api, type OperationsSummary, type ShelfTotals, type ReorderRule, type Movement } from "./api";
-import { t, numberFormat, dateFormat } from "./i18n";
+import { t, numberFormat, dateFormat, movementQuantityFormat } from "./i18n";
 import { icons, label } from "./navigation";
 import { formatRoute, type View } from "./route";
 
@@ -224,14 +224,22 @@ async function persist(shared=false) {
           <dd v-for="r in rows" :key="r.currency" class="num">{{ num(r.total) }} {{ r.currency }}</dd>
         </dl>
       </section>
-      <section v-if="inventory" class="panel">
+      <section v-if="inventory" class="panel" data-test="dashboard-movements">
         <h3><Clock :size="19"/>{{ t("movements") }}</h3>
         <button v-if="stockFailed" @click="$emit('retry')">{{ t("loadFailed") }} {{ t("retry") }}</button>
         <p v-else-if="!movements.length" class="subtle">{{ t("noMovements") }}</p>
-        <div v-for="m in movements.slice(0,5)" :key="m.movement_id" class="dash-row">
-          <span>{{ m.actor }}</span><span class="subtle">{{ dateFormat.format(new Date(m.posted_at)) }}</span>
-          <b class="num">{{ num(m.quantity) }}</b>
-        </div>
+        <template v-else>
+          <div v-for="m in movements.slice(0,5)" :key="m.movement_id" class="dash-row flex-wrap" data-test="dashboard-movement">
+            <span class="min-w-0 break-words">
+              <bdi class="code">{{ m.sku || "–" }}</bdi>
+              <span v-if="m.warehouse_name || m.location_code" class="subtle">
+                · {{ m.warehouse_name }}<template v-if="m.warehouse_name && m.location_code"> · </template><bdi v-if="m.location_code">{{ m.location_code }}</bdi>
+              </span>
+            </span>
+            <span class="subtle"><template v-if="m.actor">{{ m.actor }} · </template><bdi>{{ dateFormat.format(new Date(m.posted_at)) }}</bdi></span>
+            <b class="num"><bdi>{{ movementQuantityFormat.format(Number(m.quantity)) }} {{ m.unit }}</bdi></b>
+          </div>
+        </template>
       </section>
       <section v-if="inventory && rules?.length" class="panel">
         <h3>{{ t("reorderTitle") }}</h3>

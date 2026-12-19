@@ -3273,8 +3273,28 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       (await visibleOrders.count()) === 1 && (await allOrders.isVisible()));
     await allOrders.click();
     await admin.locator('[data-test="orders-search"]').waitFor({ timeout: 30000 });
-    await admin.click('[data-test="nav-home"]');
+    const [dashboardRead] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_movements")
+          && url.searchParams.get("company_id") === previewCompany && !url.searchParams.has("product_id");
+      }, { timeout: 30000 }),
+      admin.click('[data-test="nav-home"]'),
+    ]);
     await dashboard.waitFor({ timeout: 30000 });
+    if ((await overview.getAttribute("aria-pressed")) !== "true") await overview.click();
+    const nativeMovements = (await dashboardRead.json()).message.movements.slice(0, 5);
+    const index = nativeMovements.findIndex(row => row.sku && row.warehouse_name && row.location_code && row.unit);
+    assert.notEqual(index, -1, "The synthetic Dashboard needs a posted movement with an item and shelf.");
+    const nativeMovement = nativeMovements[index];
+    const display = dashboard.locator('[data-test="dashboard-movement"]').nth(index);
+    await display.getByText(nativeMovement.sku, { exact: true }).waitFor({ timeout: 15000 });
+    const text = await display.innerText();
+    const quantity = new Intl.NumberFormat("en", { signDisplay: "exceptZero", maximumFractionDigits: 8 })
+      .format(Number(nativeMovement.quantity));
+    check("real: Dashboard recent movement shows the ERPNext SKU, warehouse, shelf and signed quantity",
+      text.includes(nativeMovement.warehouse_name) && text.includes(nativeMovement.location_code) &&
+      text.includes(quantity + " " + nativeMovement.unit));
 
     const bell = admin.getByRole("button", { name: /^Notifications [0-9]+$/ });
     const inbox = admin.getByRole("dialog", { name: "Notifications", exact: true });

@@ -1,7 +1,7 @@
-import { createApp, nextTick, type App } from "vue";
+import { createApp, h, nextTick, ref, type App } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "./api";
-import { t } from "./i18n";
+import { api, type Movement } from "./api";
+import { movementQuantityFormat, t } from "./i18n";
 import Dashboard from "./Dashboard.vue";
 
 type Waiting = Awaited<ReturnType<typeof api.orders>>;
@@ -18,6 +18,48 @@ function pending() {
 }
 const rows = (reference: string): Waiting => ({
   total: 1, orders: [{ order_id: reference, external_order_id: reference, marketplace: "DE" } as Waiting["orders"][number]],
+});
+
+describe("dashboard recent stock movements", () => {
+  afterEach(() => { app?.unmount(); app = undefined; vi.restoreAllMocks(); });
+
+  it("shows exact movement quantity, item and shelf with no stale rows while a refresh has failed", async () => {
+    vi.spyOn(api, "shelfContents").mockRejectedValue(new Error("Not relevant to movement rows"));
+    vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
+    const movements = ref<Movement[]>(Array.from({ length: 6 }, (_, i) => ({
+      movement_id: String(i), posted_at: "2027-01-01T10:00:00Z", type: "receipt", operation_ref: null,
+      actor: "Fixture operator", product_id: "private-product-id", sku: "RAM-" + i,
+      warehouse_id: "private-warehouse-id", warehouse_name: i === 0 ? "North Receiving" : "South Receiving",
+      location_id: "private-location-id", location_code: "A-01", unit: "kg", quantity: i === 0 ? "0.000125" : "-2",
+    })));
+    const failed = ref(false);
+    const retry = vi.fn();
+    const root = document.createElement("div");
+    app = createApp({ render: () => h(Dashboard, { companyId: "company-a", role: "Owner", views: ["stock"],
+      selected: "inventory", movements: movements.value, stockFailed: failed.value, saving: false, saveFailed: false, onRetry: retry }) });
+    app.mount(root);
+    await flush();
+    const section = root.querySelector('[data-test="dashboard-movements"]')!;
+    const cards = () => [...section.querySelectorAll('[data-test="dashboard-movement"]')];
+    expect(cards()).toHaveLength(5);
+    expect(cards()[0].textContent).toContain("RAM-0");
+    expect(cards()[0].textContent).toContain("North Receiving · A-01");
+    expect(cards()[0].textContent).toContain(movementQuantityFormat.value.format(0.000125) + " kg");
+    expect(cards()[1].textContent).toContain("South Receiving · A-01");
+    expect(cards()[1].textContent).toContain(movementQuantityFormat.value.format(-2) + " kg");
+    expect(section.textContent).not.toContain("RAM-5");
+    expect(section.textContent).not.toContain("private-");
+    failed.value = true;
+    await flush();
+    expect(cards()).toHaveLength(0);
+    section.querySelector("button")!.click();
+    expect(retry).toHaveBeenCalledTimes(1);
+    movements.value = [movements.value[1]];
+    failed.value = false;
+    await flush();
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0].textContent).toContain("RAM-1");
+  });
 });
 
 describe("waiting order preview", () => {
