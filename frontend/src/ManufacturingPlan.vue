@@ -314,7 +314,7 @@ function retryBuild() {
       </label>
       <p v-if="!visibleWorkOrders.length" class="subtle" role="status" data-test="planning-work-filter-empty">{{ t("manufacturingWorkNoMatches") }}</p>
     </template>
-    <ul v-if="!releasedRefresh && visibleWorkOrders.length" class="space-y-2">
+    <ul v-if="!releasedRefresh && report && visibleWorkOrders.length" class="space-y-2">
       <li v-for="work in visibleWorkOrders" :key="work.work_order" class="rounded border border-slate-300 p-3 dark:border-slate-600">
         <button type="button" :class="button" :aria-expanded="selected === work.work_order" @click="selected = selected === work.work_order ? '' : work.work_order">
           <span class="code">{{ work.work_order }}</span> · {{ work.sku }} · {{ t("manufacturingProduced", { actual: value(work.produced_quantity), planned: value(work.quantity) }) }}
