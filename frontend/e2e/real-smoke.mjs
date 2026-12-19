@@ -5520,7 +5520,6 @@ try {
     const siteDay = await dates.inputValue();
     const future = new Date(Date.parse(siteDay) + 86400000).toISOString().slice(0, 10);
     const bomQuery = plan.locator('[data-test="planning-bom-query"]');
-    const searchButton = plan.locator("form").filter({ has: bomQuery }).getByRole("button");
     const bomSelect = plan.locator('[data-test="planning-bom"]');
     const bomsMethod = url => url.pathname.endsWith(".manufacturing_boms");
     const initialBomRead = url => bomsMethod(url) && !url.searchParams.has("search");
@@ -5558,7 +5557,6 @@ try {
         return button && !button.disabled;
       }, null, { timeout: 15000 });
       const ignored = await bomSelect.locator("option").count() === 1;
-      assert.ok(await searchButton.isEnabled());
       const [fresh] = await Promise.all([
         admin.waitForResponse(response => bomsMethod(new URL(response.url())) &&
           response.request().method() === "GET", { timeout: 15000 }),
