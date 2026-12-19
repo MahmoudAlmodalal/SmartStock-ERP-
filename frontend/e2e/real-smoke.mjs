@@ -421,6 +421,41 @@ check("real: read-back leaves exactly one ERPNext movement and three added units
   posted.length === 1 && posted[0].movement_id === sent.data.movement_id && posted[0].quantity === "3");
 await shot("real-receipt-done");
 
+// Use the already assigned receiver's account. An Administrator without
+// warehouse assignments is not a substitute for a warehouse movement reader.
+{
+  const movementDashboard = await context.newPage();
+  try {
+    const dashboardRead = movementDashboard.waitForResponse(response => {
+      const url = new URL(response.url());
+      return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_movements")
+        && url.searchParams.get("company_id") === receiptScope.company_id && !url.searchParams.has("product_id");
+    }, { timeout: 30000 });
+    await movementDashboard.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/home`);
+    const movements = (await (await dashboardRead).json()).message.movements.slice(0, 5);
+    const index = movements.findIndex(row => row.movement_id === sent.data.movement_id);
+    assert.notEqual(index, -1, "The assigned receiver must see the newly posted fixture receipt.");
+    const nativeMovement = movements[index];
+    assert.ok(nativeMovement.sku && nativeMovement.warehouse_name && nativeMovement.location_code && nativeMovement.unit);
+    const dashboard = movementDashboard.locator('[data-test="dashboard"]');
+    const overview = dashboard.locator('[data-test="dashboard-overview"]');
+    await overview.waitFor();
+    if ((await overview.getAttribute("aria-pressed")) !== "true") await overview.click();
+    const display = dashboard.locator('[data-test="dashboard-movement"]').nth(index);
+    await display.getByText(nativeMovement.sku, { exact: true }).waitFor({ timeout: 15000 });
+    const text = await display.innerText();
+    const locale = await movementDashboard.locator("html").getAttribute("lang");
+    const quantity = new Intl.NumberFormat(locale || "en", { signDisplay: "exceptZero", maximumFractionDigits: 8 })
+      .format(Number(nativeMovement.quantity));
+    check("real: Dashboard recent movement shows the ERPNext SKU, warehouse, shelf and signed quantity",
+      text.includes(nativeMovement.warehouse_name) && text.includes(nativeMovement.location_code) &&
+      text.includes(quantity + " " + nativeMovement.unit));
+  } finally {
+    await movementDashboard.close();
+  }
+}
+
+
 try {
   assert.equal(Number(await observedTotal.innerText()), warehouseBeforeReceipt);
   const requests = [];
@@ -3273,28 +3308,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       (await visibleOrders.count()) === 1 && (await allOrders.isVisible()));
     await allOrders.click();
     await admin.locator('[data-test="orders-search"]').waitFor({ timeout: 30000 });
-    const [dashboardRead] = await Promise.all([
-      admin.waitForResponse(response => {
-        const url = new URL(response.url());
-        return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_movements")
-          && url.searchParams.get("company_id") === previewCompany && !url.searchParams.has("product_id");
-      }, { timeout: 30000 }),
-      admin.click('[data-test="nav-home"]'),
-    ]);
+    await admin.click('[data-test="nav-home"]');
     await dashboard.waitFor({ timeout: 30000 });
-    if ((await overview.getAttribute("aria-pressed")) !== "true") await overview.click();
-    const nativeMovements = (await dashboardRead.json()).message.movements.slice(0, 5);
-    const index = nativeMovements.findIndex(row => row.sku && row.warehouse_name && row.location_code && row.unit);
-    assert.notEqual(index, -1, "The synthetic Dashboard needs a posted movement with an item and shelf.");
-    const nativeMovement = nativeMovements[index];
-    const display = dashboard.locator('[data-test="dashboard-movement"]').nth(index);
-    await display.getByText(nativeMovement.sku, { exact: true }).waitFor({ timeout: 15000 });
-    const text = await display.innerText();
-    const quantity = new Intl.NumberFormat("en", { signDisplay: "exceptZero", maximumFractionDigits: 8 })
-      .format(Number(nativeMovement.quantity));
-    check("real: Dashboard recent movement shows the ERPNext SKU, warehouse, shelf and signed quantity",
-      text.includes(nativeMovement.warehouse_name) && text.includes(nativeMovement.location_code) &&
-      text.includes(quantity + " " + nativeMovement.unit));
 
     const bell = admin.getByRole("button", { name: /^Notifications [0-9]+$/ });
     const inbox = admin.getByRole("dialog", { name: "Notifications", exact: true });
