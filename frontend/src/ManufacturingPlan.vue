@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ManufacturingOverview } from "./api";
 import { numberFormat, t } from "./i18n";
 import { wholeUnitQuantity } from "./unit-quantity";
@@ -21,6 +21,10 @@ const selected = ref("");
 const value = (amount: string | null) => amount === null ? "–" : numberFormat.value.format(Number(amount));
 const arranging = ref(false);
 const search = ref("");
+const bomQuery = computed(() => search.value.trim());
+let bomSearchRevision = 0;
+watch([bomQuery, () => props.companyId], () => { bomSearchRevision++; }, { flush: "sync" });
+onBeforeUnmount(() => { bomSearchRevision++; });
 const bom = ref("");
 const planned = ref("");
 const quantity = ref("1");
@@ -70,8 +74,16 @@ const load = () => run(async () => {
   selected.value = "";
 });
 const findBoms = () => run(async () => {
-  choices.value = (await api.manufacturingBoms(props.companyId, search.value.trim())).boms;
-  if (!choices.value.some((candidate) => candidate.name === bom.value)) bom.value = "";
+  const revision = ++bomSearchRevision;
+  const query = bomQuery.value;
+  try {
+    const result = await api.manufacturingBoms(props.companyId, query);
+    if (revision !== bomSearchRevision) return;
+    choices.value = result.boms;
+    if (!choices.value.some((candidate) => candidate.name === bom.value)) bom.value = "";
+  } catch (failure) {
+    if (revision === bomSearchRevision) throw failure;
+  }
 });
 function toggleSchedule() {
   if (pending.value || releasedRefresh.value || busy.value) return;
@@ -199,7 +211,7 @@ function retryBuild() {
     </div>
     <template v-else-if="arranging">
       <form class="flex flex-wrap items-end gap-2" @submit.prevent="findBoms">
-        <label>{{ t("manufacturingFindBom") }}<input v-model="search" :class="input" maxlength="100"></label>
+        <label>{{ t("manufacturingFindBom") }}<input v-model="search" :class="input" maxlength="100" data-test="planning-bom-query"></label>
         <button :class="button" :disabled="busy">{{ t("manufacturingSearch") }}</button>
       </form>
       <form class="flex flex-wrap items-end gap-2" @submit.prevent="schedule">

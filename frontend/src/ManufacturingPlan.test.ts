@@ -70,6 +70,34 @@ describe("manufacturing planning", () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it.each(["response", "failure"] as const)("ignores an old BOM search %s without resetting the next query", async outcome => {
+    const prior = { name: "BOM-OLD", item_name: "Old assembly" };
+    const next = { name: "BOM-NEXT", item_name: "Current assembly" };
+    type BomResult = Awaited<ReturnType<typeof api.manufacturingBoms>>;
+    let resolve!: (data: BomResult) => void;
+    let reject!: (reason: ApiError) => void;
+    const previousSearch = new Promise<BomResult>((ok, fail) => { resolve = ok; reject = fail; });
+    const find = vi.spyOn(api, "manufacturingBoms").mockReturnValueOnce(previousSearch).mockResolvedValue({ boms: [next] });
+    const release = vi.spyOn(api, "scheduleBuild");
+    app.mount(host);
+    field("schedule-open").click();
+    expect(find).toHaveBeenCalledExactlyOnceWith("company", "");
+    await flush();
+    set("bom-query", "assembly next");
+    if (outcome === "response") resolve({ boms: [prior] });
+    else reject(new ApiError("network", 0, "Outdated search"));
+    await flush();
+    expect(field<HTMLInputElement>("bom-query").value).toBe("assembly next");
+    expect(field("bom").textContent).not.toContain(prior.name);
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    field("bom-query").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(find).toHaveBeenLastCalledWith("company", "assembly next");
+    expect(field("bom").textContent).toContain(next.name);
+    expect(field("bom").textContent).not.toContain(prior.name);
+    expect(release).not.toHaveBeenCalled();
+  });
+
   it("labels the last verified period when reading a new range fails or the date fields change", async () => {
     let resolve!: (value: ManufacturingOverview) => void;
     const later = new Promise<ManufacturingOverview>(done => { resolve = done; });
