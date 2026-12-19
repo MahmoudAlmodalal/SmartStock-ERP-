@@ -55,6 +55,7 @@ async function loadRehearsalCustomers() {
   const company = props.companyId, revision = ++listRevision;
   const current = () => active && props.companyId === company && revision === listRevision;
   const search = rehearsalSearch.value.trim();
+  const previousCustomer = rehearsalCustomer.value;
   rehearsalListBusy.value = true;
   rehearsalListError.value = false;
   rehearsalOptionsLoaded.value = false;
@@ -67,6 +68,9 @@ async function loadRehearsalCustomers() {
     if (rows?.company_id !== company || rows.search !== search || !validDay.test(rows.business_date)
       || typeof rows.has_more !== "boolean" || !Array.isArray(rows.customers)) throw Error("Invalid fixture customer list");
     rehearsalCustomers.value = rows.customers;
+    if (previousCustomer && rows.customers.some(row => row.customer_id === previousCustomer)) {
+      rehearsalCustomer.value = previousCustomer;
+    }
     rehearsalToday.value = rows.business_date;
     if (!rehearsalCutoff.value || rehearsalCutoff.value > rows.business_date) rehearsalCutoff.value = rows.business_date;
     rehearsalAppliedSearch.value = search;

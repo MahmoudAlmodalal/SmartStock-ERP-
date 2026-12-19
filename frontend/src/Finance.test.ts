@@ -202,6 +202,55 @@ describe("fixture-only Finance receivables panel", () => {
     expect(day.value).toBe("2026-12-01");
   });
 
+  it("keeps a matching customer after refining search without keeping the old figures", async () => {
+    enabled.value = true;
+    const selected = { customer_id: "A", display_name: "Fixture A" };
+    const searchResult = (search: string, customers: typeof selected[]) => ({
+      company_id: company, search, business_date: cutoff, has_more: false, customers,
+    });
+    vi.spyOn(api, "receivablesRehearsalOptions")
+      .mockResolvedValueOnce(searchResult("", [selected]))
+      .mockResolvedValueOnce(searchResult("Fixture A", [selected]))
+      .mockResolvedValueOnce(searchResult("Fixture B", [{ customer_id: "B", display_name: "Fixture B" }]));
+    const read = vi.spyOn(api, "receivablesRehearsal").mockResolvedValue(payload("A", "80.00"));
+    const refine = async (value: string) => {
+      const field = pick("search") as HTMLInputElement;
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+      await flush();
+      pick("search-submit")!.click();
+      await flush();
+    };
+    app.mount(host);
+    await flush();
+    select("A");
+    const day = pick("date") as HTMLInputElement;
+    day.value = "2026-12-01";
+    day.dispatchEvent(new Event("input"));
+    read.mockResolvedValue({ ...payload("A", "80.00"), as_of: "2026-12-01" });
+    await flush();
+    pick("read")!.click();
+    await flush();
+    expect(pick("result")).not.toBeNull();
+
+    await refine("Fixture A");
+    expect((pick("customer") as HTMLSelectElement).value).toBe("A");
+    expect(day.value).toBe("2026-12-01");
+    expect(pick("result")).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect((pick("read") as HTMLButtonElement).disabled).toBe(false);
+    pick("read")!.click();
+    await flush();
+    expect(read.mock.calls).toEqual([[company, "A", day.value], [company, "A", day.value]]);
+    expect(pick("result")).not.toBeNull();
+
+    await refine("Fixture B");
+    expect((pick("customer") as HTMLSelectElement).value).toBe("");
+    expect((pick("read") as HTMLButtonElement).disabled).toBe(true);
+    expect(pick("result")).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("preserves the server's review and unavailable responses and clears the preview", async () => {
     enabled.value = true;
     vi.spyOn(api, "receivablesRehearsalOptions").mockResolvedValue({

@@ -4824,10 +4824,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       if (data.message?.company_id === company) data.message.receivables_rehearsal = true;
       await route.fulfill({ response, json: data });
     });
-    await finance.route(url => url.pathname.endsWith(".customer_receivables_rehearsal_options"), route => route.fulfill({ json: { message: {
-      company_id: company, search: "", business_date: cutoff, has_more: false,
-      customers: [{ customer_id: customer, display_name: "عميل تجريبي" }],
-    } } }));
+    await finance.route(url => url.pathname.endsWith(".customer_receivables_rehearsal_options"), route => {
+      const search = new URL(route.request().url()).searchParams.get("search") ?? "";
+      return route.fulfill({ json: { message: {
+        company_id: company, search, business_date: cutoff, has_more: false,
+        customers: "عميل تجريبي".includes(search) ? [{ customer_id: customer, display_name: "عميل تجريبي" }] : [],
+      } } });
+    });
     await finance.route(url => url.pathname.endsWith(".customer_receivables_rehearsal"), async route => {
       const request = route.request();
       const params = new URL(request.url()).searchParams;
@@ -4860,6 +4863,33 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const fits = await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
       document.documentElement.scrollWidth <= window.innerWidth + 1);
     check(title, fits && reads === 1 && writes === 0 && await finance.locator("html").getAttribute("dir") === "rtl");
+    const chooser = panel.locator('[data-test="receivables-rehearsal-customer"]');
+    const readButton = panel.locator('[data-test="receivables-rehearsal-read"]');
+    const searchInput = panel.locator('[data-test="receivables-rehearsal-search"]');
+    const searchButton = panel.locator('[data-test="receivables-rehearsal-search-submit"]');
+    const searchFor = async value => {
+      await searchInput.fill(value);
+      await Promise.all([
+        finance.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && url.pathname.endsWith(".customer_receivables_rehearsal_options")
+            && url.searchParams.get("search") === value;
+        }),
+        searchButton.click(),
+      ]);
+    };
+    await searchFor("تجريبي");
+    await invoice.waitFor({ state: "hidden" });
+    await finance.waitForFunction(() => document.querySelector('[data-test="receivables-rehearsal-read"]')?.disabled === false);
+    const selectionKept = await chooser.inputValue() === customer && reads === 1;
+    await readButton.click();
+    await invoice.waitFor();
+    await searchFor("غير موجود");
+    await panel.locator('[data-test="receivables-rehearsal-no-customers"]').waitFor();
+    check("Finance name refinement retains only a matching selection and does not reuse displayed amounts",
+      selectionKept && await chooser.inputValue() === "" && await readButton.isDisabled() &&
+      reads === 2 && writes === 0 && !(await invoice.isVisible()));
+
   } finally {
     await finance.context().close();
   }
