@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Mapping
 
-from smartstock import api_wiring
+from smartstock import api_wiring, persistence_wiring
 
 MAX_BODY_BYTES = 64 * 1024
 
@@ -38,6 +38,8 @@ _STATUS_BY_CODE = {
     "unsupported_payload_type": 400,
     "idempotency_key_required": 400,
     "not_configured": 503,
+    "idempotency_conflict": 409,
+    "persistence_unavailable": 503,
     "handler_failed": 500,
     "invalid_result": 500,
 }
@@ -77,6 +79,9 @@ def handle_request(
     *,
     session: SessionResolver | None = None,
     handlers: Mapping[str, api_wiring.Handler] | None = None,
+    persistence_config: Any = None,
+    persistence_store: Any = None,
+    now: Any = None,
 ) -> tuple[int, dict[str, Any]]:
     """Validate and dispatch one preview request; never raises."""
     if method != "POST":
@@ -113,15 +118,31 @@ def handle_request(
     if actor == "Guest":
         actor = None
     idempotency_key = _header(headers, "idempotency-key") or parsed.get("idempotency_key")
-    envelope = api_wiring.dispatch(
-        parsed.get("endpoint"),
-        method=method,
-        actor=actor,
-        capabilities=capabilities,
-        payload=parsed.get("payload"),
-        idempotency_key=idempotency_key,
-        handlers=handlers,
-    )
+    if persistence_config is None:
+        envelope = api_wiring.dispatch(
+            parsed.get("endpoint"),
+            method=method,
+            actor=actor,
+            capabilities=capabilities,
+            payload=parsed.get("payload"),
+            idempotency_key=idempotency_key,
+            handlers=handlers,
+        )
+    else:
+        # Config/store/clock come only from the host, never the body:
+        # a payload cannot enable persistence or pick its own store.
+        envelope = persistence_wiring.dispatch_persisted(
+            parsed.get("endpoint"),
+            config=persistence_config,
+            store=persistence_store,
+            now=now,
+            method=method,
+            actor=actor,
+            capabilities=capabilities,
+            payload=parsed.get("payload"),
+            idempotency_key=idempotency_key,
+            handlers=handlers,
+        )
     return status_for(envelope), envelope
 
 
