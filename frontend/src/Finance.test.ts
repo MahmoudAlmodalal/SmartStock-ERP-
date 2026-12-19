@@ -1,6 +1,6 @@
-import { createApp, nextTick, type App } from "vue";
+import { createApp, h, nextTick, ref, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, type DatevBatch } from "./api";
+import { api, ApiError, type DatevBatch, type ReceivablesRehearsal } from "./api";
 import Finance from "./Finance.vue";
 
 vi.mock("./useDraft", () => ({ useDraft: () => ({ status: null, canRetryRead: false }) }));
@@ -100,5 +100,94 @@ describe("DATEV readback after an unclear write", () => {
     expect(decide).toHaveBeenCalledExactlyOnceWith({
       company_id: "company-a", batch_id: prepared.batch_id, status: "accepted", reference: "FIXTURE-IMPORT",
     });
+  });
+});
+
+describe("fixture-only Finance receivables panel", () => {
+  const company = "company-a", cutoff = "2026-12-05";
+  const payload = (customer_id: string, value: string): ReceivablesRehearsal => ({
+    customer_id, as_of: cutoff,
+    invoices: [{ voucher: "Invoice-" + customer_id, currency: "EUR", due_date: cutoff, billed: value,
+      allocated_payments: "0", allocated_credits: "0", outstanding: value }],
+    unallocated_receipts: [{ voucher: "fixture-receipt", currency: "EUR", unused: "25" }],
+    unallocated_credit_notes: [{ voucher: "fixture-credit", invoice: "Invoice-" + customer_id, currency: "EUR", unused: "110" }],
+  });
+  let enabled: ReturnType<typeof ref<boolean>>;
+  let pick: (name: string) => HTMLElement | null;
+  let select: (customer: string) => void;
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.append(host);
+    enabled = ref(false);
+    app = createApp({ render: () => h(Finance, { companyId: company, receivablesRehearsal: enabled.value }) });
+    pick = name => host.querySelector(`[data-test="receivables-rehearsal-${name}"]`);
+    select = customer => {
+      const input = pick("customer") as HTMLSelectElement;
+      input.value = customer;
+      input.dispatchEvent(new Event("change"));
+    };
+    vi.spyOn(api, "datevBatches").mockResolvedValue({ batches: [] });
+  });
+  afterEach(() => { app.unmount(); host.remove(); vi.restoreAllMocks(); });
+
+  it("does not read customers or show the panel without the flag", async () => {
+    const list = vi.spyOn(api, "sales");
+    const read = vi.spyOn(api, "receivablesRehearsal");
+    app.mount(host);
+    await flush();
+    expect(host.querySelector('[data-test="finance-rehearsal"]')).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("uses the site day and removes a late previous customer result", async () => {
+    enabled.value = true;
+    vi.spyOn(api, "sales").mockResolvedValue({ business_date: cutoff, price_lists: [], quotes: [], customers: [
+      { customer_id: "A", display_name: "Fixture A", destination_country: "DE" },
+      { customer_id: "B", display_name: "Fixture B", destination_country: "DE" },
+    ] });
+    let release!: (value: ReceivablesRehearsal) => void;
+    const delayed = new Promise<ReceivablesRehearsal>(resolve => { release = resolve; });
+    const read = vi.spyOn(api, "receivablesRehearsal").mockReturnValueOnce(delayed)
+      .mockResolvedValueOnce(payload("B", "80.00"));
+    app.mount(host);
+    await flush();
+    expect((pick("date") as HTMLInputElement).value).toBe(cutoff);
+    select("A");
+    await flush();
+    pick("read")!.click();
+    select("B");
+    await flush();
+    pick("read")!.click();
+    await flush();
+    release(payload("A", "123.00"));
+    await flush();
+    expect(read.mock.calls).toEqual([[company, "A", cutoff], [company, "B", cutoff]]);
+    expect(pick("invoice")?.textContent).toContain("Invoice-B");
+    expect(pick("invoice")?.querySelectorAll("dt")).toHaveLength(4);
+    expect(pick("invoice")?.querySelector("dd")?.textContent).toBe("80.00 EUR");
+    expect(pick("result")?.textContent).not.toContain("Invoice-A");
+    expect(pick("receipt")?.textContent).toContain("25 EUR");
+    expect(pick("credit")?.textContent).toContain("110 EUR");
+    enabled.value = false;
+    await flush();
+    expect(host.querySelector('[data-test="finance-rehearsal"]')).toBeNull();
+  });
+
+  it("does not display a malformed set of financial values as a match", async () => {
+    enabled.value = true;
+    vi.spyOn(api, "sales").mockResolvedValue({ business_date: cutoff, price_lists: [], quotes: [], customers: [
+      { customer_id: "A", display_name: "Fixture A", destination_country: "DE" },
+    ] });
+    const malformed = payload("A", "not an amount");
+    vi.spyOn(api, "receivablesRehearsal").mockResolvedValue(malformed);
+    app.mount(host);
+    await flush();
+    select("A");
+    await flush();
+    pick("read")!.click();
+    await flush();
+    expect(pick("result")).toBeNull();
+    expect(host.querySelector('[data-test="finance-rehearsal"] [role="alert"]')).not.toBeNull();
   });
 });

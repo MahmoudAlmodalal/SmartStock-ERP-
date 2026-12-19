@@ -4808,6 +4808,63 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
 }
 
+// The fixture-only receivables panel keeps RTL invoice data readable on a narrow screen.
+{
+  const finance = await open("admin", "ar");
+  const customer = "a0000000-0000-4000-9000-000000000001";
+  const company = "a0000000-0000-4000-8000-000000000001";
+  const cutoff = "2026-12-17";
+  let reads = 0, writes = 0;
+  const title = "Finance rehearsal fits Arabic mobile and reads one scoped invoice without posting";
+  try {
+    await finance.setViewportSize({ width: 375, height: 860 });
+    await finance.route(url => url.pathname.endsWith(".context"), async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      if (data.message?.company_id === company) data.message.receivables_rehearsal = true;
+      await route.fulfill({ response, json: data });
+    });
+    await finance.route(url => url.pathname.endsWith(".list_sales"), route => route.fulfill({ json: { message: {
+      business_date: cutoff, customers: [{ customer_id: customer, display_name: "عميل تجريبي", destination_country: "DE" }],
+      price_lists: [], quotes: [],
+    } } }));
+    await finance.route(url => url.pathname.endsWith(".customer_receivables_rehearsal"), async route => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      assert.deepEqual([request.method(), params.get("company_id"), params.get("customer_id"), params.get("as_of")],
+        ["GET", company, customer, cutoff]);
+      reads++;
+      await route.fulfill({ json: { message: { as_of: cutoff, customer_id: customer,
+        invoices: [{ voucher: "SYNTH-RECEIVABLE-A", currency: "EUR", due_date: cutoff, billed: "231.00",
+          allocated_payments: "150.00", allocated_credits: "0.00", outstanding: "81.00" }],
+        unallocated_receipts: [{ voucher: "SYNTH-ADVANCE", currency: "EUR", unused: "25.00" }],
+        unallocated_credit_notes: [{ voucher: "SYNTH-CREDIT", invoice: "SYNTH-RECEIVABLE-A", currency: "EUR", unused: "110.00" }],
+      } } });
+    });
+    finance.on("request", request => {
+      if (request.method() !== "GET" && /invoice|payment|credit|refund|receivables/.test(new URL(request.url()).pathname)) writes++;
+    });
+    await finance.reload();
+    await finance.locator('[data-test="dashboard"]').waitFor();
+    await finance.locator('[data-test="nav-more"]').click();
+    await finance.locator('[data-test="nav-finance"]').click();
+    const panel = finance.locator('[data-test="finance-rehearsal"]');
+    await panel.locator('[data-test="receivables-rehearsal-customer"]').selectOption(customer);
+    assert.equal(await panel.locator('[data-test="receivables-rehearsal-date"]').inputValue(), cutoff);
+    await panel.locator('[data-test="receivables-rehearsal-read"]').click();
+    const invoice = panel.locator('[data-test="receivables-rehearsal-invoice"]');
+    await invoice.waitFor();
+    assert.deepEqual(await invoice.locator("dd").allTextContents(), ["231.00 EUR", "150.00 EUR", "0.00 EUR", "81.00 EUR"]);
+    assert.match(await panel.locator('[data-test="receivables-rehearsal-receipt"]').innerText(), /25[.]00 EUR/);
+    assert.match(await panel.locator('[data-test="receivables-rehearsal-credit"]').innerText(), /110[.]00 EUR/);
+    const fits = await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
+      document.documentElement.scrollWidth <= window.innerWidth + 1);
+    check(title, fits && reads === 1 && writes === 0 && await finance.locator("html").getAttribute("dir") === "rtl");
+  } finally {
+    await finance.context().close();
+  }
+}
+
 // A large set of stored review rows is independently pageable.
 {
   const admin = await open("admin");

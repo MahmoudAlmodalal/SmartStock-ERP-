@@ -6003,6 +6003,19 @@ if (results.every(([, ok]) => ok)) {
           && !("invoices" in data.message);
       }, fixtureCompany);
       check("real: enabled Finance context advertises the rehearsal flag without carrying receivables data", scopeFlag);
+      await finance.reload();
+      await finance.click('[data-test="nav-finance"]');
+      const financeTrial = finance.locator('[data-test="finance-rehearsal"]');
+      await financeTrial.waitFor();
+      await financeTrial.locator('[data-test="receivables-rehearsal-customer"]').selectOption(sample.customer_id);
+      assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-date"]').inputValue(), sample.cutoff);
+      await financeTrial.locator('[data-test="receivables-rehearsal-read"]').click();
+      const shownInvoice = financeTrial.locator('[data-test="receivables-rehearsal-invoice"]');
+      await shownInvoice.getByText(sample.invoice, { exact: true }).waitFor();
+      check("real: opted-in Finance panel shows the selected synthetic invoice at the site cutoff",
+        (await shownInvoice.count()) === 1 && (await shownInvoice.innerText()).includes("80 " + sample.currency) &&
+        await financeTrial.locator('[data-test="receivables-rehearsal-credit"]').count() === 0 &&
+        await financeTrial.locator('[data-test="receivables-rehearsal-receipt"]').count() === 0);
     } catch (error) {
       console.log("real receivables HTTPS fixture read failed:", String(error).slice(0, 350));
       check("real: opted-in Finance reads exactly one authorized synthetic invoice through the receivables HTTPS route", false);

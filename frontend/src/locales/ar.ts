@@ -1,6 +1,24 @@
 import type en from "./en";
 
 const ar: typeof en = {
+  receivablesRehearsal: {
+    billed: "المبلغ المفوتر",
+    appliedPayments: "الدفعات المخصّصة",
+    appliedCredits: "الأرصدة الدائنة المخصّصة",
+    originalInvoice: "الفاتورة الأصلية",
+    title: "معاينة الذمم التجريبية",
+    readOnly: "معاينة للقراءة فقط لهذه الشركة التجريبية. لا تُسجّل أي دفعات.",
+    unavailable: "المعاينة غير متاحة.",
+    selectCustomer: "اختر عميلًا",
+    asOf: "الرصيد بتاريخ",
+    read: "عرض الذمم",
+    openInvoices: "الفواتير المفتوحة",
+    due: "تاريخ الاستحقاق",
+    outstanding: "الرصيد المستحق",
+    receipts: "الدفعات غير المخصّصة",
+    credits: "الإشعارات الدائنة غير المستخدمة",
+    none: "لا يوجد",
+  },
   putawayPreview: {
     refresh: "تحديث المعاينة",
     loading: "جارٍ تحميل المعاينة…",

@@ -1,6 +1,24 @@
 import type en from "./en";
 
 const de: typeof en = {
+  receivablesRehearsal: {
+    billed: "Berechnet",
+    appliedPayments: "Verrechnete Zahlungen",
+    appliedCredits: "Verrechnete Gutschriften",
+    originalInvoice: "Ursprungsrechnung",
+    title: "Forderungsvorschau im Test",
+    readOnly: "Nur lesbare Vorschau für diese Testfirma. Es werden keine Zahlungen gebucht.",
+    unavailable: "Diese Vorschau ist nicht verfügbar.",
+    selectCustomer: "Kunden auswählen",
+    asOf: "Stichtag",
+    read: "Forderungen lesen",
+    openInvoices: "Offene Rechnungen",
+    due: "Fällig am",
+    outstanding: "Offener Betrag",
+    receipts: "Nicht zugeordnete Zahlungen",
+    credits: "Nicht verbrauchte Gutschriften",
+    none: "Keine",
+  },
   putawayPreview: {
     refresh: "Vorschau aktualisieren",
     loading: "Vorschau wird geladen…",

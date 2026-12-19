@@ -1,4 +1,22 @@
 export default {
+  receivablesRehearsal: {
+    billed: "Billed",
+    appliedPayments: "Payments applied",
+    appliedCredits: "Credits applied",
+    originalInvoice: "Original invoice",
+    title: "Receivables rehearsal",
+    readOnly: "Read-only preview for this test company. No payments are posted.",
+    unavailable: "This rehearsal is not available.",
+    selectCustomer: "Select a customer",
+    asOf: "As of",
+    read: "Read receivables",
+    openInvoices: "Open invoices",
+    due: "Due",
+    outstanding: "Outstanding",
+    receipts: "Unallocated receipts",
+    credits: "Unused credit notes",
+    none: "None",
+  },
   putawayPreview: {
     refresh: "Refresh preview",
     loading: "Loading preview…",

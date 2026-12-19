@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { useDraft } from "./useDraft";
-import { onBeforeUnmount, onMounted, ref } from "vue";
-import { api, ApiError, type DatevBatch } from "./api";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { api, ApiError, type DatevBatch, type ReceivablesRehearsal, type SalesCustomer } from "./api";
 import { t } from "./i18n";
 
-const props = defineProps<{ record?:string; companyId: string }>();
+const props = defineProps<{ record?:string; companyId: string; receivablesRehearsal?: boolean }>();
 const batches = ref<DatevBatch[]>([]);
 const start = ref("");
 const end = ref("");
@@ -21,6 +21,104 @@ const outcomeUnclear = ref(false);
 let attemptedDecision: { batch: string; status: DatevBatch["status"]; reference: string } | undefined;
 let active = true;
 onBeforeUnmount(() => { active = false; });
+const rehearsalCustomers = ref<SalesCustomer[]>([]);
+const rehearsalCustomer = ref("");
+const rehearsalCutoff = ref("");
+const rehearsalToday = ref("");
+const rehearsalSnapshot = ref<ReceivablesRehearsal>();
+const rehearsalReadError = ref(false);
+const rehearsalListError = ref(false);
+const rehearsalListBusy = ref(false);
+const rehearsalReadBusy = ref(false);
+const rehearsalDenied = ref(false);
+const validDay = /^\d{4}-\d{2}-\d{2}$/;
+let listRevision = 0, readRevision = 0;
+const eligibleRehearsal = computed(() => props.receivablesRehearsal === true && !rehearsalDenied.value);
+const canReadRehearsal = computed(() => eligibleRehearsal.value && !rehearsalListBusy.value && !rehearsalReadBusy.value
+  && rehearsalCustomers.value.some(row => row.customer_id === rehearsalCustomer.value)
+  && validDay.test(rehearsalCutoff.value) && rehearsalCutoff.value <= rehearsalToday.value);
+
+function explainRehearsalError(reason: unknown) {
+  if (reason instanceof ApiError && ([401, 403].includes(reason.status) || String(reason.code) === "receivables_rehearsal_unavailable")) {
+    rehearsalDenied.value = true;
+    rehearsalCustomers.value = [];
+    rehearsalCustomer.value = rehearsalCutoff.value = rehearsalToday.value = "";
+  }
+}
+
+async function loadRehearsalCustomers() {
+  if (!active || !eligibleRehearsal.value || rehearsalListBusy.value) return;
+  const company = props.companyId, revision = ++listRevision;
+  const current = () => active && props.companyId === company && revision === listRevision;
+  rehearsalListBusy.value = true;
+  rehearsalListError.value = false;
+  try {
+    const rows = await api.sales(company);
+    if (!current()) return;
+    if (!validDay.test(rows?.business_date) || !Array.isArray(rows?.customers)) throw Error("Invalid fixture customer list");
+    rehearsalCustomers.value = rows.customers;
+    rehearsalToday.value = rehearsalCutoff.value = rows.business_date;
+  } catch (reason) {
+    if (current()) {
+      rehearsalCustomers.value = [];
+      rehearsalListError.value = true;
+      explainRehearsalError(reason);
+    }
+  } finally { if (current()) rehearsalListBusy.value = false; }
+}
+
+watch([rehearsalCustomer, rehearsalCutoff], () => {
+  readRevision++;
+  rehearsalReadBusy.value = false;
+  rehearsalReadError.value = false;
+  rehearsalSnapshot.value = undefined;
+}, { flush: "sync" });
+
+watch(() => [props.companyId, props.receivablesRehearsal] as const, () => {
+  listRevision++;
+  readRevision++;
+  rehearsalCustomers.value = [];
+  rehearsalCustomer.value = rehearsalCutoff.value = rehearsalToday.value = "";
+  rehearsalSnapshot.value = undefined;
+  rehearsalListBusy.value = rehearsalReadBusy.value = rehearsalReadError.value = rehearsalListError.value = rehearsalDenied.value = false;
+  if (props.receivablesRehearsal === true) void loadRehearsalCustomers();
+}, { immediate: true, flush: "sync" });
+
+function trustworthyRehearsal(snapshot: ReceivablesRehearsal, customer: string, cutoff: string) {
+  const money = (v: unknown): v is string => typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v);
+  const refText = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+  const rowIdentity = (row: { voucher: string; currency: string } | null) =>
+    row && refText(row.voucher) && typeof row.currency === "string" && /^[A-Z]{3}$/.test(row.currency);
+  return snapshot?.as_of === cutoff && snapshot.customer_id === customer
+    && Array.isArray(snapshot.invoices) && snapshot.invoices.every(row => rowIdentity(row)
+      && typeof row.due_date === "string" && validDay.test(row.due_date)
+      && [row.billed, row.allocated_payments, row.allocated_credits, row.outstanding].every(money))
+    && Array.isArray(snapshot.unallocated_receipts) && snapshot.unallocated_receipts.every(row => rowIdentity(row) && money(row.unused))
+    && Array.isArray(snapshot.unallocated_credit_notes) && snapshot.unallocated_credit_notes.every(row =>
+      rowIdentity(row) && refText(row.invoice) && money(row.unused));
+}
+
+async function readRehearsal() {
+  if (!active || !canReadRehearsal.value) return;
+  const company = props.companyId, customer = rehearsalCustomer.value, cutoff = rehearsalCutoff.value;
+  const revision = ++readRevision;
+  const current = () => active && props.companyId === company && revision === readRevision;
+  rehearsalReadBusy.value = true;
+  rehearsalReadError.value = false;
+  rehearsalSnapshot.value = undefined;
+  try {
+    const snapshot = await api.receivablesRehearsal(company, customer, cutoff);
+    if (!current()) return;
+    if (!trustworthyRehearsal(snapshot, customer, cutoff)) throw Error("Mismatched receivables rehearsal result");
+    rehearsalSnapshot.value = snapshot;
+  } catch (reason) {
+    if (current()) {
+      rehearsalReadError.value = true;
+      explainRehearsalError(reason);
+    }
+  } finally { if (current()) rehearsalReadBusy.value = false; }
+}
+
 const card = "panel";
 const input = "field";
 const button = "action";
@@ -126,6 +224,75 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
 <template>
   <section class="space-y-4" data-test="finance">
     <h2 class="text-xl font-semibold">{{ t("datevTitle") }}</h2>
+    <div v-if="props.receivablesRehearsal === true" class="panel space-y-3" data-test="finance-rehearsal">
+      <h3 class="font-semibold">{{ t("receivablesRehearsal.title") }}</h3>
+      <p>{{ t("receivablesRehearsal.readOnly") }}</p>
+      <p v-if="rehearsalDenied" role="alert">{{ t("receivablesRehearsal.unavailable") }}</p>
+      <template v-else>
+        <p v-if="rehearsalListBusy || rehearsalReadBusy" role="status">{{ t("loading") }}</p>
+        <p v-if="rehearsalListError || rehearsalReadError" role="alert">{{ t("loadFailed") }}</p>
+        <button v-if="rehearsalListError" type="button" class="action" @click="loadRehearsalCustomers">{{ t("retry") }}</button>
+        <form v-if="rehearsalToday" class="flex flex-wrap items-end gap-3" @submit.prevent="readRehearsal">
+          <label>{{ t("quoteCustomer") }}
+            <select v-model="rehearsalCustomer" class="field" required data-test="receivables-rehearsal-customer">
+              <option value="">{{ t("receivablesRehearsal.selectCustomer") }}</option>
+              <option v-for="row in rehearsalCustomers" :key="row.customer_id" :value="row.customer_id">{{ row.display_name }}</option>
+            </select>
+          </label>
+          <label>{{ t("receivablesRehearsal.asOf") }}
+            <input v-model="rehearsalCutoff" type="date" :max="rehearsalToday" class="field" required
+              data-test="receivables-rehearsal-date">
+          </label>
+          <button type="submit" class="action" :disabled="!canReadRehearsal" data-test="receivables-rehearsal-read">
+            {{ t("receivablesRehearsal.read") }}
+          </button>
+        </form>
+        <div v-if="rehearsalSnapshot" class="space-y-3" data-test="receivables-rehearsal-result">
+          <p>{{ t("receivablesRehearsal.asOf") }} <bdi dir="ltr">{{ rehearsalSnapshot.as_of }}</bdi></p>
+          <section>
+            <h4 class="font-medium">{{ t("receivablesRehearsal.openInvoices") }}</h4>
+            <p v-if="!rehearsalSnapshot.invoices.length">{{ t("receivablesRehearsal.none") }}</p>
+            <ul v-else>
+              <li v-for="row in rehearsalSnapshot.invoices" :key="row.voucher" data-test="receivables-rehearsal-invoice">
+                <p class="flex flex-wrap gap-x-3">
+                  <bdi class="break-all">{{ row.voucher }}</bdi>
+                  <span class="whitespace-nowrap">{{ t("receivablesRehearsal.due") }} <bdi dir="ltr">{{ row.due_date }}</bdi></span>
+                </p>
+                <dl class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                  <div><dt>{{ t("receivablesRehearsal.billed") }}</dt><dd><bdi dir="ltr">{{ row.billed }} {{ row.currency }}</bdi></dd></div>
+                  <div><dt>{{ t("receivablesRehearsal.appliedPayments") }}</dt><dd><bdi dir="ltr">{{ row.allocated_payments }} {{ row.currency }}</bdi></dd></div>
+                  <div><dt>{{ t("receivablesRehearsal.appliedCredits") }}</dt><dd><bdi dir="ltr">{{ row.allocated_credits }} {{ row.currency }}</bdi></dd></div>
+                  <div><dt>{{ t("receivablesRehearsal.outstanding") }}</dt><dd><bdi dir="ltr">{{ row.outstanding }} {{ row.currency }}</bdi></dd></div>
+                </dl>
+              </li>
+            </ul>
+          </section>
+          <section>
+            <h4 class="font-medium">{{ t("receivablesRehearsal.receipts") }}</h4>
+            <p v-if="!rehearsalSnapshot.unallocated_receipts.length">{{ t("receivablesRehearsal.none") }}</p>
+            <ul v-else>
+              <li v-for="row in rehearsalSnapshot.unallocated_receipts" :key="row.voucher" data-test="receivables-rehearsal-receipt">
+                <bdi>{{ row.voucher }}</bdi> · <bdi dir="ltr">{{ row.unused }} {{ row.currency }}</bdi>
+              </li>
+            </ul>
+          </section>
+          <section>
+            <h4 class="font-medium">{{ t("receivablesRehearsal.credits") }}</h4>
+            <p v-if="!rehearsalSnapshot.unallocated_credit_notes.length">{{ t("receivablesRehearsal.none") }}</p>
+            <ul v-else>
+              <li v-for="row in rehearsalSnapshot.unallocated_credit_notes" :key="row.voucher" data-test="receivables-rehearsal-credit">
+                <p class="flex flex-wrap gap-x-3">
+                  <bdi class="break-all">{{ row.voucher }}</bdi>
+                  <bdi class="whitespace-nowrap" dir="ltr">{{ row.unused }} {{ row.currency }}</bdi>
+                </p>
+                <p class="text-sm">{{ t("receivablesRehearsal.originalInvoice") }} <bdi class="break-all">{{ row.invoice }}</bdi></p>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </template>
+    </div>
+
     <p v-if="error" :class="[card, 'border-red-600']" role="alert">{{ t("errors." + error.code) }}</p>
     <p v-if="outcomeUnclear" role="status" data-test="datev-outcome-unclear">{{ t("datevOutcomeUnclear") }}</p>
     <button v-if="readNeeded && (!busy || outcomeUnclear)" type="button" :class="button" :disabled="busy"

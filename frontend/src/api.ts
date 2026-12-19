@@ -355,6 +355,14 @@ export interface RepairReplacement {
 }
 export type RepairDetail = Repair & { replacements?: RepairReplacement[]; installations?: RepairInstallation[]; requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified"; part_serial?: string } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
+export interface ReceivablesRehearsal {
+  as_of: string;
+  customer_id: string;
+  invoices: { voucher: string; currency: string; due_date: string; billed: string; allocated_payments: string;
+    allocated_credits: string; outstanding: string }[];
+  unallocated_receipts: { voucher: string; currency: string; unused: string }[];
+  unallocated_credit_notes: { voucher: string; invoice: string; currency: string; unused: string }[];
+}
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; revision?: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }
 export type QuoteSubmission = {
@@ -681,6 +689,8 @@ export const api = {
     call<{ orders: Order[] }>("GET", "list_orders", { company_id, order_reference }, "no-store").then(r => r.data),
   sales: (company_id: string, search?:string) =>
     call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
+  receivablesRehearsal: (company_id: string, customer_id: string, as_of: string) =>
+    call<ReceivablesRehearsal>("GET", "customer_receivables_rehearsal", { company_id, customer_id, as_of }, "no-store").then(r => r.data),
   getSalesQuote: (company_id: string, quote_id: string) =>
     call<SalesQuote>("GET", "get_sales_quote", { company_id, quote_id }).then((r) => r.data),
   createSalesCustomer: (body: { company_id: string; display_name: string; shipping_address: string; destination_country: string; buyer_type?: "b2b" | "b2c" }) =>
