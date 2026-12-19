@@ -4785,6 +4785,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await section.getByRole("status").waitFor({ state: "detached" });
     check("Dashboard manual refresh loads only the latest stock movements",
       latest.request().method() === "GET" && requests.length === 1 && movementUrl(requests[0][1]));
+
+    requests.length = 0;
+    const refreshButton = section.locator('[data-test="dashboard-movement-refresh"]');
+    await dashboardPage.route(movementUrl, broken => broken.fulfill({ status: 503, json: {} }), { times: 1 });
+    await refreshButton.focus();
+    await dashboardPage.keyboard.press("Enter");
+    await section.getByRole("alert").waitFor();
+    const focused = section.locator("button:focus");
+    assert.equal(await focused.getAttribute("data-test"), "dashboard-movement-retry");
+    const [reopened] = await Promise.all([
+      dashboardPage.waitForResponse(response => response.ok() && movementUrl(new URL(response.url()))),
+      dashboardPage.keyboard.press("Enter"),
+    ]);
+    await section.getByRole("status").waitFor({ state: "detached" });
+    check("Dashboard keyboard focus stays on the movement action from failure through recovery",
+      reopened.request().method() === "GET" && requests.length === 2 && requests.every(([method,url]) => method === "GET" && movementUrl(url)) &&
+      await focused.getAttribute("data-test") === "dashboard-movement-refresh" && await section.getByRole("alert").count() === 0);
   } finally {
     dashboardPage.off("request", count);
     await dashboardPage.close();

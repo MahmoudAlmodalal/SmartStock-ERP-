@@ -234,11 +234,12 @@ async function persist(shared=false) {
       <section v-if="inventory" class="panel" data-test="dashboard-movements">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3><Clock :size="19"/>{{ t("recentStockMovements") }}</h3>
-          <button v-if="!movementFailed" type="button" class="action" :disabled="movementBusy || movementRefreshDisabled"
-            data-test="dashboard-movement-refresh" @click="$emit('retry')">{{ t("refreshLatestMovements") }}</button>
+          <button type="button" class="action" :disabled="movementRefreshDisabled" :aria-disabled="movementBusy ? 'true' : undefined"
+            :data-test="movementFailed && !movementBusy ? 'dashboard-movement-retry' : 'dashboard-movement-refresh'"
+            @click="!movementBusy && !movementRefreshDisabled && $emit('retry')">{{ t(movementFailed && !movementBusy ? "retry" : "refreshLatestMovements") }}</button>
         </div>
         <p v-if="movementBusy" role="status" class="subtle">{{ t("loading") }}</p>
-        <button v-else-if="movementFailed" type="button" :disabled="movementRefreshDisabled" @click="$emit('retry')" data-test="dashboard-movement-retry">{{ t("loadFailed") }} {{ t("retry") }}</button>
+        <p v-else-if="movementFailed" role="alert" class="subtle">{{ t("loadFailed") }}</p>
         <p v-else-if="!movements.length" class="subtle">{{ t("noStockMovements") }}</p>
         <template v-else>
           <div v-for="m in movements.slice(0,5)" :key="m.movement_id" class="dash-row flex-wrap" data-test="dashboard-movement">
