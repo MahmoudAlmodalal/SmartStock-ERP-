@@ -1,5 +1,11 @@
 export default {
   receivablesRehearsal: {
+    current: "Current",
+    days1to30: "1–30 days overdue",
+    days31to60: "31–60 days overdue",
+    days61to90: "61–90 days overdue",
+    daysOver90: "Over 90 days overdue",
+    daysOverdue: "Days overdue: {days}",
     reviewNative: "Some entries need review in ERPNext. Open Accounts Receivable for this customer and date. No amounts are shown here.",
     search: "Search customers",
     moreCustomers: "More customers are available. Narrow your search.",

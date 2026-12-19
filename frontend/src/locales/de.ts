@@ -2,6 +2,12 @@ import type en from "./en";
 
 const de: typeof en = {
   receivablesRehearsal: {
+    current: "Nicht überfällig",
+    days1to30: "1–30 Tage überfällig",
+    days31to60: "31–60 Tage überfällig",
+    days61to90: "61–90 Tage überfällig",
+    daysOver90: "Über 90 Tage überfällig",
+    daysOverdue: "Tage überfällig: {days}",
     reviewNative: "Einige Einträge müssen in ERPNext geprüft werden. Öffnen Sie dort die Debitorenübersicht für diesen Kunden und Stichtag. Hier werden keine Beträge angezeigt.",
     search: "Kunden suchen",
     moreCustomers: "Weitere Kunden sind verfügbar. Grenzen Sie die Suche ein.",

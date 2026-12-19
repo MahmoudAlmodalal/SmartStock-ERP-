@@ -282,12 +282,60 @@ describe("fixture-only Finance receivables panel", () => {
     expect(host.querySelector('[data-test="finance-rehearsal"] [role="alert"]')).not.toBeNull();
   });
 
-  it.each(["amount", "company"])("does not display a mismatched financial %s as a match", async invalid => {
+  it("groups invoice ages from the selected site cutoff, including exact bucket boundaries", async () => {
+    enabled.value = true;
+    vi.spyOn(api, "receivablesRehearsalOptions").mockResolvedValue({
+      company_id: company, search: "", business_date: cutoff, has_more: false,
+      customers: [{ customer_id: "A", display_name: "Fixture A" }],
+    });
+    const days = [91, 30, 0, 61, 1, 31, 60, 90, -1];
+    const base = payload("A", "80.00");
+    const invoices = days.map(day => ({ ...base.invoices[0], voucher: `Invoice-${day}`,
+      currency: day === 31 ? "USD" : "EUR",
+      due_date: new Date(Date.parse(cutoff + "T00:00:00Z") - day * 86_400_000).toISOString().slice(0, 10) }));
+    const older = "2026-12-04";
+    const read = vi.spyOn(api, "receivablesRehearsal")
+      .mockResolvedValueOnce({ ...base, invoices })
+      .mockResolvedValueOnce({ ...base, invoices, as_of: older });
+    app.mount(host);
+    await flush();
+    select("A");
+    await flush();
+    pick("read")!.click();
+    await flush();
+
+    const groups = () => [...host.querySelectorAll<HTMLElement>('[data-test="receivables-rehearsal-band"]')];
+    const byGroup = () => groups().map(group => [group.dataset.band,
+      [...group.querySelectorAll('[data-test="receivables-rehearsal-invoice"] p > bdi')].map(text => text.textContent)]);
+    expect(byGroup()).toEqual([
+      ["current", ["Invoice-0", "Invoice--1"]], ["days1to30", ["Invoice-30", "Invoice-1"]],
+      ["days31to60", ["Invoice-31", "Invoice-60"]], ["days61to90", ["Invoice-61", "Invoice-90"]],
+      ["daysOver90", ["Invoice-91"]],
+    ]);
+    expect(groups()[2].textContent).toContain("80.00 USD");
+    expect(groups()[4].querySelector('[data-test="receivables-rehearsal-days-overdue"]')?.textContent).toContain("91");
+    expect(pick("receipt")?.closest('[data-test="receivables-rehearsal-band"]')).toBeNull();
+    expect(pick("credit")?.closest('[data-test="receivables-rehearsal-band"]')).toBeNull();
+
+    const date = pick("date") as HTMLInputElement;
+    date.value = older;
+    date.dispatchEvent(new Event("input"));
+    await flush();
+    pick("read")!.click();
+    await flush();
+    expect(read).toHaveBeenLastCalledWith(company, "A", older);
+    expect(byGroup().find(([band]) => band === "daysOver90")).toBeUndefined();
+    expect(byGroup().find(([band]) => band === "days61to90")?.[1]).toContain("Invoice-91");
+  });
+
+  it.each(["amount", "company", "due date"])("does not display a mismatched financial %s as a match", async invalid => {
     enabled.value = true;
     vi.spyOn(api, "receivablesRehearsalOptions").mockResolvedValue({ company_id: company, search: "", business_date: cutoff, has_more: false, customers: [
       { customer_id: "A", display_name: "Fixture A" },
     ] });
-    const malformed = invalid === "company" ? { ...payload("A", "81.00"), company_id: "company-b" } : payload("A", "not an amount");
+    const malformed = invalid === "company" ? { ...payload("A", "81.00"), company_id: "company-b" }
+      : invalid === "due date" ? payload("A", "81.00") : payload("A", "not an amount");
+    if (invalid === "due date") malformed.invoices[0].due_date = "2026-02-30";
     vi.spyOn(api, "receivablesRehearsal").mockResolvedValue(malformed);
     app.mount(host);
     await flush();

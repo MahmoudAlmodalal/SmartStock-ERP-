@@ -2,6 +2,12 @@ import type en from "./en";
 
 const ar: typeof en = {
   receivablesRehearsal: {
+    current: "غير متأخرة",
+    days1to30: "متأخرة من ١ إلى ٣٠ يوماً",
+    days31to60: "متأخرة من ٣١ إلى ٦٠ يوماً",
+    days61to90: "متأخرة من ٦١ إلى ٩٠ يوماً",
+    daysOver90: "متأخرة أكثر من ٩٠ يوماً",
+    daysOverdue: "أيام التأخير: {days}",
     reviewNative: "بعض القيود تحتاج مراجعة في ERPNext. افتح تقرير الذمم لهذا العميل والتاريخ. لا تُعرض أي مبالغ هنا.",
     search: "البحث عن العملاء",
     moreCustomers: "هناك عملاء إضافيون. ضيّق نطاق البحث.",

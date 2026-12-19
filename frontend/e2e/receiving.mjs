@@ -4862,6 +4862,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     assert.match(await panel.locator('[data-test="receivables-rehearsal-credit"]').innerText(), /110[.]00 EUR/);
     const fits = await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
       document.documentElement.scrollWidth <= window.innerWidth + 1);
+    const current = panel.locator('[data-test="receivables-rehearsal-band"][data-band="current"]');
+    assert.equal(await current.locator('[data-test="receivables-rehearsal-invoice"]').count(), 1);
+    assert.match(await current.locator('[data-test="receivables-rehearsal-days-overdue"]').innerText(), /[0٠]/);
     check(title, fits && reads === 1 && writes === 0 && await finance.locator("html").getAttribute("dir") === "rtl");
     const chooser = panel.locator('[data-test="receivables-rehearsal-customer"]');
     const readButton = panel.locator('[data-test="receivables-rehearsal-read"]');

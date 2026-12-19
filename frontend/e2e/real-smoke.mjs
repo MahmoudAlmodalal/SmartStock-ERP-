@@ -6064,6 +6064,13 @@ if (results.every(([, ok]) => ok)) {
         ]);
         assert.ok(response.ok());
         await shownInvoice.getByText(sample.invoice, { exact: true }).waitFor();
+        // The native document was due on the earlier site day. Later receipts must
+        // not change the calendar-day amount overdue at either selected cutoff.
+        const earlierDay = date === sample.earlier;
+        const group = financeTrial.locator(`[data-test="receivables-rehearsal-band"][data-band="${earlierDay ? "current" : "days1to30"}"]`);
+        assert.equal(await group.locator('[data-test="receivables-rehearsal-invoice"]').count(), 1);
+        const age = await group.locator('[data-test="receivables-rehearsal-days-overdue"]').innerText();
+        assert.ok(earlierDay ? /\b0\b/.test(age) : /\b1\b/.test(age));
         return invoiceAmounts();
       };
       const earlierBefore = await readSnapshot(sample.earlier);

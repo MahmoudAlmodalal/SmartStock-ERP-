@@ -36,6 +36,27 @@ const rehearsalListBusy = ref(false);
 const rehearsalReadBusy = ref(false);
 const rehearsalDenied = ref(false);
 const validDay = /^\d{4}-\d{2}-\d{2}$/;
+const dayMs = 86_400_000;
+const bands = ["current", "days1to30", "days31to60", "days61to90", "daysOver90"] as const;
+
+function utcCalendarDay(value: string) {
+  if (!validDay.test(value)) return NaN;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date.getTime() : NaN;
+}
+
+const invoiceBands = computed(() => {
+  const snapshot = rehearsalSnapshot.value;
+  if (!snapshot) return [];
+  const cutoff = utcCalendarDay(snapshot.as_of);
+  const dated = snapshot.invoices.map(row => {
+    const days = Math.max(0, (cutoff - utcCalendarDay(row.due_date)) / dayMs);
+    const band = days === 0 ? "current" : days <= 30 ? "days1to30" : days <= 60 ? "days31to60"
+      : days <= 90 ? "days61to90" : "daysOver90";
+    return { row, days, band };
+  });
+  return bands.map(band => ({ band, rows: dated.filter(row => row.band === band) })).filter(group => group.rows.length);
+});
 let listRevision = 0, readRevision = 0;
 const eligibleRehearsal = computed(() => props.receivablesRehearsal === true && !rehearsalDenied.value);
 const canReadRehearsal = computed(() => eligibleRehearsal.value && !rehearsalListBusy.value && !rehearsalReadBusy.value
@@ -111,8 +132,9 @@ function trustworthyRehearsal(snapshot: ReceivablesRehearsal, company: string, c
   const rowIdentity = (row: { voucher: string; currency: string } | null) =>
     row && refText(row.voucher) && typeof row.currency === "string" && /^[A-Z]{3}$/.test(row.currency);
   return snapshot?.company_id === company && snapshot.as_of === cutoff && snapshot.customer_id === customer
+    && Number.isFinite(utcCalendarDay(cutoff))
     && Array.isArray(snapshot.invoices) && snapshot.invoices.every(row => rowIdentity(row)
-      && typeof row.due_date === "string" && validDay.test(row.due_date)
+      && typeof row.due_date === "string" && Number.isFinite(utcCalendarDay(row.due_date))
       && [row.billed, row.allocated_payments, row.allocated_credits, row.outstanding].every(money))
     && Array.isArray(snapshot.unallocated_receipts) && snapshot.unallocated_receipts.every(row => rowIdentity(row) && money(row.unused))
     && Array.isArray(snapshot.unallocated_credit_notes) && snapshot.unallocated_credit_notes.every(row =>
@@ -286,20 +308,26 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
           <section>
             <h4 class="font-medium">{{ t("receivablesRehearsal.openInvoices") }}</h4>
             <p v-if="!rehearsalSnapshot.invoices.length">{{ t("receivablesRehearsal.none") }}</p>
-            <ul v-else>
-              <li v-for="row in rehearsalSnapshot.invoices" :key="row.voucher" data-test="receivables-rehearsal-invoice">
-                <p class="flex flex-wrap gap-x-3">
-                  <bdi class="break-all">{{ row.voucher }}</bdi>
-                  <span class="whitespace-nowrap">{{ t("receivablesRehearsal.due") }} <bdi dir="ltr">{{ row.due_date }}</bdi></span>
-                </p>
-                <dl class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-                  <div><dt>{{ t("receivablesRehearsal.billed") }}</dt><dd><bdi dir="ltr">{{ row.billed }} {{ row.currency }}</bdi></dd></div>
-                  <div><dt>{{ t("receivablesRehearsal.appliedPayments") }}</dt><dd><bdi dir="ltr">{{ row.allocated_payments }} {{ row.currency }}</bdi></dd></div>
-                  <div><dt>{{ t("receivablesRehearsal.appliedCredits") }}</dt><dd><bdi dir="ltr">{{ row.allocated_credits }} {{ row.currency }}</bdi></dd></div>
-                  <div><dt>{{ t("receivablesRehearsal.outstanding") }}</dt><dd><bdi dir="ltr">{{ row.outstanding }} {{ row.currency }}</bdi></dd></div>
-                </dl>
-              </li>
-            </ul>
+            <div v-else class="space-y-3">
+              <section v-for="group in invoiceBands" :key="group.band" data-test="receivables-rehearsal-band" :data-band="group.band">
+                <h5 class="font-medium">{{ t("receivablesRehearsal." + group.band) }}</h5>
+                <ul>
+                  <li v-for="{ row, days } in group.rows" :key="row.voucher" data-test="receivables-rehearsal-invoice">
+                    <p class="flex flex-wrap gap-x-3">
+                      <bdi class="break-all">{{ row.voucher }}</bdi>
+                      <span class="whitespace-nowrap">{{ t("receivablesRehearsal.due") }} <bdi dir="ltr">{{ row.due_date }}</bdi></span>
+                      <span class="whitespace-nowrap" data-test="receivables-rehearsal-days-overdue">{{ t("receivablesRehearsal.daysOverdue", { days }) }}</span>
+                    </p>
+                    <dl class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                      <div><dt>{{ t("receivablesRehearsal.billed") }}</dt><dd><bdi dir="ltr">{{ row.billed }} {{ row.currency }}</bdi></dd></div>
+                      <div><dt>{{ t("receivablesRehearsal.appliedPayments") }}</dt><dd><bdi dir="ltr">{{ row.allocated_payments }} {{ row.currency }}</bdi></dd></div>
+                      <div><dt>{{ t("receivablesRehearsal.appliedCredits") }}</dt><dd><bdi dir="ltr">{{ row.allocated_credits }} {{ row.currency }}</bdi></dd></div>
+                      <div><dt>{{ t("receivablesRehearsal.outstanding") }}</dt><dd><bdi dir="ltr">{{ row.outstanding }} {{ row.currency }}</bdi></dd></div>
+                    </dl>
+                  </li>
+                </ul>
+              </section>
+            </div>
           </section>
           <section>
             <h4 class="font-medium">{{ t("receivablesRehearsal.receipts") }}</h4>
