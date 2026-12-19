@@ -68,6 +68,7 @@ class CompanyContext(TypedDict):
     assigned_pick_preview: NotRequired[bool]
     assigned_pick_reference_issuance: NotRequired[bool]
     supplier_price_review: NotRequired[bool]
+    receivables_rehearsal: NotRequired[bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +201,11 @@ def get_context(company_id: str | None) -> CompanyContext:
 
             if supplier_reviews_enabled(selection):
                 context["supplier_price_review"] = True
+        if "manage_invoices" in selection.capabilities:
+            from smartstock.operations_report import _receivables_rehearsal_enabled
+
+            if _receivables_rehearsal_enabled(selection.company_id, getattr(frappe.local, "site", None)):
+                context["receivables_rehearsal"] = True
         context["sales_billing_required"] = (
             selection.company_id in (frappe.conf.get("smartstock_sales_billing") or {})
             or selection.company_id in (frappe.conf.get("smartstock_datev") or {})

@@ -5994,6 +5994,15 @@ if (results.every(([, ok]) => ok)) {
       assert.deepEqual(snapshot.invoices.map(row => [row.voucher, row.currency, Number(row.outstanding)]),
         [[sample.invoice, sample.currency, 80]]);
       check("real: opted-in Finance reads exactly one authorized synthetic invoice through the receivables HTTPS route", true);
+      const scopeFlag = await finance.evaluate(async company => {
+        const response = await fetch(`/api/method/smartstock.api.v1.context?${new URLSearchParams({ company_id: company })}`, {
+          headers: { Accept: "application/json" }, cache: "no-store",
+        });
+        const data = await response.json();
+        return response.ok && data.message?.company_id === company && data.message.receivables_rehearsal === true
+          && !("invoices" in data.message);
+      }, fixtureCompany);
+      check("real: enabled Finance context advertises the rehearsal flag without carrying receivables data", scopeFlag);
     } catch (error) {
       console.log("real receivables HTTPS fixture read failed:", String(error).slice(0, 350));
       check("real: opted-in Finance reads exactly one authorized synthetic invoice through the receivables HTTPS route", false);

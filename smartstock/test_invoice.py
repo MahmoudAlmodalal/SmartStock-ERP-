@@ -296,6 +296,7 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(_customer_receivables_preview(COMPANY_A, customer_id, str(day_one)), historical)
             print("PASS native customer refund: one linked 110 offset, 242 net applied receipts, advance and old cutoff intact",
                   flush=True)
+            from smartstock.access import get_context
             from smartstock.api.v1 import customer_receivables_rehearsal
             from smartstock.operations_report import RECEIVABLES_REHEARSAL_PROFILE, _receivables_rehearsal_enabled
 
@@ -306,10 +307,14 @@ class TestInvoice(IntegrationTestCase):
                 for off in (None, [COMPANY_A], {COMPANY_A: "true"}, {COMPANY_B: True}):
                     with patch.dict(frappe.conf, {RECEIVABLES_REHEARSAL_PROFILE: off}):
                         self.assertEqual(code(self, guarded_read), "receivables_rehearsal_unavailable")
+                        self.assertNotIn("receivables_rehearsal", get_context(COMPANY_A))
                 ledger_read.assert_not_called()
             with patch.dict(frappe.conf, {RECEIVABLES_REHEARSAL_PROFILE: {COMPANY_A: True}}):
                 self.assertFalse(_receivables_rehearsal_enabled(COMPANY_A, "erp.production.example"))
                 self.assertFalse(_receivables_rehearsal_enabled(COMPANY_B, frappe.local.site))
+                self.assertIs(get_context(COMPANY_A)["receivables_rehearsal"], True)
+                with acting_as(VIEWER):
+                    self.assertNotIn("receivables_rehearsal", get_context(COMPANY_A))
                 self.assertEqual(customer_receivables_rehearsal(COMPANY_A, customer_id, str(day_one)), historical)
                 self.assertEqual(customer_receivables_rehearsal(COMPANY_A, customer_id, str(day_two)), after_refund)
                 with acting_as(VIEWER), patch("erpnext.accounts.report.accounts_receivable.accounts_receivable.execute") as ledger_read:

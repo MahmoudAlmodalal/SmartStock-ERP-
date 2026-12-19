@@ -253,6 +253,7 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
 
 export interface Capabilities { company_id: string; capabilities: string[] }
 export interface Context {
+  receivables_rehearsal?: true;
   user: { login: string; name: string };
   companies: { company_id: string; name: string; role: string }[];
   company_id?: string;
