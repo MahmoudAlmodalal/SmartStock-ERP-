@@ -264,3 +264,60 @@ class PayablesCutoffRehearsalTests(unittest.TestCase):
                 self.assert_code("payables_cutoff_unverified")
         self.execute.return_value = ([], [self.invoice, self.invoice], None)
         self.assert_code("payables_cutoff_unverified")
+
+
+class OrderProfitabilityRulesTests(unittest.TestCase):
+    def _project(self, **changes):
+        from smartstock.profitability import order_profitability
+
+        facts = {"currency": "EUR", "billed_goods": "300.00", "billed_freight": "20.00", "issued_credits": "100.00",
+                 "shipped_cogs": "180.00", "returned_cogs": "60.00", "outbound_carrier": "14.00",
+                 "return_carrier": "2.00", "carrier_credits": "0.00"}
+        return order_profitability(**{**facts, **changes})
+
+    def test_split_shipment_example_keeps_tax_and_customer_refund_out_of_margin(self):
+        from decimal import Decimal
+
+        result = self._project()
+        self.assertEqual(result, {
+            "currency": "EUR", "net_revenue": Decimal("220.00"), "net_cogs": Decimal("120.00"),
+            "net_carrier_cost": Decimal("16.00"), "gross_profit": Decimal("100.00"), "gross_profit_pct": Decimal("45.45"),
+            "contribution_after_freight": Decimal("84.00"), "contribution_pct": Decimal("38.18"),
+            "provisional": False, "missing_cost_evidence": (),
+        })
+
+    def test_price_only_credit_does_not_reverse_cost_and_carrier_credit_reduces_freight(self):
+        from decimal import Decimal
+
+        result = self._project(returned_cogs="0", return_carrier="0", carrier_credits="3")
+        self.assertEqual((result["net_cogs"], result["gross_profit"], result["net_carrier_cost"],
+                          result["contribution_after_freight"]), tuple(map(Decimal, ("180", "40", "11", "29"))))
+
+    def test_missing_evidence_is_distinct_from_confirmed_zero(self):
+        from decimal import Decimal
+
+        unknown_freight = self._project(return_carrier=None)
+        self.assertEqual(unknown_freight["gross_profit"], Decimal("100"))
+        self.assertIsNone(unknown_freight["contribution_after_freight"])
+        self.assertEqual(unknown_freight["missing_cost_evidence"], ("return_carrier",))
+        self.assertTrue(unknown_freight["provisional"])
+        unknown_cogs = self._project(returned_cogs=None)
+        self.assertIsNone(unknown_cogs["gross_profit_pct"])
+        self.assertIsNone(unknown_cogs["contribution_pct"])
+        self.assertFalse(self._project(return_carrier="0")["provisional"])
+
+    def test_zero_or_negative_revenue_has_no_percentages_but_retains_signed_amounts(self):
+        from decimal import Decimal
+
+        for credit, profit in (("320", "-120"), ("330", "-130")):
+            with self.subTest(credit=credit):
+                result = self._project(issued_credits=credit)
+                self.assertEqual(result["gross_profit"], Decimal(profit))
+                self.assertIsNone(result["gross_profit_pct"])
+                self.assertIsNone(result["contribution_pct"])
+
+    def test_refuses_mixed_currency_text_negative_or_unverified_revenue(self):
+        for change in ({"currency": "EUR+USD"}, {"billed_freight": 20.0}, {"issued_credits": "-1"},
+                       {"billed_goods": None}, {"carrier_credits": "1e3"}, {"billed_goods": "NaN"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self._project(**change)
