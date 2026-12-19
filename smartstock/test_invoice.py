@@ -233,9 +233,74 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual((calculation["net_cogs"], calculation["gross_profit"]), (money(120), money(100)))
             self.assertTrue(calculation["provisional"])
             self.assertIsNone(calculation["contribution_after_freight"])
+
+            with _as_erpnext():
+                # These are the carrier's submitted invoices in this isolated
+                # example, not quoted label prices or the freight billed to the buyer.
+                expense_parent = frappe.db.get_value("Account", {"company": company, "root_type": "Expense",
+                    "parent_account": ["is", "not set"], "is_group": 1}, "name")
+                payable = frappe.db.get_value("Company", company, "default_payable_account")
+                self.assertTrue(expense_parent and payable)
+                carrier_account = frappe.get_doc({"doctype": "Account", "company": company,
+                    "account_name": f"Synthetic carrier cost {seed}", "parent_account": expense_parent,
+                    "is_group": 0}).insert(ignore_permissions=True).name
+                carrier = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"Synthetic carrier {seed}",
+                    "supplier_type": "Company",
+                    "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name"),
+                }).insert(ignore_permissions=True).name
+                service = frappe.get_doc({"doctype": "Item", "item_code": f"SYNTH-CARRIER-COST-{seed}",
+                    "item_name": "Synthetic outbound and return carrier service",
+                    "item_group": frappe.db.get_value("Item", item, "item_group"), "stock_uom": unit,
+                    "is_stock_item": 0, "is_sales_item": 0, "is_purchase_item": 1,
+                }).insert(ignore_permissions=True).name
+                stock_after_returns = ledger()
+                claims = []
+                for sequence, movement_doc, total in (("OUT-A", first, 8), ("OUT-B", second, 6), ("RETURN", returned, 2)):
+                    reference = f"SYNTH-CARRIER-{seed}-{sequence}"
+                    # The fixture records explicit evidence linking a charge
+                    # to a delivery; production carrier mapping is not inferred.
+                    note = f"Synthetic carrier cost for exact Delivery Note {movement_doc.name}"
+                    native = submit({"doctype": "Purchase Invoice", "company": company, "supplier": carrier,
+                        "currency": currency, **stamp(4), "credit_to": payable, "update_stock": 0,
+                        "bill_no": reference, "bill_date": stamp(4)["posting_date"], "remarks": note,
+                        "items": [{"item_code": service, "qty": 1, "rate": total, "expense_account": carrier_account,
+                                   "cost_center": center}],
+                    })
+                    self.assertEqual((native.bill_no, native.remarks, native.update_stock,
+                                      money(native.net_total), money(native.grand_total)),
+                                     (reference, note, 0, money(total), money(total)))
+                    claims.append((movement_doc.name, native.name))
+                self.assertEqual(len({voucher for _, voucher in claims}), 3)
+                self.assertEqual([related for related, _ in claims], [first.name, second.name, returned.name])
+
+                def exact_carrier_cost(voucher):
+                    rows = frappe.get_all("GL Entry", filters={"company": company, "account": carrier_account,
+                        "voucher_type": "Purchase Invoice", "voucher_no": voucher, "is_cancelled": 0},
+                        fields=["debit", "credit"])
+                    self.assertTrue(rows)
+                    return sum((money(row.debit) - money(row.credit) for row in rows), money(0))
+
+                outbound_a, outbound_b, return_cost = [exact_carrier_cost(voucher) for _, voucher in claims]
+                self.assertEqual((outbound_a, outbound_b, return_cost), (money(8), money(6), money(2)))
+                self.assertFalse(frappe.db.exists("Purchase Invoice", {"company": company, "supplier": carrier,
+                    "return_against": ["in", [voucher for _, voucher in claims]], "is_return": 1, "docstatus": 1}))
+                self.assertEqual(ledger(), stock_after_returns)
+                self.assertEqual([expense(doc) for doc in (first, second, returned)],
+                                 [money(120), money(60), money(-60)])
+
+            complete = order_profitability(
+                currency, billed_goods=str(goods_total), billed_freight=str(freight_billed), issued_credits=str(issued),
+                shipped_cogs=str(sent_value), returned_cogs=str(returned_value), outbound_carrier=str(outbound_a + outbound_b),
+                return_carrier=str(return_cost), carrier_credits="0.00",
+            )
+            self.assertFalse(complete["provisional"])
+            self.assertEqual((complete["net_carrier_cost"], complete["gross_profit_pct"], complete["contribution_after_freight"],
+                              complete["contribution_pct"]), (money(16), money("45.45"), money(84), money("38.18")))
         print("PASS split delivery and linked physical return reconcile 180 shipped and 60 returned across Stock Ledger and COGS",
               flush=True)
         print("PASS split invoices and linked credit reconcile net revenue 220 and tax 22 without changing stock or cost",
+              flush=True)
+        print("PASS three posted carrier costs total 16 and exact fixture contribution is 84 after freight",
               flush=True)
 
     def test_native_receivables_cutoff_survives_next_day_customer_payment(self):
