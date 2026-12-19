@@ -1,5 +1,6 @@
 export default {
   receivablesRehearsal: {
+    reviewNative: "Some entries need review in ERPNext. Open Accounts Receivable for this customer and date. No amounts are shown here.",
     search: "Search customers",
     moreCustomers: "More customers are available. Narrow your search.",
     noCustomers: "No customers match {search}.",

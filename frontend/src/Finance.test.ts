@@ -1,6 +1,6 @@
 import { createApp, h, nextTick, ref, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, type DatevBatch, type ReceivablesRehearsal } from "./api";
+import { api, ApiError, type DatevBatch, type ReceivablesRehearsal, toApiError } from "./api";
 import Finance from "./Finance.vue";
 
 vi.mock("./useDraft", () => ({ useDraft: () => ({ status: null, canRetryRead: false }) }));
@@ -200,6 +200,37 @@ describe("fixture-only Finance receivables panel", () => {
     expect(pick("customer")?.textContent).toContain("Nearby Fixture B");
     expect(pick("customer")?.textContent).not.toContain("Fixture A");
     expect(day.value).toBe("2026-12-01");
+  });
+
+  it("preserves the server's review and unavailable responses and clears the preview", async () => {
+    enabled.value = true;
+    vi.spyOn(api, "receivablesRehearsalOptions").mockResolvedValue({
+      company_id: company, search: "", business_date: cutoff, has_more: false,
+      customers: [{ customer_id: "A", display_name: "Fixture A" }],
+    });
+    const review = toApiError(409, { error: { code: "receivables_unverified", message: "Untrusted native receipt" } });
+    const closed = toApiError(404, { error: { code: "receivables_rehearsal_unavailable", message: "Fixture closed" } });
+    expect(review.code).toBe("receivables_unverified");
+    expect(closed.code).toBe("receivables_rehearsal_unavailable");
+    vi.spyOn(api, "receivablesRehearsal").mockResolvedValueOnce(payload("A", "80.00"))
+      .mockRejectedValueOnce(review).mockRejectedValueOnce(closed);
+    app.mount(host);
+    await flush();
+    select("A");
+    await flush();
+    pick("read")!.click();
+    await flush();
+    expect(pick("result")).not.toBeNull();
+    pick("read")!.click();
+    await flush();
+    expect(pick("result")).toBeNull();
+    expect(pick("error")?.textContent).toContain("ERPNext");
+    expect(pick("error")?.textContent).not.toContain("Untrusted native receipt");
+    pick("read")!.click();
+    await flush();
+    expect(pick("customer")).toBeNull();
+    expect(pick("result")).toBeNull();
+    expect(host.querySelector('[data-test="finance-rehearsal"] [role="alert"]')).not.toBeNull();
   });
 
   it.each(["amount", "company"])("does not display a mismatched financial %s as a match", async invalid => {

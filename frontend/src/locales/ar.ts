@@ -2,6 +2,7 @@ import type en from "./en";
 
 const ar: typeof en = {
   receivablesRehearsal: {
+    reviewNative: "بعض القيود تحتاج مراجعة في ERPNext. افتح تقرير الذمم لهذا العميل والتاريخ. لا تُعرض أي مبالغ هنا.",
     search: "البحث عن العملاء",
     moreCustomers: "هناك عملاء إضافيون. ضيّق نطاق البحث.",
     noCustomers: "لا يوجد عملاء يطابقون {search}.",

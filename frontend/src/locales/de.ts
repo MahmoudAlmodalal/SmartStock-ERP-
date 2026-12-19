@@ -2,6 +2,7 @@ import type en from "./en";
 
 const de: typeof en = {
   receivablesRehearsal: {
+    reviewNative: "Einige Einträge müssen in ERPNext geprüft werden. Öffnen Sie dort die Debitorenübersicht für diesen Kunden und Stichtag. Hier werden keine Beträge angezeigt.",
     search: "Kunden suchen",
     moreCustomers: "Weitere Kunden sind verfügbar. Grenzen Sie die Suche ein.",
     noCustomers: "Keine Kunden für {search} gefunden.",

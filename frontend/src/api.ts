@@ -86,6 +86,8 @@ export type ApiErrorCode =
   | "datev_batch_not_found"
   | "datev_configuration"
   | "datev_empty"
+  | "receivables_rehearsal_unavailable"
+  | "receivables_unverified"
   | "return_quarantine_unavailable"
   | "payables_configuration"
   | "supplier_payment_draft_mismatch"
@@ -109,6 +111,8 @@ export class ApiError extends Error {
 }
 
 const KNOWN: ApiErrorCode[] = [
+  "receivables_rehearsal_unavailable",
+  "receivables_unverified",
   "stale_price_proposal",
   "stale_company_profile",
   "supplier_price_proposal_exists",

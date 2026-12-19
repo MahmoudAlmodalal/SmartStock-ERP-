@@ -30,7 +30,7 @@ const rehearsalCustomer = ref("");
 const rehearsalCutoff = ref("");
 const rehearsalToday = ref("");
 const rehearsalSnapshot = ref<ReceivablesRehearsal>();
-const rehearsalReadError = ref(false);
+const rehearsalReadError = ref<"loadFailed" | "receivablesRehearsal.reviewNative">();
 const rehearsalListError = ref(false);
 const rehearsalListBusy = ref(false);
 const rehearsalReadBusy = ref(false);
@@ -43,7 +43,7 @@ const canReadRehearsal = computed(() => eligibleRehearsal.value && !rehearsalLis
   && validDay.test(rehearsalCutoff.value) && rehearsalCutoff.value <= rehearsalToday.value);
 
 function explainRehearsalError(reason: unknown) {
-  if (reason instanceof ApiError && ([401, 403].includes(reason.status) || String(reason.code) === "receivables_rehearsal_unavailable")) {
+  if (reason instanceof ApiError && ([401, 403].includes(reason.status) || reason.code === "receivables_rehearsal_unavailable")) {
     rehearsalDenied.value = true;
     rehearsalCustomers.value = [];
     rehearsalCustomer.value = rehearsalCutoff.value = rehearsalToday.value = "";
@@ -84,7 +84,7 @@ async function loadRehearsalCustomers() {
 watch([rehearsalCustomer, rehearsalCutoff], () => {
   readRevision++;
   rehearsalReadBusy.value = false;
-  rehearsalReadError.value = false;
+  rehearsalReadError.value = undefined;
   rehearsalSnapshot.value = undefined;
 }, { flush: "sync" });
 
@@ -96,7 +96,8 @@ watch(() => [props.companyId, props.receivablesRehearsal] as const, () => {
   rehearsalSearch.value = rehearsalAppliedSearch.value = "";
   rehearsalHasMore.value = rehearsalOptionsLoaded.value = false;
   rehearsalSnapshot.value = undefined;
-  rehearsalListBusy.value = rehearsalReadBusy.value = rehearsalReadError.value = rehearsalListError.value = rehearsalDenied.value = false;
+  rehearsalListBusy.value = rehearsalReadBusy.value = rehearsalListError.value = rehearsalDenied.value = false;
+  rehearsalReadError.value = undefined;
   if (props.receivablesRehearsal === true) void loadRehearsalCustomers();
 }, { immediate: true, flush: "sync" });
 
@@ -120,7 +121,7 @@ async function readRehearsal() {
   const revision = ++readRevision;
   const current = () => active && props.companyId === company && revision === readRevision;
   rehearsalReadBusy.value = true;
-  rehearsalReadError.value = false;
+  rehearsalReadError.value = undefined;
   rehearsalSnapshot.value = undefined;
   try {
     const snapshot = await api.receivablesRehearsal(company, customer, cutoff);
@@ -129,7 +130,8 @@ async function readRehearsal() {
     rehearsalSnapshot.value = snapshot;
   } catch (reason) {
     if (current()) {
-      rehearsalReadError.value = true;
+      rehearsalReadError.value = reason instanceof ApiError && reason.code === "receivables_unverified"
+        ? "receivablesRehearsal.reviewNative" : "loadFailed";
       explainRehearsalError(reason);
     }
   } finally { if (current()) rehearsalReadBusy.value = false; }
@@ -246,7 +248,9 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
       <p v-if="rehearsalDenied" role="alert">{{ t("receivablesRehearsal.unavailable") }}</p>
       <template v-else>
         <p v-if="rehearsalListBusy || rehearsalReadBusy" role="status">{{ t("loading") }}</p>
-        <p v-if="rehearsalListError || rehearsalReadError" role="alert">{{ t("loadFailed") }}</p>
+        <p v-if="rehearsalListError || rehearsalReadError" role="alert" data-test="receivables-rehearsal-error">
+          {{ t(rehearsalReadError ?? "loadFailed") }}
+        </p>
         <form class="flex flex-wrap items-end gap-3" @submit.prevent="loadRehearsalCustomers">
           <label>{{ t("receivablesRehearsal.search") }}
             <input v-model="rehearsalSearch" type="search" maxlength="80" autocomplete="off" class="field"
