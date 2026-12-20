@@ -1080,6 +1080,54 @@ class TestInvoice(IntegrationTestCase):
                 self.assertEqual([exact_carrier_cost(invoice) for _, invoice in claims], [money(8), money(6), money(2)])
                 carrier_offset = -sum((exact_carrier_cost(line.name) for line in offsets), money(0))
                 self.assertEqual(carrier_offset, money(2))
+
+                from smartstock.profitability import PostedCarrierChargeEvidence, match_order_carrier_cost
+
+                counts = tuple(frappe.db.count(kind) for kind in ("Purchase Invoice", "GL Entry", "Stock Ledger Entry"))
+                checked_bills, entries = {}, []
+
+                def posted_carrier(voucher, movement):
+                    doc = frappe.get_doc("Purchase Invoice", voucher)
+                    self.assertEqual((doc.company, doc.supplier, doc.currency, doc.docstatus, doc.update_stock),
+                                     (company, carrier, currency, 1, 0))
+                    [line] = doc.items
+                    self.assertEqual((line.item_code, line.expense_account), (service, carrier_account))
+                    self.assertFalse(doc.taxes)
+                    payable_rows = frappe.get_all("GL Entry", {"company": company, "account": payable,
+                        "party_type": "Supplier", "party": carrier, "voucher_type": "Purchase Invoice",
+                        "voucher_no": voucher, "is_cancelled": 0}, ["debit", "credit", "account_currency"])
+                    self.assertTrue(payable_rows)
+                    self.assertEqual({row.account_currency for row in payable_rows}, {currency})
+                    liability = sum((money(row.credit) - money(row.debit) for row in payable_rows), money(0))
+                    return PostedCarrierChargeEvidence(company, f"SYNTH-NATIVE-{seed}", currency, movement,
+                        voucher, line.name, carrier, doc.return_against or None, line.purchase_invoice_item or None,
+                        str(money(line.net_amount)), str(exact_carrier_cost(voucher)), str(liability))
+
+                for movement, voucher in claims:
+                    row = posted_carrier(voucher, movement)
+                    checked_bills[movement] = (row.voucher, row.line, row.supplier)
+                    entries.append(row)
+                credit_evidence = posted_carrier(offset.name, returned.name)
+                options = {"shipments": (first.name, second.name), "original_by_return": {returned.name: first.name},
+                           "bills_by_movement": checked_bills,
+                           "credits_by_original": {returns_billed: [(offset.name, credit_evidence.line)]}}
+
+                def match(rows):
+                    return match_order_carrier_cost(company, f"SYNTH-NATIVE-{seed}", currency, **options, entries=rows)
+
+                matched = match([*entries, credit_evidence])
+                self.assertEqual((matched["outbound_carrier"], matched["return_carrier"], matched["carrier_credits"],
+                                  matched["net_carrier_cost"], matched["missing_vouchers"]),
+                                 ("14.00", "2.00", "2.00", "14.00", ()))
+                missing = match(entries)
+                self.assertEqual((missing["net_carrier_cost"], missing["missing_vouchers"]), (None, (offset.name,)))
+                unrelated = posted_carrier(outside_offset.name, returned.name)
+                with self.assertRaises(ValueError):
+                    match([*entries, credit_evidence, unrelated])
+                self.assertEqual(tuple(frappe.db.count(kind) for kind in ("Purchase Invoice", "GL Entry", "Stock Ledger Entry")),
+                                 counts)
+                print("PASS exact carrier expense and payable match approved native bill lines and only their linked credit",
+                      flush=True)
                 self.assertEqual(ledger(), stock_after_returns)
                 self.assertEqual([expense(doc) for doc in (first, second, returned)],
                                  [money(120), money(60), money(-60)])
