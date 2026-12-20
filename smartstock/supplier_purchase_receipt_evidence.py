@@ -161,6 +161,14 @@ def _native_serial_scope(scope):
     return company, item, hold
 
 
+def _native_serial_tracking(item):
+    tracking = frappe.db.get_value("Item", {"name": item, "is_stock_item": 1},
+                                  ["has_serial_no", "has_batch_no"], as_dict=True)
+    if not tracking or tracking.has_serial_no != 1 or tracking.has_batch_no not in (0, 1):
+        raise IdentityReviewRequired()
+    return tracking
+
+
 def read_original_native_receipt_serials(scope: ReceiptLine, native_supplier: str) -> ReceiptIdentityEvidence:
     """Recover an exact original accepted serial receipt line, not its current balance.
 
@@ -174,10 +182,9 @@ def read_original_native_receipt_serials(scope: ReceiptLine, native_supplier: st
     company, item, hold = _native_serial_scope(scope)
     header = frappe.db.exists("Purchase Receipt", {"name": scope.receipt, "company": company,
                                                   "supplier": native_supplier, "docstatus": 1, "is_return": 0})
-    tracking = frappe.db.get_value("Item", {"name": item, "is_stock_item": 1},
-                                   ["has_serial_no", "has_batch_no"], as_dict=True)
-    if not header or not tracking or tracking.has_serial_no != 1 or tracking.has_batch_no not in (0, 1):
+    if not header:
         raise IdentityReviewRequired()
+    tracking = _native_serial_tracking(item)
     line = frappe.db.get_value(
         "Purchase Receipt Item", {"name": scope.line, "parent": scope.receipt, "parenttype": "Purchase Receipt",
                                   "parentfield": "items", "item_code": item, "warehouse": hold, "docstatus": 1},
@@ -268,6 +275,7 @@ def read_posted_native_order_serials(scope: TrackedPurchaseOrderLine, native_sup
     if not frappe.db.exists("Purchase Order", {"name": scope.purchase_order, "supplier": native_supplier,
                                                "company": company, "docstatus": 1}):
         raise IdentityReviewRequired()
+    _native_serial_tracking(item)
     order_line = frappe.db.get_value(
         "Purchase Order Item", {"name": scope.line, "parent": scope.purchase_order, "parenttype": "Purchase Order",
                                 "parentfield": "items", "item_code": item, "warehouse": hold, "docstatus": 1},

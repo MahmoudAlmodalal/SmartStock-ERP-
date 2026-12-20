@@ -28,6 +28,19 @@ For tracked goods, the [native refusal check](https://github.com/MahmoudAlmodala
 
 The [interface rehearsal](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50622097203) showed the assigned receiver the Arabic guidance for tracked stock without listing a source line or presenting quantities. The viewer still saw only the generic refusal. These screens were read-only; native stock, receipts, bills and the registered movement did not change.
 
+### Tracked receiving: distinguish an unreadable label from missing stock
+
+The [synthetic SSD receiving check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50640253304) ordered 10 and physically received 8. Only 7 had verified serials. ERPNext refused to post 8 units with 7 identities; the fixture posted 7 to the non-saleable receiving bench. The [count reconciliation](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50642115882) and [exact order-line check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50643697288) showed why the remaining 3 on the purchase order are not all missing:
+
+| Stage | Registered to the purchase order line | Still open on the order | Physically present with an unreadable identity | Missing from the delivery |
+|---|---:|---:|---:|---:|
+| Seven verified SSDs recorded | 7 | 3 | 1 | 2 |
+| Eighth SSD verified and recorded separately in the fixture | 8 | 2 | 0 | 2 |
+
+The [separate-order check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50645316153) posted one SSD from a second order for the same SKU, supplier and receiving bench. The first order still showed two missing, and none of the nine posted units were allocatable from saleable shelves.
+
+Keep the unreadable unit physically aside and unavailable. Do not copy a sibling serial, book an unidentified unit, or tell the supplier that three units are missing. The fixture simulated supervisor verification and posted the eighth unit to the bench, not to a saleable shelf. It did not prove an operator screen, a durable exception record, approval by a distinct supervisor, safe retry after a lost response, or recovery of that exception after restore.
+
 ## Before enabling the operator workflow
 
 | Scenario to validate in SmartStock | Evidence required |
@@ -37,7 +50,7 @@ The [interface rehearsal](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/ac
 | Separate tracked and exception flows | Match each required serial or batch and put away only what was physically verified. Unreadable serials and damaged, unexpected or excess units remain unavailable and are reviewed separately. Do not infer an identity or introduce opening stock. |
 | Accounting, audit and restore | Match the exact receipt child and native transfer, actor, shelf and quantity. Moving stock creates neither a receipt nor a bill. Restore the test site with a populated operation register and prove the same retry still recovers the original movement. |
 
-Before any pilot write, bind the reference to the company and canonical payload, verify the exact native movement, and recheck role, approved hold and available remainder in the same transaction that records the transfer. Keep unresolved histories blocked rather than treating an unknown result as a new move. The fixture verifies concurrent writes and a durable operation register for ordinary units. A user-facing posting retry, serial and batch cases, and operator acceptance are still unverified.
+Before any pilot write, bind the reference to the company and canonical payload, verify the exact native movement, and recheck role, approved hold and available remainder in the same transaction that records the transfer. Keep unresolved histories blocked rather than treating an unknown result as a new move. The fixture verifies concurrent writes and a durable operation register for ordinary units. The tracked evidence above is limited to server fixtures. User-facing posting and retry, the tracked exception and approval workflow, and operator acceptance remain unverified.
 
 ## Operator handoff for a supervised rehearsal
 

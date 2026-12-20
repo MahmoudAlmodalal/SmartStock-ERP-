@@ -201,7 +201,12 @@ class TestPostedOrderSerialEvidence(unittest.TestCase):
         self.scope = evidence.TrackedPurchaseOrderLine("company", "warehouse", "bench", "PO-01", "PO-ITEM", "product")
         self.db = Mock()
         self.db.exists.return_value = True
-        self.db.get_value.return_value = Row(qty=10, received_qty=2, conversion_factor=1)
+        self.order = Row(qty=10, received_qty=2, conversion_factor=1)
+        self.tracking = Row(has_serial_no=1, has_batch_no=0)
+        self.db.get_value.side_effect = lambda kind, *_a, **_kw: {
+            "Item": self.tracking,
+            "Purchase Order Item": self.order,
+        }[kind]
         self.cards = Mock(return_value=[Row(parent="PR-1", name="PR-ITEM-1", item_code="sku", warehouse="bench"),
                                         Row(parent="PR-2", name="PR-ITEM-2", item_code="sku", warehouse="bench")])
         self.original = Mock(side_effect=[Row(rows=(evidence.Identity("SSD-01", None, 1),)),
@@ -229,7 +234,20 @@ class TestPostedOrderSerialEvidence(unittest.TestCase):
             evidence.read_posted_native_order_serials(self.scope, "vendor")
 
     def test_unsupported_child_fails_before_looking_up_any_serials(self):
-        self.db.get_value.return_value = Row(qty=10, received_qty=2, conversion_factor=2)
+        self.order.conversion_factor = 2
         with self.assertRaises(evidence.IdentityReviewRequired):
             evidence.read_posted_native_order_serials(self.scope, "vendor")
         self.cards.assert_not_called()
+
+
+    def test_an_empty_order_line_still_requires_actual_serial_tracking(self):
+        self.order.received_qty = 0
+        self.cards.return_value = []
+        for unsupported in (None, Row(has_serial_no=0, has_batch_no=0), Row(has_serial_no=0, has_batch_no=1)):
+            with self.subTest(tracking=unsupported), patch.object(self, "tracking", unsupported):
+                with self.assertRaises(evidence.IdentityReviewRequired):
+                    evidence.read_posted_native_order_serials(self.scope, "vendor")
+        self.cards.assert_not_called()
+        self.original.assert_not_called()
+        self.assertEqual(evidence.read_posted_native_order_serials(self.scope, "vendor"), (10, ()))
+        self.db.set_value.assert_not_called()
