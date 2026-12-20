@@ -5249,6 +5249,21 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await acknowledged.waitFor();
       check("real: an incomplete saved receiving readback cannot reopen the editor or repeat the draft write",
         await product.count() === 0 && await shared.locator("article").count() === 0 && sentDrafts === 1);
+      await page.route(deliveryRead, async route => {
+        const reply = await route.fetch();
+        assert.ok(reply.ok());
+        const payload = await reply.json();
+        assert.equal(payload.message.lines.length, 1);
+        payload.message.lines = [];
+        await route.fulfill({ response: reply, json: payload });
+      }, { times: 1 });
+      await Promise.all([
+        page.waitForResponse(response => response.ok() && deliveryRead(new URL(response.url()))),
+        acknowledged.locator('[data-test="delivery-saved-read-retry"]').click(),
+      ]);
+      await acknowledged.waitFor();
+      check("real: an older empty delivery read does not clear the acknowledged draft protection",
+        await product.count() === 0 && await shared.locator("article").count() === 0 && sentDrafts === 1);
       const [refreshed] = await Promise.all([
         page.waitForResponse(response => response.ok() && deliveryRead(new URL(response.url()))),
         acknowledged.locator('[data-test="delivery-saved-read-retry"]').click(),
@@ -5259,7 +5274,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(await acknowledged.count(), 0);
       assert(await product.isEnabled());
       assert.equal(sentDrafts, 1);
-      assert.deepEqual(postSaveReads, [url.search, url.search, url.search]);
+      assert.deepEqual(postSaveReads, [url.search, url.search, url.search, url.search]);
       assert(interruptedRead);
     } finally {
       page.off("request", countAfterWrite);

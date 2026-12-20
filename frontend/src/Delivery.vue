@@ -37,6 +37,9 @@ const scopeReady = ref(false);
 const readBusy = ref(false);
 const firstReadError = ref("");
 const readbackRequired = ref(false);
+type ReadbackWitness = { id?: string; operationRef?: string; minimumRevision: number };
+let waitingForLine: ReadbackWitness | undefined;
+
 const unverifiedRead = ref(false);
 const lines = ref<DeliveryLine[]>([]);
 const supervisor = ref(false);
@@ -108,6 +111,22 @@ function validDeliveryRead(data: Awaited<ReturnType<typeof api.delivery>>, activ
   });
 }
 
+function expectedSavedLine(body: Record<string, unknown>, acknowledgement: DeliveryLine): ReadbackWitness | undefined {
+  const requestedId = typeof body.id === "string" && body.id ? body.id : undefined;
+  const returnedId = typeof acknowledgement?.id === "string" && acknowledgement.id ? acknowledgement.id : undefined;
+  const id = requestedId ?? returnedId;
+  const before = typeof body.revision === "number" && Number.isSafeInteger(body.revision) ? body.revision : 0;
+  const acknowledgedRevision = id && returnedId === id && Number.isSafeInteger(acknowledgement.revision) ? acknowledgement.revision : 0;
+  const minimumRevision = Math.max(1, before + 1, acknowledgedRevision);
+  if (id) return { id, minimumRevision };
+  if (typeof body.reference === "string" && body.reference) return { operationRef: body.reference, minimumRevision };
+}
+
+function observedSavedLine(lines: DeliveryLine[], witness?: ReadbackWitness): boolean {
+  return !!witness && lines.some(line => line.revision >= witness.minimumRevision &&
+    (witness.id ? line.id === witness.id : line.request.operation_ref === witness.operationRef));
+}
+
 function stopDeliveryWatch() {
   clearInterval(timer);
   socket?.disconnect();
@@ -138,10 +157,13 @@ async function refresh() {
       if (!readback) firstReadError.value = t("loadFailed");
       return;
     }
+    // An HTTP success can still contain a list from before the saved revision.
+    // Keep the read-only retry until that specific line is observable.
+    if (readback && !observedSavedLine(data.lines, waitingForLine)) return;
     unverifiedRead.value = false;
     lines.value = data.lines;
     supervisor.value = data.supervisor;
-    if (readback) readbackRequired.value = false;
+    if (readback) { readbackRequired.value = false; waitingForLine = undefined; }
     if (firstRead) {
       scopeReady.value = true;
       watchDelivery(active);
@@ -165,6 +187,7 @@ function close() {
   readBusy.value = false;
   firstReadError.value = "";
   readbackRequired.value = false;
+  waitingForLine = undefined;
   unverifiedRead.value = false;
   reference = createId();
   product.value = batch.value = serials.value = "";
@@ -249,8 +272,9 @@ async function change(body: Record<string,unknown>) {
   busy.value = true;
   error.value = "";
   try {
-    await api.changeLine(active, {...body,expected_actor:props.login});
+    const acknowledged = await api.changeLine(active, {...body,expected_actor:props.login});
     if (active !== scope.value) return;
+    waitingForLine = expectedSavedLine(body, acknowledged);
     readbackRequired.value = true;
     await refresh();
     return true;

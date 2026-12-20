@@ -140,6 +140,36 @@ describe("shared receiving draft identity", () => {
     expect(host.querySelector("article")?.textContent).toContain("tracked-a");
   });
 
+  it("waits until the acknowledged edit is visible instead of trusting an older or empty list", async () => {
+    const acknowledged = { ...old, revision: old.revision + 1 };
+    const newer = { ...acknowledged, revision: acknowledged.revision + 1 };
+    const read = vi.spyOn(api, "delivery")
+      .mockResolvedValueOnce({ supervisor: false, lines: [old] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [old] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [newer] });
+    const write = vi.spyOn(api, "changeLine").mockResolvedValueOnce(acknowledged);
+    app.mount(host);
+    await flush();
+    host.querySelector<HTMLButtonElement>("article button")!.click();
+    await flush();
+    submit();
+    await flush();
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(field("saved-readback")).not.toBeNull();
+      expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
+      expect(canSave()).toBe(false);
+      expect(write).toHaveBeenCalledTimes(1);
+      field<HTMLButtonElement>("saved-read-retry").click();
+      await flush();
+    }
+    expect(field("saved-readback")).toBeNull();
+    expect(field<HTMLSelectElement>("product").disabled).toBe(false);
+    expect(read.mock.calls).toEqual([[scope], [scope], [scope], [scope]]);
+    expect(write).toHaveBeenCalledExactlyOnceWith(scope, expect.objectContaining({ action: "edit", id: old.id, revision: 7 }));
+  });
+
   it("accepts Arabic keypad digits for shared receiving and posts a canonical positive whole quantity", async () => {
     vi.spyOn(api, "delivery").mockResolvedValue({ supervisor: false, lines: [] });
     const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);

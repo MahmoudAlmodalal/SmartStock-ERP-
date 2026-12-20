@@ -5419,11 +5419,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("an incomplete shared receipt readback cannot reopen a saved draft or resend it",
     await product.count() === 0 && await panel.locator('[data-test="delivery-confirm-mine"]').count() === 0 &&
     await panel.locator("article").count() === 0 && writes === 1);
+  await page.route(readRoute, async route => {
+    const reply = await route.fetch();
+    const payload = await reply.json();
+    assert.equal(payload.message.lines.length, 1);
+    payload.message.lines = [];
+    await route.fulfill({ response: reply, json: payload });
+  }, { times: 1 });
+  await Promise.all([
+    page.waitForResponse(reply => readRoute(new URL(reply.url())) && reply.ok()),
+    saved.locator('[data-test="delivery-saved-read-retry"]').click(),
+  ]);
+  await saved.waitFor();
+  check("shared receiving retains the saved state when a valid reply still omits the acknowledged line",
+    await panel.locator('[data-test="delivery-confirm-mine"]').count() === 0 &&
+    await panel.locator("article").count() === 0 && writes === 1);
   await saved.locator('[data-test="delivery-saved-read-retry"]').click();
   const row = panel.locator("article");
   await row.getByText(/RAM-001/).waitFor();
   check("shared receiving shows a saved draft after a failed refresh and retries reading without repeating the write",
-    dropped && reads.length === 4 && reads.every(value => value === reads[0]) && writes === 1 &&
+    dropped && reads.length === 5 && reads.every(value => value === reads[0]) && writes === 1 &&
     (await saved.count()) === 0 && (await row.count()) === 1 && await product.isEnabled());
   await row.getByRole("button", { name: "Edit", exact: true }).click();
   const quantity = panel.locator('[data-test="delivery-quantity"]');
