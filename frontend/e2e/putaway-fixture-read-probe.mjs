@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
+import { checkPanel } from "./putaway-fixture-panel-check.mjs";
 
 const SITE = "fixture-putaway-preview-ci-a.smartstock.localhost";
 const company_id = "a0000000-0000-4000-8000-000000000001";
@@ -31,6 +32,7 @@ export async function probe() {
   }
   const password = readFileSync(process.env.PUTAWAY_FIXTURE_PASSWORD_FILE, "utf8").trim();
   if (!/^[0-9a-f]{64}$/.test(password)) throw new Error("Expected generated fixture credentials.");
+  const panelDir = process.env.PUTAWAY_FIXTURE_PANEL_OUT;
   const home = new URL(`https://${SITE}:${port}/smartstock`);
   const browser = await chromium.launch({
     executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
@@ -65,25 +67,26 @@ export async function probe() {
         const body = await response.json();
         return { status: response.status, data: body.message, error: body.error?.code };
       }, { name, args });
-      await run(read);
+      await run(read, page);
       assert.equal(logins, 1);
       assert.equal(blockedWrites, 0, "The browser must request no write after login.");
     } finally { await session.close(); }
   }
   try {
     if (mode === "off") {
-      await withSession(employee, async read => {
+      await withSession(employee, async (read, page) => {
         for (const denied of [await read(method, scope),
           await read("putaway_fixture_quantity_preview", { ...scope, source_key, review_key })]) {
           assert.equal(denied.status, 403);
           assert.equal(denied.error, "permission_denied");
           assert(denied.data == null, "A disabled fixture read must not return evidence.");
         }
+        if (panelDir) await checkPanel(page, home.origin, panelDir, { actor: "receiver", language: "en", available: false });
       });
       console.log("PASS put-away HTTPS rehearsal is off before explicit fixture opt-in");
       return;
     }
-    await withSession(employee, async read => {
+    await withSession(employee, async (read, page) => {
       const listed = await read(method, scope);
       expectedStatus(listed, 200, "assigned receiver listing");
       assert.equal(listed.data.viewerKey, employee);
@@ -108,13 +111,16 @@ export async function probe() {
       const crossed = await read("putaway_fixture_quantity_preview", { ...scope, source_key: review_key, review_key });
       expectedStatus(crossed, 409, "mismatched source refusal");
       assert(crossed.data == null, "A refused preview must not return evidence.");
+      if (panelDir) await checkPanel(page, home.origin, panelDir, { actor: "receiver", language: "ar", available: true });
     });
-    await withSession(viewer, async read => {
+    await withSession(viewer, async (read, page) => {
       const denied = await read(method, scope);
       expectedStatus(denied, 403, "read-only viewer refusal");
       assert(denied.data == null, "A refused preview must not return evidence.");
+      if (panelDir) await checkPanel(page, home.origin, panelDir, { actor: "viewer", language: "en", available: false });
     });
     console.log("PASS put-away HTTPS fixture: exact receipt line and counts, assigned receiver only, no business writes");
+    if (panelDir) console.log("PASS fixture-only put-away panel: Arabic mobile projection, English disabled and viewer refusal");
   } finally { await browser.close(); }
 }
 

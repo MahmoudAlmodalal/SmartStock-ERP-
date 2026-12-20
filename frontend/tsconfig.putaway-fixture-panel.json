@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["e2e/putaway-fixture-panel.ts", "vite.putaway-fixture-panel.config.ts", "src/**/*.d.ts"]
+}

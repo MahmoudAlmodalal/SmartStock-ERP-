@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { chromium } from "playwright-core";
+
+const host = "fixture-putaway-preview-ci-a.smartstock.localhost";
+const harnessPath = "/__smartstock_fixture__/putaway-preview";
+const line = "49d5763c-4c48-428e-ac84-b0e319e55d80";
+const build = (dir) => readFileSync(`${dir}/putaway-fixture-panel.js`, "utf8");
+
+export async function checkPanel(page, origin, bundleDir, { actor, language, available }) {
+  const home = new URL(harnessPath, origin);
+  if (home.protocol !== "https:" || home.hostname !== host || !["receiver", "viewer"].includes(actor) ||
+      !["ar", "en"].includes(language)) throw new Error("Dedicated fixture panel required.");
+  const bundle = build(bundleDir);
+  await page.setViewportSize(language === "ar" ? { width: 390, height: 844 } : { width: 1280, height: 800 });
+  await page.route(url => url.origin === home.origin && url.pathname === harnessPath + ".js",
+    route => route.fulfill({ contentType: "application/javascript", body: bundle }));
+  await page.route(url => url.origin === home.origin && url.pathname === harnessPath,
+    route => route.fulfill({ contentType: "text/html", body: `<!doctype html>
+      <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>
+        body{margin:0;padding:1rem;color:#17212f;background:#fff;font:1rem system-ui,sans-serif}
+        main{max-width:38rem;margin:auto}h1{font-size:1.25rem}
+        section{margin-block:1rem}button,input,select{font:inherit;max-inline-size:100%;min-block-size:2.75rem}
+        input,select{display:block;box-sizing:border-box}select{inline-size:100%}
+        dl{display:grid;gap:.75rem}dd{margin-inline-start:0;font-weight:600}
+        @media(min-width:640px){dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+      </style>
+      <div id="putaway-fixture-panel"></div><script src="${harnessPath}.js"></script>` }));
+  home.search = new URLSearchParams({ actor, language });
+  await page.goto(home.href);
+  const byTest = key => page.locator(`[data-test="${key}"]`);
+  await byTest("putaway-source-refresh").click();
+  assert.equal(await page.locator("html").getAttribute("dir"), language === "ar" ? "rtl" : "ltr");
+  assert.equal(await page.locator("html").getAttribute("lang"), language);
+  await page.getByRole("heading", { level: 1, name: language === "ar"
+    ? "معاينة التسكين التجريبية، للقراءة فقط" : "Put-away rehearsal, read only" }).waitFor();
+  if (!available) {
+    await byTest("putaway-source-unavailable").waitFor();
+    assert.equal(await byTest("putaway-source-line").count(), 0);
+    assert.equal(await byTest("putaway-preview").count(), 0);
+    return;
+  }
+
+  const picker = byTest("putaway-source-line");
+  await picker.waitFor();
+  assert.equal(await picker.inputValue(), "");
+  assert.equal(await byTest("putaway-panel").count(), 0);
+  await picker.selectOption(line);
+  await byTest("putaway-refresh").click();
+  await byTest("putaway-held").waitFor();
+  const two = language === "ar" ? /^(2|٢)$/ : /^2$/;
+  for (const key of ["held", "shelf", "receipt-remaining"]) assert.match(await byTest(`putaway-${key}`).innerText(), two);
+  assert.equal(await byTest("putaway-shelf-code").innerText(), "A-01");
+  await byTest("putaway-preview-quantity").fill(language === "ar" ? "٢" : "2");
+  await byTest("putaway-projection").waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.match(await byTest("putaway-after-held").innerText(), /^(0|٠)$/);
+  assert.match(await byTest("putaway-after-shelf").innerText(), /^(4|٤)$/);
+  await picker.selectOption("");
+  assert.equal(await byTest("putaway-panel").count(), 0);
+  assert.equal(await byTest("putaway-projection").count(), 0);
+  assert.equal(await page.locator('form, button[type="submit"]').count(), 0);
+}
+
+async function offlineCheck() {
+  const origin = `https://${host}`, companyId = "a0000000-0000-4000-8000-000000000001";
+  const sku = "SYNTHETIC-PC-UNIT", viewer = "single-receiver@smartstock.example.com";
+  const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
+  try {
+    for (const test of [{ actor: "receiver", language: "ar", available: true },
+                        { actor: "receiver", language: "en", available: true },
+                        { actor: "viewer", language: "en", available: false }]) {
+      const context = await browser.newContext({ serviceWorkers: "block",
+        viewport: test.language === "ar" ? { width: 390, height: 844 } : { width: 1280, height: 800 } });
+      context.setDefaultTimeout(5000);
+      try {
+        const page = await context.newPage();
+        const violations = [];
+        await page.route("**/*", route => {
+          const url = new URL(route.request().url());
+          const params = url.searchParams;
+          if (url.origin !== origin || route.request().method() !== "GET" || !url.pathname.startsWith("/api/method/smartstock.api.v1.") ||
+              params.get("company_id") !== companyId) {
+            violations.push(url.pathname);
+            return route.abort();
+          }
+          if (!test.available) return route.fulfill({ status: 403, json: { error: { code: "permission_denied" } } });
+          const base = { companyId, warehouseId: params.get("warehouse_id"), locationId: params.get("location_id"), viewerKey: viewer };
+          const productId = params.get("product_id");
+          if (url.pathname.endsWith(".putaway_fixture_source_choices")) return route.fulfill({ json: {
+            message: { ...base, choices: [{ receiptLineKey: line, productId, sku }] },
+          } });
+          if (url.pathname.endsWith(".putaway_fixture_quantity_preview") &&
+              params.get("source_key") === line && /^[0-9a-f-]{36}$/.test(params.get("review_key") ?? "")) {
+            return route.fulfill({ json: { message: {
+              ...base, productId, receiptLineKey: line, reviewKey: params.get("review_key"), sku, warehouseName: "Synthetic",
+              shelfCode: "A-01", heldQuantity: 2, receiptRemaining: 2, shelfAvailable: 2,
+            } } });
+          }
+          violations.push(url.pathname);
+          return route.abort();
+        });
+        await checkPanel(page, origin, process.env.PUTAWAY_FIXTURE_PANEL_OUT, test);
+        assert.deepEqual(violations, []);
+      } finally { await context.close(); }
+    }
+    console.log("PASS local fixture-panel browser Arabic mobile, English desktop, refused reader and no writes");
+  } finally { await browser.close(); }
+}
+
+if (process.env.PUTAWAY_FIXTURE_PANEL_LOCAL_CHECK === "1") await offlineCheck();
