@@ -1120,7 +1120,8 @@ const movementColumns=computed(()=>[
           :printing-allowed="!expired" :assigned-reference-issuance="ctx.assigned_pick_reference_issuance === true && !expired" @session-changed="noteSession" />
         <Finance v-if="view === 'finance'" :key="companyId+query.toString()" :record="query.get('record')??''" :company-id="companyId"
           :receivables-rehearsal="!expired && ctx.company_id === companyId && ctx.receivables_rehearsal === true"
-          :payables-rehearsal="!expired && ctx.company_id === companyId && ctx.payables_cutoff_rehearsal === true" />
+          :payables-rehearsal="!expired && ctx.company_id === companyId && ctx.payables_cutoff_rehearsal === true"
+          :profitability-order="!expired && ctx.company_id === companyId ? ctx.profitability_rehearsal_order_id : undefined" />
         <Reports :user-login="ctx.user.login" v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
         <Quotes :user-login="ctx.user.login" v-if="view === 'quotes'" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
         <Repairs :user-login="ctx.user.login" v-if="view === 'repairs' && canManageOrders" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" :printing-allowed="!expired" />

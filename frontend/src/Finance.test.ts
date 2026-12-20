@@ -695,3 +695,71 @@ describe("fixture-only supplier payable panel", () => {
     expect(host.textContent).not.toContain("diagnostic not meant for operator");
   });
 });
+
+describe("profitability rehearsal review", () => {
+  const approved = "a0000000-0000-4000-8000-000000000091";
+  const chosen = ref<string>();
+  const company = ref("company-a");
+  const rows = { company_id: "company-a", order_id: approved, currency: "EUR", net_revenue: "40.00",
+    net_cogs: "20.00", gross_profit: "20.00", gross_profit_pct: "50.00", net_carrier_cost: null,
+    contribution_after_freight: null, contribution_pct: null, missing_sources: ["carrier" as const], rehearsal_only: true as const };
+  const element = (name: string) => host.querySelector<HTMLElement>(`[data-test="${name}"]`);
+  let previousLocale: typeof locale.value;
+  beforeEach(() => {
+    previousLocale = locale.value;
+    locale.value = "ar";
+    company.value = "company-a";
+    chosen.value = undefined;
+    host = document.createElement("div");
+    document.body.append(host);
+    vi.spyOn(api, "datevBatches").mockResolvedValue({ batches: [] });
+    app = createApp({ render: () => h(Finance, { companyId: company.value, profitabilityOrder: chosen.value }) });
+  });
+  afterEach(() => { app.unmount(); host.remove(); locale.value = previousLocale; vi.restoreAllMocks(); });
+
+  it("reads only on a deliberate click and distinguishes unknown carrier cost from zero", async () => {
+    const read = vi.spyOn(api, "orderProfitabilityRehearsal").mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce({ ...rows, net_carrier_cost: "14.00", contribution_after_freight: "6.00",
+        contribution_pct: "15.00", missing_sources: [] });
+    app.mount(host);
+    await flush();
+    expect(element("finance-profitability")).toBeNull();
+    chosen.value = approved;
+    await flush();
+    expect(read).not.toHaveBeenCalled();
+    element("profitability-read")!.click();
+    await flush();
+    expect(read).toHaveBeenCalledExactlyOnceWith("company-a", approved);
+    expect(element("profitability-gross_profit")?.textContent).toContain("20.00");
+    expect(element("profitability-net_carrier_cost")?.textContent).toContain("غير مثبت");
+    expect(element("profitability-contribution_after_freight")?.textContent).toContain("غير مثبت");
+    expect(element("profitability-missing")?.textContent).toContain("قيود مصروف الناقل ناقصة");
+    element("profitability-read")!.click();
+    await flush();
+    expect(element("profitability-missing")).toBeNull();
+    expect(element("profitability-net_revenue")?.textContent).toContain("40.00");
+    expect(element("profitability-net_carrier_cost")?.textContent).toContain("14.00");
+    expect(element("profitability-contribution_after_freight")?.textContent).toContain("6.00");
+    expect(element("profitability-contribution_pct")?.textContent).toContain("15.00");
+  });
+
+  it("drops the previous company's delayed response and rejects mismatched scope", async () => {
+    let resolve!: (value: typeof rows) => void;
+    const read = vi.spyOn(api, "orderProfitabilityRehearsal")
+      .mockReturnValueOnce(new Promise((done) => { resolve = done; })).mockResolvedValueOnce(rows);
+    chosen.value = approved;
+    app.mount(host);
+    await flush();
+    element("profitability-read")!.click();
+    company.value = "company-b";
+    await flush();
+    resolve(rows);
+    await flush();
+    expect(element("profitability-gross_profit")).toBeNull();
+    element("profitability-read")!.click();
+    await flush();
+    expect(read.mock.calls).toEqual([["company-a", approved], ["company-b", approved]]);
+    expect(element("profitability-error")).not.toBeNull();
+    expect(element("profitability-gross_profit")).toBeNull();
+  });
+});

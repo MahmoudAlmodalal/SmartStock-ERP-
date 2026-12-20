@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { useDraft } from "./useDraft";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { api, ApiError, type DatevBatch, type ReceivablesRehearsal, type SalesCustomer } from "./api";
+import { api, ApiError, type DatevBatch, type OrderProfitabilityRehearsal, type ReceivablesRehearsal, type SalesCustomer } from "./api";
 import { t } from "./i18n";
 import SupplierPayablesRehearsal from "./SupplierPayablesRehearsal.vue";
 
-const props = defineProps<{ record?:string; companyId: string; receivablesRehearsal?: boolean; payablesRehearsal?: boolean }>();
+const props = defineProps<{ record?:string; companyId: string; receivablesRehearsal?: boolean; payablesRehearsal?: boolean; profitabilityOrder?: string }>();
 const batches = ref<DatevBatch[]>([]);
 const start = ref("");
 const end = ref("");
@@ -22,6 +22,47 @@ const outcomeUnclear = ref(false);
 let attemptedDecision: { batch: string; status: DatevBatch["status"]; reference: string } | undefined;
 let active = true;
 onBeforeUnmount(() => { active = false; });
+const profitSnapshot = ref<OrderProfitabilityRehearsal>();
+const profitLoading = ref(false);
+const profitError = ref<"loadFailed" | "profitabilityRehearsal.unavailable">();
+const profitDenied = ref(false);
+let profitRevision = 0;
+const profitMetrics = ["net_revenue", "net_cogs", "gross_profit", "gross_profit_pct", "net_carrier_cost",
+  "contribution_after_freight", "contribution_pct"] as const;
+
+watch(() => [props.companyId, props.profitabilityOrder], () => {
+  ++profitRevision;
+  profitSnapshot.value = undefined;
+  profitLoading.value = false;
+  profitError.value = undefined;
+  profitDenied.value = false;
+}, { flush: "sync" });
+
+async function loadProfitability() {
+  const company = props.companyId, order = props.profitabilityOrder;
+  if (!active || !order || profitLoading.value || profitDenied.value) return;
+  const revision = ++profitRevision;
+  const current = () => active && revision === profitRevision && props.companyId === company && props.profitabilityOrder === order;
+  profitSnapshot.value = undefined;
+  profitError.value = undefined;
+  profitLoading.value = true;
+  try {
+    const data = await api.orderProfitabilityRehearsal(company, order);
+    if (!current()) return;
+    if (!data || data.company_id !== company || data.order_id !== order || data.rehearsal_only !== true) {
+      profitError.value = "profitabilityRehearsal.unavailable";
+      return;
+    }
+    profitSnapshot.value = data;
+  } catch (reason) {
+    if (!current()) return;
+    profitDenied.value = reason instanceof ApiError && [401, 403, 404].includes(reason.status);
+    profitError.value = profitDenied.value ? "profitabilityRehearsal.unavailable" : "loadFailed";
+  } finally {
+    if (current()) profitLoading.value = false;
+  }
+}
+
 const rehearsalCustomers = ref<Pick<SalesCustomer, "customer_id" | "display_name">[]>([]);
 const rehearsalSearch = ref("");
 const rehearsalAppliedSearch = ref("");
@@ -269,6 +310,32 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
 <template>
   <section class="space-y-4" data-test="finance">
     <h2 class="text-xl font-semibold">{{ t("datevTitle") }}</h2>
+    <div v-if="props.profitabilityOrder" class="panel space-y-3" data-test="finance-profitability">
+      <h3 class="font-semibold">{{ t("profitabilityRehearsal.title") }}</h3>
+      <p>{{ t("profitabilityRehearsal.readOnly") }}</p>
+      <button type="button" class="action" data-test="profitability-read"
+        :disabled="profitLoading || profitDenied" @click="loadProfitability">{{ t("profitabilityRehearsal.read") }}</button>
+      <p v-if="profitLoading" role="status">{{ t("loading") }}</p>
+      <p v-if="profitError" role="alert" data-test="profitability-error">{{ t(profitError) }}</p>
+      <template v-if="profitSnapshot">
+        <p v-if="profitSnapshot.missing_sources.length" role="status" data-test="profitability-missing">
+          {{ t("profitabilityRehearsal.incomplete") }}
+          <span v-for="source in profitSnapshot.missing_sources" :key="source" class="block">
+            {{ t("profitabilityRehearsal.source_" + source) }}
+          </span>
+        </p>
+        <dl class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div v-for="metric in profitMetrics" :key="metric">
+            <dt>{{ t("profitabilityRehearsal." + metric) }}</dt>
+            <dd :data-test="'profitability-' + metric">
+              <bdi v-if="profitSnapshot[metric] !== null">{{ profitSnapshot[metric] }}
+                {{ metric.endsWith("_pct") ? "%" : profitSnapshot.currency }}</bdi>
+              <span v-else>{{ t("profitabilityRehearsal.notVerified") }}</span>
+            </dd>
+          </div>
+        </dl>
+      </template>
+    </div>
     <SupplierPayablesRehearsal v-if="props.payablesRehearsal === true" :key="props.companyId" :company-id="props.companyId" />
     <div v-if="props.receivablesRehearsal === true" class="panel space-y-3" data-test="finance-rehearsal">
       <h3 class="font-semibold">{{ t("receivablesRehearsal.title") }}</h3>

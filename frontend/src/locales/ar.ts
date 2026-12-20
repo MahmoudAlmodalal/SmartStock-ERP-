@@ -1,6 +1,24 @@
 import type en from "./en";
 
 const ar: typeof en = {
+  profitabilityRehearsal: {
+    title: "معاينة ربحية الطلب",
+    readOnly: "نتيجة للقراءة فقط للطلب التجريبي المعتمد. ما بنرحّل أي قيد.",
+    read: "اقرأ ربحية الطلب",
+    incomplete: "بعض المبالغ لسه مش مثبتة.",
+    source_revenue: "قيود الإيراد ناقصة.",
+    source_cost: "قيود تكلفة البضاعة ناقصة.",
+    source_carrier: "قيود مصروف الناقل ناقصة.",
+    notVerified: "غير مثبت",
+    net_revenue: "صافي الإيراد",
+    net_cogs: "صافي تكلفة البضاعة",
+    gross_profit: "الربح الإجمالي",
+    gross_profit_pct: "هامش الربح الإجمالي",
+    net_carrier_cost: "صافي مصروف الناقل",
+    contribution_after_freight: "الربح بعد الشحن",
+    contribution_pct: "هامش الربح بعد الشحن",
+    unavailable: "ما في نتيجة مثبتة لهالطلب.",
+  },
   payablesRehearsal: {
     title: "معاينة ذمم المورّدين",
     readOnly: "رصيد المورّد للقراءة فقط في موقع الاختبار. لا تُرحّل أي دفعة.",

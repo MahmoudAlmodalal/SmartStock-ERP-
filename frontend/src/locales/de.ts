@@ -1,6 +1,24 @@
 import type en from "./en";
 
 const de: typeof en = {
+  profitabilityRehearsal: {
+    title: "Testansicht zur Auftragsrentabilität",
+    readOnly: "Schreibgeschütztes Ergebnis für den freigegebenen Testauftrag. Es wird nichts gebucht.",
+    read: "Marge des Testauftrags lesen",
+    incomplete: "Einige Beträge sind noch nicht nachgewiesen.",
+    source_revenue: "Umsatzerlöse sind nicht vollständig belegt.",
+    source_cost: "Warenkosten sind nicht vollständig belegt.",
+    source_carrier: "Frachtkosten sind nicht vollständig belegt.",
+    notVerified: "Nicht nachgewiesen",
+    net_revenue: "Nettoumsatz",
+    net_cogs: "Nettowarenkosten",
+    gross_profit: "Bruttogewinn",
+    gross_profit_pct: "Bruttomarge",
+    net_carrier_cost: "Nettofrachtkosten",
+    contribution_after_freight: "Gewinn nach Frachtkosten",
+    contribution_pct: "Marge nach Frachtkosten",
+    unavailable: "Für diesen Auftrag liegt kein nachgewiesenes Ergebnis vor.",
+  },
   payablesRehearsal: {
     title: "Testansicht für Verbindlichkeiten",
     readOnly: "Schreibgeschützte Lieferantensalden auf dieser Testseite. Es wird keine Zahlung gebucht.",

@@ -5026,6 +5026,64 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
 }
 
+// Test-site finance reviewer sees only the approved synthetic order and verified values on Arabic mobile.
+{
+  const finance = await open("admin", "ar");
+  const company = "a0000000-0000-4000-8000-000000000001";
+  const order = "a0000000-0000-4000-8000-000000000091";
+  let reads = 0, mutations = 0;
+  try {
+    await finance.setViewportSize({ width: 375, height: 860 });
+    await finance.locator('[data-test="nav-more"]').click();
+    await finance.locator('[data-test="nav-finance"]').click();
+    await finance.locator('[data-test="finance"]').waitFor();
+    const panel = finance.locator('[data-test="finance-profitability"]');
+    assert.equal(await panel.count(), 0);
+    await finance.route(url => url.pathname.endsWith(".context"), async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      if (data.message?.company_id === company) data.message.profitability_rehearsal_order_id = order;
+      await route.fulfill({ response, json: data });
+    });
+    await finance.route(url => url.pathname.endsWith(".order_profitability_rehearsal"), route => {
+      const request = route.request();
+      const query = new URL(request.url()).searchParams;
+      assert.equal(request.method(), "GET");
+      assert.deepEqual([...query], [["company_id", company], ["order_id", order]]);
+      reads++;
+      const carrierVerified = reads === 2;
+      return route.fulfill({ json: { message: {
+        company_id: company, order_id: order, currency: "EUR", net_revenue: "40.00", net_cogs: "20.00",
+        gross_profit: "20.00", gross_profit_pct: "50.00", net_carrier_cost: carrierVerified ? "14.00" : null,
+        contribution_after_freight: carrierVerified ? "6.00" : null, contribution_pct: carrierVerified ? "15.00" : null,
+        missing_sources: carrierVerified ? [] : ["carrier"], rehearsal_only: true,
+      } } });
+    });
+    finance.on("request", request => {
+      if (request.method() !== "GET" && new URL(request.url()).pathname.includes(".order_profitability_rehearsal")) mutations++;
+    });
+    await finance.reload();
+    await panel.waitFor();
+    assert.equal(reads, 0);
+    const button = panel.locator('[data-test="profitability-read"]');
+    const contribution = panel.locator('[data-test="profitability-contribution_after_freight"]');
+    await button.click();
+    await contribution.getByText("غير مثبت", { exact: true }).waitFor();
+    assert.match(await panel.locator('[data-test="profitability-missing"]').innerText(), /مصروف الناقل/);
+    assert.match(await panel.locator('[data-test="profitability-gross_profit"]').innerText(), /20[.]00/);
+    await button.click();
+    await contribution.locator("bdi").waitFor();
+    assert.match(await contribution.innerText(), /6[.]00 EUR/);
+    assert.match(await panel.locator('[data-test="profitability-contribution_pct"]').innerText(), /15[.]00 %/);
+    const fits = await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
+      document.documentElement.scrollWidth <= window.innerWidth + 1);
+    check("Arabic mobile profitability preview reads only on request and distinguishes unknown expenses from verified contribution",
+      fits && reads === 2 && mutations === 0 && await finance.locator("html").getAttribute("dir") === "rtl");
+  } finally {
+    await finance.context().close();
+  }
+}
+
 // A large set of stored review rows is independently pageable.
 {
   const admin = await open("admin");

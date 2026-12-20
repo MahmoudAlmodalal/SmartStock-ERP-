@@ -1,4 +1,22 @@
 export default {
+  profitabilityRehearsal: {
+    title: "Order profitability rehearsal",
+    readOnly: "Read-only result for the approved test order. No accounting entry is posted.",
+    read: "Read approved order margin",
+    incomplete: "Some amounts are not verified yet.",
+    source_revenue: "Revenue evidence is incomplete.",
+    source_cost: "Goods cost evidence is incomplete.",
+    source_carrier: "Carrier expense evidence is incomplete.",
+    notVerified: "Not verified",
+    net_revenue: "Net revenue",
+    net_cogs: "Net goods cost",
+    gross_profit: "Gross profit",
+    gross_profit_pct: "Gross margin",
+    net_carrier_cost: "Net carrier expense",
+    contribution_after_freight: "Profit after shipping",
+    contribution_pct: "Margin after shipping",
+    unavailable: "No verified result is available for this order.",
+  },
   payablesRehearsal: {
     title: "Supplier payables rehearsal",
     readOnly: "Read-only supplier balance on this test site. No payment is posted.",
