@@ -5,6 +5,8 @@ import { chromium } from "playwright-core";
 const host = "fixture-putaway-preview-ci-a.smartstock.localhost";
 const harnessPath = "/__smartstock_fixture__/putaway-preview";
 const line = "49d5763c-4c48-428e-ac84-b0e319e55d80";
+const firstShelf = "a0000000-0000-4000-8003-000000000001";
+const secondShelf = "a0000000-0000-4000-8003-000000000002";
 const build = (dir) => readFileSync(`${dir}/putaway-fixture-panel.js`, "utf8");
 
 export async function checkPanel(page, origin, bundleDir, { actor, language, available }) {
@@ -57,6 +59,25 @@ export async function checkPanel(page, origin, bundleDir, { actor, language, ava
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.match(await byTest("putaway-after-held").innerText(), /^(0|٠)$/);
   assert.match(await byTest("putaway-after-shelf").innerText(), /^(4|٤)$/);
+  const destination = byTest("putaway-fixture-shelf");
+  assert.equal(await destination.inputValue(), firstShelf);
+  await destination.selectOption(secondShelf);
+  await picker.waitFor({ state: "hidden" });
+  assert.equal(await byTest("putaway-panel").count(), 0);
+  assert.equal(await byTest("putaway-projection").count(), 0);
+  await byTest("putaway-source-refresh").click();
+  await picker.waitFor();
+  assert.equal(await picker.inputValue(), "");
+  await picker.selectOption(line);
+  await byTest("putaway-refresh").click();
+  await byTest("putaway-held").waitFor();
+  assert.equal(await byTest("putaway-shelf-code").innerText(), "B-03");
+  assert.match(await byTest("putaway-shelf").innerText(), /^(0|٠)$/);
+  assert.match(await byTest("putaway-receipt-remaining").innerText(), two);
+  assert.equal(await byTest("putaway-preview-quantity").inputValue(), "");
+  await byTest("putaway-preview-quantity").fill(language === "ar" ? "٢" : "2");
+  await byTest("putaway-projection").waitFor();
+  assert.match(await byTest("putaway-after-shelf").innerText(), two);
   await picker.selectOption("");
   assert.equal(await byTest("putaway-panel").count(), 0);
   assert.equal(await byTest("putaway-projection").count(), 0);
@@ -81,7 +102,7 @@ async function offlineCheck() {
           const url = new URL(route.request().url());
           const params = url.searchParams;
           if (url.origin !== origin || route.request().method() !== "GET" || !url.pathname.startsWith("/api/method/smartstock.api.v1.") ||
-              params.get("company_id") !== companyId) {
+              params.get("company_id") !== companyId || ![firstShelf, secondShelf].includes(params.get("location_id"))) {
             violations.push(url.pathname);
             return route.abort();
           }
@@ -95,7 +116,8 @@ async function offlineCheck() {
               params.get("source_key") === line && /^[0-9a-f-]{36}$/.test(params.get("review_key") ?? "")) {
             return route.fulfill({ json: { message: {
               ...base, productId, receiptLineKey: line, reviewKey: params.get("review_key"), sku, warehouseName: "Synthetic",
-              shelfCode: "A-01", heldQuantity: 2, receiptRemaining: 2, shelfAvailable: 2,
+              shelfCode: base.locationId === firstShelf ? "A-01" : "B-03", heldQuantity: 2, receiptRemaining: 2,
+              shelfAvailable: base.locationId === firstShelf ? 2 : 0,
             } } });
           }
           violations.push(url.pathname);
@@ -105,7 +127,7 @@ async function offlineCheck() {
         assert.deepEqual(violations, []);
       } finally { await context.close(); }
     }
-    console.log("PASS local fixture-panel browser Arabic mobile, English desktop, refused reader and no writes");
+    console.log("PASS local fixture-panel browser Arabic mobile and English desktop reset projection between two shelves, refused reader and no writes");
   } finally { await browser.close(); }
 }
 

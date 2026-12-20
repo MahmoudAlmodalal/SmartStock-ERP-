@@ -139,7 +139,7 @@ export async function probe() {
       if (panelDir) await checkPanel(page, home.origin, panelDir, { actor: "viewer", language: "en", available: false });
     });
     console.log("PASS put-away HTTPS fixture: exact receipt line and counts, assigned receiver only, no business writes");
-    if (panelDir) console.log("PASS fixture-only put-away panel: Arabic mobile projection, English disabled and viewer refusal");
+    if (panelDir) console.log("PASS fixture-only put-away panel: Arabic mobile clears the old projection on shelf change, English disabled and viewer refusal");
   } finally { await browser.close(); }
 }
 
