@@ -1300,7 +1300,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 2, before[3]))
         self.assertEqual((balance(hold), balance(quarantine), balance(shelf)), (1, 1, shelf_before + 1))
 
-    def test_unreadable_ssd_stays_physical_exception_not_posted_stock_or_supplier_shortage(self):
+    def test_unreadable_ssd_and_other_order_never_reduce_the_wrong_shortage(self):
         import re
         from uuid import uuid4
 
@@ -1383,7 +1383,7 @@ class TestSupplierInvoice(IntegrationTestCase):
             return frappe.db.get_value("Purchase Order Item", {"name": po.items[0].name, "parent": po.name},
                                        "received_qty")
 
-        def native_receipt(identified):
+        def native_receipt(identified, purchase_order=po):
             # Test-only fixture action, not a new tracked purchase receipt API
             # or a workflow that grants permission to clear an exception.
             tracking = _tracking_fields(item, {"quantity": str(len(identified)), "serial_numbers": identified})
@@ -1393,7 +1393,8 @@ class TestSupplierInvoice(IntegrationTestCase):
                     "currency": currency, "conversion_rate": 1, "items": [
                         {"item_code": item, "qty": len(identified), "received_qty": len(identified), "rate": 10,
                          "warehouse": hold, "uom": unit, "stock_uom": unit, "conversion_factor": 1,
-                         "purchase_order": po.name, "purchase_order_item": po.items[0].name, **tracking},
+                         "purchase_order": purchase_order.name,
+                         "purchase_order_item": purchase_order.items[0].name, **tracking},
                     ],
                 })
                 pr.flags.ignore_permissions = True
@@ -1453,6 +1454,37 @@ class TestSupplierInvoice(IntegrationTestCase):
             )
         with self.assertRaises(IdentityReviewRequired):
             read_posted_native_order_serials(scope, "Unrelated synthetic supplier")
+
+        # Same SKU, supplier and incoming location, different purchase order:
+        # an item-wide serial count would silently take stock from this order.
+        with _as_erpnext():
+            other_po = frappe.get_doc({
+                "doctype": "Purchase Order", "company": company, "supplier": supplier, "currency": currency,
+                "conversion_rate": 1, "schedule_date": day, "items": [
+                    {"item_code": item, "qty": 1, "rate": 10, "warehouse": hold,
+                     "schedule_date": day, "uom": unit, "stock_uom": unit, "conversion_factor": 1},
+                ],
+            })
+            other_po.flags.ignore_permissions = True
+            other_po.insert()
+            other_po.submit()
+        other_serial = f"SSD-{nonce}-OTHER"
+        third = native_receipt([other_serial], other_po)
+        other_scope = TrackedPurchaseOrderLine(COMPANY_A, WAREHOUSE_A1, hold, other_po.name,
+                                              other_po.items[0].name, product)
+        self.assertEqual(read_posted_native_order_serials(other_scope, supplier), (1, (other_serial,)))
+        expected_order, posted_here = read_posted_native_order_serials(scope, supplier)
+        self.assertEqual(expected_order, ordered)
+        self.assertCountEqual(posted_here, verified_after)
+        self.assertEqual(review_serial_receiving_counts(expected_order, physical, verified_after, posted_here),
+                         SerialReceivingCounts(2, 2, 0, 0))
+        self.assertCountEqual([card.name for card in cards()], (*verified_after, other_serial))
+        self.assertTrue(frappe.db.exists("Stock Ledger Entry", {"company": company, "item_code": item,
+                                                               "voucher_type": "Purchase Receipt", "voucher_no": third[0],
+                                                               "voucher_detail_no": third[1], "warehouse": hold,
+                                                               "actual_qty": 1, "is_cancelled": 0}))
+        self.assertEqual(documents(), (before[0] + 3, before[1], before[2]))
+        self.assertEqual(_allocate(item, 9, shelves, {}), ([], 9))
 
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
         import re
