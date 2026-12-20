@@ -79,12 +79,13 @@ export async function probe() {
       const endpoint = "tracked_receiving_counts_fixture";
       const first = { company_id, warehouse_id, review_key: "dcc02175-19db-40d7-b9e3-230b0d77676c" };
       const second = { ...first, review_key: "b615fbf4-44ae-403a-a894-bf74efc87ee2" };
-      await withSession(employee, async read => {
+      await withSession(employee, async (read, page) => {
         const outcome = await read(endpoint, first);
         if (mode === "tracked-off") {
           expectedStatus(outcome, 403, "tracked counts disabled before explicit opt-in");
           assert.equal(outcome.error, "permission_denied");
           assert(outcome.data == null, "Disabled tracked reading returned data.");
+          if (panelDir) await checkPanel(page, home.origin, panelDir, { actor: "receiver", language: "en", available: false, counts: true });
           return;
         }
         expectedStatus(outcome, 200, "assigned receiver tracked counts");
@@ -100,14 +101,17 @@ export async function probe() {
         const unassigned = await read(endpoint, { ...first, warehouse_id: "a0000000-0000-4000-8001-000000000002" });
         expectedStatus(unassigned, 403, "unassigned warehouse cannot read tracked counts");
         assert(unassigned.data == null, "An unassigned warehouse returned data.");
+        if (panelDir) await checkPanel(page, home.origin, panelDir, { actor: "receiver", language: "ar", available: true, counts: true });
       });
       if (mode === "tracked-on") {
-        await withSession(viewer, async read => {
+        await withSession(viewer, async (read, page) => {
           const denied = await read(endpoint, first);
           expectedStatus(denied, 403, "viewer cannot read tracked counts");
           assert(denied.data == null, "A viewer received tracked counts.");
+          if (panelDir) await checkPanel(page, home.origin, panelDir, { actor: "viewer", language: "en", available: false, counts: true });
         });
         console.log("PASS tracked receiving HTTPS fixture: two separate orders, counts only, assigned receiver only");
+        if (panelDir) console.log("PASS tracked receiving HTTPS panel: Arabic phone, separate orders and English access refusal");
       } else {
         console.log("PASS tracked receiving HTTPS fixture is off before explicit opt-in");
       }

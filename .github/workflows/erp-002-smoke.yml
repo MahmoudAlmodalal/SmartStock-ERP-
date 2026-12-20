@@ -389,7 +389,14 @@ jobs:
       - name: Verify tracked receiving counts through synthetic authenticated HTTPS
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[tracked-counts-https-ci]') }}
         timeout-minutes: 8
+        env:
+          TRACKED_COUNTS_PANEL_REQUESTED: ${{ contains(github.event.head_commit.message, '[tracked-counts-panel-ci]') }}
         run: |
+          if [ "$TRACKED_COUNTS_PANEL_REQUESTED" = true ]; then
+            export PUTAWAY_FIXTURE_PANEL_OUT="$RUNNER_TEMP/putaway-fixture-panel"
+            (cd frontend && npx --no-install vue-tsc --noEmit -p tsconfig.putaway-fixture-panel.json)
+            (cd frontend && npx --no-install vite build --config vite.putaway-fixture-panel.config.ts)
+          fi
           run=putaway-preview-ci
           export PUTAWAY_FIXTURE_SITE="fixture-${run}-a.smartstock.localhost"
           export PUTAWAY_FIXTURE_PASSWORD_FILE="$PWD/runtime/.local/tenant-fixtures/$run/password"

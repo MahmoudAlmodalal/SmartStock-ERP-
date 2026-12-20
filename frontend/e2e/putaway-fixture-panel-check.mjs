@@ -11,7 +11,7 @@ const firstShelf = "a0000000-0000-4000-8003-000000000001";
 const secondShelf = "a0000000-0000-4000-8003-000000000002";
 const build = (dir) => readFileSync(`${dir}/putaway-fixture-panel.js`, "utf8");
 
-export async function checkPanel(page, origin, bundleDir, { actor, language, available, tracked = false }) {
+export async function checkPanel(page, origin, bundleDir, { actor, language, available, tracked = false, counts = false }) {
   const home = new URL(harnessPath, origin);
   if (home.protocol !== "https:" || home.hostname !== host || !["receiver", "viewer"].includes(actor) ||
       !["ar", "en"].includes(language)) throw new Error("Dedicated fixture panel required.");
@@ -31,9 +31,34 @@ export async function checkPanel(page, origin, bundleDir, { actor, language, ava
         @media(min-width:640px){dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
       </style>
       <div id="putaway-fixture-panel"></div><script src="${harnessPath}.js"></script>` }));
-  home.search = new URLSearchParams({ actor, language, product: tracked ? "tracked" : "ordinary" });
+  home.search = new URLSearchParams({ actor, language, product: counts ? "tracked-counts" : tracked ? "tracked" : "ordinary" });
   await page.goto(home.href);
   const byTest = key => page.locator(`[data-test="${key}"]`);
+  if (counts) {
+    assert.equal(await page.locator("html").getAttribute("dir"), language === "ar" ? "rtl" : "ltr");
+    assert.equal(await byTest("tracked-fixture-counts").count(), 0);
+    await byTest("tracked-fixture-load").click();
+    if (!available) {
+      await byTest("tracked-fixture-unavailable").waitFor();
+      assert.equal(await byTest("tracked-fixture-counts").count(), 0);
+      return;
+    }
+    await byTest("tracked-fixture-counts").waitFor();
+    assert.match(await byTest("tracked-fixture-remaining_on_order").innerText(), /^(3|٣)$/);
+    assert.match(await byTest("tracked-fixture-physically_missing").innerText(), /^(2|٢)$/);
+    assert.match(await byTest("tracked-fixture-unidentified_on_hold").innerText(), /^(1|١)$/);
+    assert.match(await byTest("tracked-fixture-identified_unposted").innerText(), /^(0|٠)$/);
+    await byTest("tracked-fixture-order").selectOption("second");
+    await byTest("tracked-fixture-counts").waitFor({ state: "detached" });
+    await byTest("tracked-fixture-load").click();
+    await byTest("tracked-fixture-counts").waitFor();
+    for (const key of ["remaining_on_order", "physically_missing", "unidentified_on_hold", "identified_unposted"]) {
+      assert.match(await byTest(`tracked-fixture-${key}`).innerText(), /^(0|٠)$/);
+    }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(await page.locator('form, button[type="submit"]').count(), 0);
+    return;
+  }
   await byTest("putaway-source-refresh").click();
   assert.equal(await page.locator("html").getAttribute("dir"), language === "ar" ? "rtl" : "ltr");
   assert.equal(await page.locator("html").getAttribute("lang"), language);
@@ -103,7 +128,9 @@ async function offlineCheck() {
     for (const test of [{ actor: "receiver", language: "ar", available: true },
                         { actor: "receiver", language: "en", available: true },
                         { actor: "viewer", language: "en", available: false, tracked: true },
-                        { actor: "receiver", language: "ar", available: true, tracked: true }]) {
+                        { actor: "receiver", language: "ar", available: true, tracked: true },
+                        { actor: "receiver", language: "ar", available: true, counts: true },
+                        { actor: "viewer", language: "en", available: false, counts: true }]) {
       const context = await browser.newContext({ serviceWorkers: "block",
         viewport: test.language === "ar" ? { width: 390, height: 844 } : { width: 1280, height: 800 } });
       context.setDefaultTimeout(5000);
@@ -113,6 +140,16 @@ async function offlineCheck() {
         await page.route("**/*", route => {
           const url = new URL(route.request().url());
           const params = url.searchParams;
+          if (test.counts && url.origin === origin && route.request().method() === "GET" &&
+              url.pathname.endsWith(".tracked_receiving_counts_fixture") && params.get("company_id") === companyId &&
+              params.get("warehouse_id") === "a0000000-0000-4000-8001-000000000001" && params.size === 3) {
+            if (!test.available) return route.fulfill({ status: 403, json: { error: { code: "permission_denied" } } });
+            const key = params.get("review_key");
+            const first = key === "dcc02175-19db-40d7-b9e3-230b0d77676c";
+            if (!first && key !== "b615fbf4-44ae-403a-a894-bf74efc87ee2") throw new Error("Unexpected review key.");
+            return route.fulfill({ json: { message: { remaining_on_order: first ? 3 : 0, physically_missing: first ? 2 : 0,
+              unidentified_on_hold: first ? 1 : 0, identified_unposted: 0 } } });
+          }
           if (url.origin !== origin || route.request().method() !== "GET" || !url.pathname.startsWith("/api/method/smartstock.api.v1.") ||
               params.get("company_id") !== companyId || params.get("product_id") !== (test.tracked ? trackedProduct : ordinaryProduct) ||
               ![firstShelf, secondShelf].includes(params.get("location_id"))) {
