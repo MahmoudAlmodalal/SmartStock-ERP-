@@ -88,3 +88,28 @@ def reviewed_quantity(scope: ReceiptLine, evidence: ReceiptIdentityEvidence, sca
     if any(units > source.get(key, 0) for key, units in observed.items()):
         raise IdentityReviewRequired()
     return sum(observed.values())
+
+
+def reviewed_held_serial_quantity(
+    scope: ReceiptLine,
+    receipt: ReceiptIdentityEvidence,
+    on_hold: ReceiptIdentityEvidence,
+    scans: tuple[Identity, ...],
+) -> int:
+    """Require today's verified held serials as well as the original receipt.
+
+    The caller must verify current hold location and active native serial state.
+    Lot-only stock is intentionally excluded: a pooled lot balance does not say
+    which receipt's units remain. This check is read-only and does not reserve,
+    lock, authorize or commit a movement.
+    """
+    count = reviewed_quantity(scope, receipt, scans)
+    if receipt.mode not in ("serial", "serial_batch") or type(on_hold) is not ReceiptIdentityEvidence:
+        raise IdentityReviewRequired()
+    if on_hold.mode != receipt.mode:
+        raise IdentityReviewRequired()
+    # Check that every held serial in the supplied manifest belongs to this
+    # receipt, not only the subset the operator happened to scan.
+    reviewed_quantity(scope, receipt, on_hold.rows)
+    reviewed_quantity(scope, on_hold, scans)
+    return count

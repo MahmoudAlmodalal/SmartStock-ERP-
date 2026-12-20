@@ -2,7 +2,7 @@ from dataclasses import replace
 import unittest
 
 from smartstock.tracked_putaway_match import (
-    Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine, reviewed_quantity,
+    Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine, reviewed_held_serial_quantity, reviewed_quantity,
 )
 
 
@@ -54,3 +54,23 @@ class TestTrackedPutawayMatch(unittest.TestCase):
         self.assertEqual(reviewed_quantity(self.scope, manifest, (serial,)), 1)
         with self.assertRaises(IdentityReviewRequired):
             reviewed_quantity(self.scope, manifest, (replace(serial, lot="lot-a"),))
+
+    def test_original_receipt_scan_requires_the_same_serial_to_still_be_on_hold(self):
+        held = replace(self.evidence, rows=(self.second,))
+        self.assertEqual(reviewed_quantity(self.scope, self.evidence, (self.first,)), 1)
+        self.assertEqual(reviewed_held_serial_quantity(self.scope, self.evidence, held, (self.second,)), 1)
+        for scans in ((self.first,), (self.first, self.second)):
+            with self.subTest(scans=scans), self.assertRaises(IdentityReviewRequired):
+                reviewed_held_serial_quantity(self.scope, self.evidence, held, scans)
+
+    def test_held_manifest_cannot_substitute_another_receipt_scope_or_an_unrelated_serial(self):
+        for manifest in (replace(self.evidence, scope=replace(self.scope, line="line-b")),
+                         replace(self.evidence, rows=(self.second, Identity("serial-3", "lot-b", 1))),
+                         replace(self.evidence, rows=()), replace(self.evidence, mode="serial")):
+            with self.subTest(manifest=manifest), self.assertRaises(IdentityReviewRequired):
+                reviewed_held_serial_quantity(self.scope, self.evidence, manifest, (self.second,))
+
+    def test_pooled_lot_balance_does_not_establish_a_receipts_remaining_units(self):
+        lot = ReceiptIdentityEvidence(self.scope, "batch", (Identity(None, "lot-a", 3),))
+        with self.assertRaises(IdentityReviewRequired):
+            reviewed_held_serial_quantity(self.scope, lot, lot, (Identity(None, "lot-a", 1),))

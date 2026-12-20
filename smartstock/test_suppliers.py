@@ -1064,7 +1064,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.receipt_rules import batch_name
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.tracked_putaway_match import (
-            Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine, reviewed_quantity,
+            Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine, reviewed_held_serial_quantity, reviewed_quantity,
         )
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
@@ -1138,6 +1138,7 @@ class TestSupplierInvoice(IntegrationTestCase):
                               [("Purchase Receipt", receipt, line, hold, len(identities))
                                for (receipt, line), identities in zip(receipts, manifest, strict=True)])
         movements = {row.voucher_detail_no: row for row in ledger}
+        original_evidence = []
         for index, (receipt, line) in enumerate(receipts):
             bundle = movements[line].serial_and_batch_bundle
             self.assertTrue(bundle)
@@ -1164,6 +1165,7 @@ class TestSupplierInvoice(IntegrationTestCase):
             identities = ReceiptIdentityEvidence(scope, "serial_batch", tuple(
                 Identity(native.serial_no, native.batch_no.removeprefix(batch_name(item, "")), 1) for native in linked
             ))
+            original_evidence.append(identities)
             self.assertEqual(reviewed_quantity(scope, identities, expected), len(expected))
             self.assertEqual(reviewed_quantity(scope, identities, expected[:1]), 1)
             with self.assertRaises(IdentityReviewRequired):
@@ -1224,6 +1226,16 @@ class TestSupplierInvoice(IntegrationTestCase):
                                                                       "serial_and_batch_bundle": movements[child].serial_and_batch_bundle}))
         self.assertEqual((balance(hold), balance(shelf)), (2, shelf_before + 1))
         self.assertEqual(_allocate(item, 3, shelves, {}), ([(shelf, 1)], 2))
+        for evidence, remaining in zip(original_evidence, (same_receipt, other_receipt), strict=True):
+            held_rows = tuple(part for part in evidence.rows if frappe.db.exists("Serial No", {
+                "name": part.serial, "company": company, "item_code": item, "warehouse": hold,
+                "status": "Active", "batch_no": batch_name(item, part.lot),
+            }))
+            self.assertEqual(held_rows, (remaining,))
+            held = ReceiptIdentityEvidence(evidence.scope, evidence.mode, held_rows)
+            self.assertEqual(reviewed_held_serial_quantity(evidence.scope, evidence, held, (remaining,)), 1)
+            with self.assertRaises(IdentityReviewRequired):
+                reviewed_held_serial_quantity(evidence.scope, evidence, held, (selected,))
         self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 1, before[3]))
 
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
