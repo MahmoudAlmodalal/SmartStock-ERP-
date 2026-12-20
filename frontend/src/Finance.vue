@@ -61,6 +61,33 @@ onBeforeUnmount(() => {
   window.removeEventListener("pagehide", discardProfitability);
 });
 
+const decimalText = /^-?\d+(?:\.\d+)?$/;
+const profitSources = ["revenue", "cost", "carrier"] as const;
+
+function isProfitabilitySnapshot(value: unknown, company: string, order: string): value is OrderProfitabilityRehearsal {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const snapshot = value as Record<string, unknown>;
+  if (snapshot.company_id !== company || snapshot.order_id !== order || snapshot.rehearsal_only !== true ||
+      typeof snapshot.currency !== "string" || snapshot.currency.length !== 3 || !/^[A-Z]{3}$/.test(snapshot.currency)) return false;
+  if (!profitMetrics.every(metric => {
+    const amount = snapshot[metric];
+    return amount === null || (typeof amount === "string" && amount.length <= 96 && amount.trim() === amount && decimalText.test(amount));
+  })) return false;
+
+  const missing = snapshot.missing_sources;
+  if (!Array.isArray(missing) || new Set(missing).size !== missing.length ||
+      !missing.every(source => profitSources.some(known => known === source))) return false;
+  for (const [source, metric] of [["revenue", "net_revenue"], ["cost", "net_cogs"], ["carrier", "net_carrier_cost"]] as const) {
+    if (missing.includes(source) !== (snapshot[metric] === null)) return false;
+  }
+  // Percentages can be null even when inputs are verified (for example, zero revenue).
+  const grossInputsMissing = missing.includes("revenue") || missing.includes("cost");
+  if ((snapshot.gross_profit === null) !== grossInputsMissing) return false;
+  if ((snapshot.contribution_after_freight === null) !== (missing.length > 0)) return false;
+  if (snapshot.gross_profit_pct !== null && snapshot.gross_profit === null) return false;
+  return snapshot.contribution_pct === null || snapshot.contribution_after_freight !== null;
+}
+
 async function loadProfitability() {
   const company = props.companyId, order = props.profitabilityOrder;
   if (!active || !order || profitLoading.value || profitDenied.value || document.visibilityState === "hidden") return;
@@ -73,7 +100,7 @@ async function loadProfitability() {
   try {
     const data = await api.orderProfitabilityRehearsal(company, order);
     if (!current()) return;
-    if (!data || data.company_id !== company || data.order_id !== order || data.rehearsal_only !== true) {
+    if (!isProfitabilitySnapshot(data, company, order)) {
       profitError.value = "profitabilityRehearsal.unavailable";
       return;
     }

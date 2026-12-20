@@ -780,6 +780,41 @@ describe("profitability rehearsal review", () => {
     expect(element("profitability-cleared")).toBeNull();
   });
 
+  it("rejects incomplete or contradictory responses and restores valid zero and negative results on request", async () => {
+    const incomplete = { ...rows, missing_sources: undefined };
+    const blankAmount = { ...rows, net_revenue: "" };
+    const number = { ...rows, gross_profit_pct: 50 };
+    const falseZero = { ...rows, net_carrier_cost: "0.00" };
+    const falseContribution = { ...rows, contribution_after_freight: "5.00" };
+    const unexpectedSource = { ...rows, missing_sources: ["shipping-diagnostic"] };
+    const currency = { ...rows, currency: "EUR\n" };
+    const danglingDecimal = { ...rows, gross_profit: "20.00\n" };
+    const missingAggregate = { ...rows, gross_profit: null, gross_profit_pct: null };
+    const read = vi.spyOn(api, "orderProfitabilityRehearsal");
+    for (const malformed of [incomplete, blankAmount, number, falseZero, falseContribution, unexpectedSource, currency, danglingDecimal, missingAggregate]) {
+      read.mockResolvedValueOnce(malformed as unknown as Awaited<ReturnType<typeof api.orderProfitabilityRehearsal>>);
+    }
+    read.mockResolvedValueOnce({ ...rows, net_cogs: "40.00", gross_profit: "0.00", gross_profit_pct: "0.00",
+      net_carrier_cost: "14.00", contribution_after_freight: "-14.00", contribution_pct: "-35.00", missing_sources: [] });
+    chosen.value = approved;
+    app.mount(host);
+    await flush();
+
+    for (let attempt = 0; attempt < 9; attempt++) {
+      element("profitability-read")!.click();
+      await flush();
+      expect(element("profitability-error")).not.toBeNull();
+      expect(element("profitability-gross_profit")).toBeNull();
+      expect(element("profitability-contribution_after_freight")).toBeNull();
+    }
+    element("profitability-read")!.click();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(10);
+    expect(element("profitability-error")).toBeNull();
+    expect(element("profitability-gross_profit")?.textContent).toContain("0.00");
+    expect(element("profitability-contribution_after_freight")?.textContent).toContain("-14.00");
+  });
+
   it("drops the previous company's delayed response and rejects mismatched scope", async () => {
     let resolve!: (value: typeof rows) => void;
     const read = vi.spyOn(api, "orderProfitabilityRehearsal")

@@ -5051,11 +5051,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       assert.equal(request.method(), "GET");
       assert.deepEqual([...query], [["company_id", company], ["order_id", order]]);
       reads++;
-      const carrierVerified = reads === 2;
+      const carrierVerified = reads >= 2, negativeContribution = reads === 4;
       return route.fulfill({ json: { message: {
-        company_id: company, order_id: order, currency: "EUR", net_revenue: "40.00", net_cogs: "20.00",
-        gross_profit: "20.00", gross_profit_pct: "50.00", net_carrier_cost: carrierVerified ? "14.00" : null,
-        contribution_after_freight: carrierVerified ? "6.00" : null, contribution_pct: carrierVerified ? "15.00" : null,
+        company_id: company, order_id: order, currency: "EUR", net_revenue: reads === 3 ? "" : "40.00",
+        net_cogs: negativeContribution ? "40.00" : "20.00", gross_profit: negativeContribution ? "0.00" : "20.00",
+        gross_profit_pct: negativeContribution ? "0.00" : "50.00", net_carrier_cost: carrierVerified ? "14.00" : null,
+        contribution_after_freight: negativeContribution ? "-14.00" : carrierVerified ? "6.00" : null,
+        contribution_pct: negativeContribution ? "-35.00" : carrierVerified ? "15.00" : null,
         missing_sources: carrierVerified ? [] : ["carrier"], rehearsal_only: true,
       } } });
     });
@@ -5083,6 +5085,16 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await panel.locator('[data-test="profitability-cleared"]').waitFor();
     check("profitability clears figures on page lifecycle change without reading again",
       await contribution.count() === 0 && reads === 2 && mutations === 0 && await button.isEnabled());
+    await button.click();
+    const malformed = panel.locator('[data-test="profitability-error"]');
+    await malformed.waitFor();
+    const rejected = await contribution.count() === 0 && await panel.locator('[data-test="profitability-net_revenue"]').count() === 0;
+    await button.click();
+    await contribution.locator("bdi").waitFor();
+    check("profitability refuses malformed figures and accepts a verified zero and loss on retry",
+      rejected && await malformed.count() === 0 && await contribution.locator("bdi").innerText() === "-14.00 EUR" &&
+      /(^|\s)0\.00 EUR/.test(await panel.locator('[data-test="profitability-gross_profit"] bdi').innerText()) &&
+      reads === 4 && mutations === 0);
   } finally {
     await finance.context().close();
   }
