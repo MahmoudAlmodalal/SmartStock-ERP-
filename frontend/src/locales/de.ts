@@ -154,6 +154,7 @@ const de: typeof en = {
   assignedPickHandoffExpires: "Noch {minutes} Min. gültig.",
   assignedPickHandoffExpired: "Der Code ist abgelaufen. Erstellen Sie bei Bedarf einen neuen.",
   assignedPickHandoffFailed: "Der Code konnte nicht erstellt werden. Prüfen Sie, ob der Auftrag noch bestätigt ist, und versuchen Sie es erneut.",
+  receivingBalanceUnavailable: "Die Bestände sind vorübergehend nicht verfügbar. Ihre Eingaben zum Wareneingang bleiben unverändert.",
   stockRefresh: "Bestand aktualisieren",
   stockQuery: "SKU, Name oder Regal suchen oder Barcode scannen",
   globalSearch: "Arbeitsbereich durchsuchen",

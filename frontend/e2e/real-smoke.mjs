@@ -147,6 +147,10 @@ check("real products are listed", optionCount >= 2);
     const review = receiver.locator('[data-test="review"]');
     assert.equal(await review.isEnabled(), true);
     assert.equal(await receiver.locator('[data-test="balance"]').count(), 0);
+    const notice = receiver.locator('[data-test="receiving-balance-error"]');
+    check("real: a receiving balance outage is shown by the balances rather than the receipt form",
+      await notice.getAttribute("role") === "alert" && await notice.locator('[data-test="stock-read-retry"]').isVisible() &&
+      (await notice.innerText()).includes("Your receipt entries are unchanged."));
     await Promise.all([
       receiver.waitForResponse(reply => balancesRead(new URL(reply.url())) && reply.ok()),
       retry.click(),

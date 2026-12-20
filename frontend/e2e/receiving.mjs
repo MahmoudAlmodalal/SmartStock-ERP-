@@ -76,8 +76,13 @@ async function receive(page, shelfSearch, shelfText, qty) {
     await page.fill('[data-test="shelf-search"]', "A-01");
     await page.getByRole("radio").check();
     await page.fill('[data-test="quantity"]', "2");
+    const notice = page.locator('[data-test="receiving-balance-error"]');
     const editable = await page.locator('[data-test="review"]').isEnabled() &&
       await page.locator('[data-test="balance"]').count() === 0;
+    check("receipt balance outage labels the missing balances without marking the receipt draft as failed",
+      await notice.getAttribute("role") === "alert" && await notice.getByRole("button", { name: "Retry", exact: true }).isVisible() &&
+      (await notice.innerText()).includes("Your receipt entries are unchanged.") &&
+      await page.getByText("Could not load this section.", { exact: true }).count() === 0);
     await Promise.all([
       page.waitForResponse(response => stockRead(new URL(response.url())) && response.request().method() === "GET" && response.ok()),
       retry.click(),
@@ -85,7 +90,7 @@ async function receive(page, shelfSearch, shelfText, qty) {
     await retry.waitFor({ state: "detached" });
     await page.locator('[data-test="stock-updating"]').waitFor({ state: "detached" });
     check("a balance read outage keeps verified receiving selectors and the entered draft unchanged",
-      editable && balanceAttempts === 2 && receiptWrites === 0 &&
+      editable && balanceAttempts === 2 && receiptWrites === 0 && await notice.count() === 0 &&
       await product.inputValue() === sku && await page.locator('[data-test="quantity"]').inputValue() === "2" &&
       await page.getByRole("radio").isChecked() && await page.locator('[data-test="review"]').isEnabled());
   } finally { await ctx.close(); }

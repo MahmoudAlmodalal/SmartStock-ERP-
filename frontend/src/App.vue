@@ -177,6 +177,7 @@ const query = ref(new URLSearchParams(location.hash.split("?")[1]));
 const filter = ref("");
 const stockPage = ref(1);
 const stockUpdating = ref(false);
+const receivingBalanceUnavailable = ref(false);
 function navigate(target: View, q = "", stage = "") {
   const params = new URLSearchParams();
   if (q) params.set("q",q);
@@ -606,6 +607,7 @@ async function refresh() {
   const current = () => token === generation && id === companyId.value && request === refreshId &&
     (!balanceView || view.value === readView);
   stockFailed.value = false;
+  receivingBalanceUnavailable.value = false;
   if (balanceView) stockUpdating.value = true;
   if (dashboardRead) void refreshDashboardMovements();
   const requestedPage = stockView ? stockPage.value : 1;
@@ -636,6 +638,7 @@ async function refresh() {
   });
   if (!current()) return;
   stockLookupsReady = !stockFailed.value || b === null;
+  receivingBalanceUnavailable.value = readView === "receiving" && b === null;
   products.value = p.products;
   locations.value = l.locations;
   if (b) {
@@ -1121,7 +1124,7 @@ const movementColumns=computed(()=>[
           :movements="dashboardMovements" :movement-busy="dashboardMovementBusy" :movement-failed="dashboardMovementFailed"
           :movement-refresh-disabled="expired || offline"
           :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refreshDashboardMovements" />
-        <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }}
+        <div v-if="stockFailed && (view === 'stock' || (view === 'receiving' && !receivingBalanceUnavailable))" role="alert">{{ t("loadFailed") }}
           <button type="button" class="underline" data-test="stock-read-retry" :disabled="expired || offline" @click="retryStockRead">{{ t("retry") }}</button>
         </div>
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
@@ -1281,6 +1284,12 @@ const movementColumns=computed(()=>[
           :key="companyId + ctx.user.login" :company-id="companyId" :login="ctx.user.login" @session-changed="noteSession" />
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
+          <div v-if="view === 'receiving' && receivingBalanceUnavailable && stockFailed" role="alert"
+            class="mb-2 text-sm" data-test="receiving-balance-error">
+            <p>{{ t("receivingBalanceUnavailable") }}</p>
+            <button type="button" class="action mt-1" data-test="stock-read-retry"
+              :disabled="expired || offline" @click="retryStockRead">{{ t("retry") }}</button>
+          </div>
           <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending"
             :aria-describedby="filter.trim() ? 'stock-report-scope' : undefined" @click="downloadReport">{{ t("reportDownload") }}</button>
           <p v-if="view === 'stock' && filter.trim()" id="stock-report-scope" class="mb-2 subtle" data-test="stock-report-scope">{{ t("reportDownloadFullScope") }}</p>
