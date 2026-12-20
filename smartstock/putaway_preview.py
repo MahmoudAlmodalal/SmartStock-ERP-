@@ -82,6 +82,19 @@ def _source_profile(access):
     return configured
 
 
+def _read_route(company_id, warehouse_id, product_id, location_id):
+    route = resolve_putaway_route(company_id, warehouse_id, product_id, location_id)
+    item = frappe.db.get_value("Item", {"name": route.access.product.erpnext_item, "is_stock_item": 1},
+                               ["has_serial_no", "has_batch_no"], as_dict=True)
+    if not item or any(type(value) not in (int, bool) or value not in (0, 1)
+                       for value in (item.has_serial_no, item.has_batch_no)):
+        raise _unavailable()
+    if item.has_serial_no or item.has_batch_no:
+        raise AccessError("putaway_identity_review_required", 409,
+                          "This product needs a separate serial or batch review before put-away.")
+    return route
+
+
 def _verified_source(route, configured):
     access = route.access
     if (not isinstance(configured, dict) or configured.get("product") != access.product.product_id
@@ -121,7 +134,7 @@ def list_putaway_operator_fixture_sources(company_id, warehouse_id, product_id, 
 
 
 def _read_source_choices(company_id, warehouse_id, product_id, location_id):
-    route = resolve_putaway_route(company_id, warehouse_id, product_id, location_id)
+    route = _read_route(company_id, warehouse_id, product_id, location_id)
     access = route.access
     config = _source_profile(access)
     choices = []
@@ -155,7 +168,7 @@ def putaway_operator_fixture_preview(company_id, warehouse_id, product_id, locat
 
 
 def _read_preview(company_id, warehouse_id, product_id, location_id, *, source_key, review_key):
-    route = resolve_putaway_route(company_id, warehouse_id, product_id, location_id)
+    route = _read_route(company_id, warehouse_id, product_id, location_id)
     access = route.access
     source_key = public_uuid(source_key, "source_key")
     review_key = public_uuid(review_key, "review_key")

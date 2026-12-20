@@ -23,6 +23,7 @@ class TestPutAwayPreview(unittest.TestCase):
         self.source = {"product": "product", "receipt": "native-receipt", "detail": "receipt-line", "supplier": "private-supplier",
                        "accepted_quantity": 4, "unit_rate": "10.00"}
         self.warehouse_name = "Assigned North Warehouse"
+        self.item = Row(has_serial_no=0, has_batch_no=0)
         self.bins = {"hold": Row(actual_qty=7, reserved_stock=0), "shelf": Row(actual_qty=3, reserved_stock=1)}
         self.db = Mock()
         self.db.get_value.side_effect = self.read
@@ -43,6 +44,9 @@ class TestPutAwayPreview(unittest.TestCase):
             self.addCleanup(shim.stop)
 
     def read(self, kind, filters, _fields, **_kwargs):
+        if kind == "Item":
+            self.assertEqual((filters, _fields), ({"name": "item", "is_stock_item": 1}, ["has_serial_no", "has_batch_no"]))
+            return self.item
         if kind == "Bin":
             return self.bins[filters["warehouse"]]
         if kind == "Warehouse":
@@ -52,6 +56,12 @@ class TestPutAwayPreview(unittest.TestCase):
             return self.warehouse_name
         self.assertEqual(filters, {"name": "location", "warehouse": "warehouse", "active": 1})
         return "A-01"
+
+    def assert_only_item_policy_read(self):
+        self.assertTrue(self.db.get_value.call_args_list)
+        for args, kwargs in self.db.get_value.call_args_list:
+            self.assertEqual(args, ("Item", {"name": "item", "is_stock_item": 1}, ["has_serial_no", "has_batch_no"]))
+            self.assertEqual(kwargs, {"as_dict": True})
 
     def resolve(self, key=KEY):
         return preview.putaway_fixture_preview(COMPANY, "warehouse", "product", "location", source_key=key, review_key=REVIEW)
@@ -83,7 +93,7 @@ class TestPutAwayPreview(unittest.TestCase):
         self.assertNotIn("private-supplier", repr(result))
         preview.resolve_putaway_route.assert_called_once_with(COMPANY, "warehouse", "product", "location")
         preview.verified_native_receipt_lines.assert_called_once()
-        self.db.get_value.assert_not_called()
+        self.assert_only_item_policy_read()
         self.db.set_value.assert_not_called()
         self.db.commit.assert_not_called()
 
@@ -92,7 +102,7 @@ class TestPutAwayPreview(unittest.TestCase):
         config[REVIEW] = dict(self.source)
         with self.assertRaisesRegex(AccessError, "incoming receipt"):
             preview.list_putaway_fixture_sources(COMPANY, "warehouse", "product", "location")
-        self.db.get_value.assert_not_called()
+        self.assert_only_item_policy_read()
         self.db.set_value.assert_not_called()
 
     def test_source_choices_recheck_warehouse_assignment_before_any_native_evidence_read(self):
@@ -113,7 +123,7 @@ class TestPutAwayPreview(unittest.TestCase):
         with self.assertRaises(AccessError):
             preview.list_putaway_fixture_sources(COMPANY, "warehouse", "product", "location")
         preview.verified_native_receipt_lines.assert_not_called()
-        self.db.get_value.assert_not_called()
+        self.assert_only_item_policy_read()
 
     def test_source_choices_are_refused_outside_the_disposable_fixture(self):
         self.local.site = "production.invalid"
@@ -194,7 +204,7 @@ class TestPutAwayPreview(unittest.TestCase):
             with self.subTest(manifest=bad), self.assertRaises(AccessError):
                 self.resolve()
         preview.verified_native_receipt_lines.assert_not_called()
-        self.db.get_value.assert_not_called()
+        self.assert_only_item_policy_read()
 
     def test_rejects_unknown_or_retargeted_source_before_any_ledger_reads(self):
         for key in (REVIEW, KEY):
@@ -203,7 +213,35 @@ class TestPutAwayPreview(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(AccessError):
                 self.resolve(key)
         preview.verified_native_receipt_lines.assert_not_called()
-        self.db.get_value.assert_not_called()
+        self.assert_only_item_policy_read()
+
+    def test_tracked_stock_never_reaches_the_quantity_only_receipt_or_ledger_reader(self):
+        preview.frappe.conf.update({"allow_tests": True, preview.READ_API_FLAG: True})
+        for serial, batch in ((1, 0), (0, 1), (1, 1)):
+            self.item = Row(has_serial_no=serial, has_batch_no=batch)
+            for read in (
+                lambda: preview.list_putaway_operator_fixture_sources(COMPANY, "warehouse", "product", "location"),
+                lambda: preview.putaway_operator_fixture_preview(COMPANY, "warehouse", "product", "location",
+                                                                 source_key=KEY, review_key=REVIEW),
+            ):
+                with self.subTest(serial=serial, batch=batch), self.assertRaises(AccessError) as blocked:
+                    read()
+                self.assertEqual((blocked.exception.code, blocked.exception.status), ("putaway_identity_review_required", 409))
+        preview.verified_native_receipt_lines.assert_not_called()
+        preview.frappe.get_all.assert_not_called()
+        self.assert_only_item_policy_read()
+        self.db.set_value.assert_not_called()
+        self.db.commit.assert_not_called()
+
+    def test_unknown_tracking_metadata_does_not_fall_back_to_ordinary_stock(self):
+        for item in (None, Row(has_serial_no=None, has_batch_no=0), Row(has_serial_no=0, has_batch_no="0")):
+            self.item = item
+            with self.subTest(item=item), self.assertRaises(AccessError) as blocked:
+                self.resolve()
+            self.assertEqual(blocked.exception.code, "putaway_preview_unavailable")
+        preview.verified_native_receipt_lines.assert_not_called()
+        preview.frappe.get_all.assert_not_called()
+        self.assert_only_item_policy_read()
 
     def test_rejects_unknown_history_or_invalid_native_bins(self):
         preview.recover_registered_putaway.return_value = None

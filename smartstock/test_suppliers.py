@@ -1007,6 +1007,50 @@ class TestSupplierInvoice(IntegrationTestCase):
                          (Decimal(1), Decimal(7), Decimal(1)))
         self.assertEqual(counts(), (before[0] + 3, before[1] + 6, before[2]))
 
+    def test_native_quantity_preview_refuses_serial_and_batch_products_without_posting(self):
+        import re
+        from uuid import uuid4
+
+        from smartstock.catalog import create_product
+        from smartstock.fixture_data import WAREHOUSE_A1
+        from smartstock.putaway_preview import (
+            READ_API_FLAG, list_putaway_operator_fixture_sources, putaway_operator_fixture_preview,
+        )
+        from smartstock.putaway_register import DOCTYPE
+        from smartstock.putaway_route import ROUTE_PROFILE
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Put-away rehearsal requires a disposable site.")
+        company = "Fixture Company A"
+        frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+        products = [
+            create_product({"company_id": COMPANY_A, "sku": "PUTAWAY-REVIEW-" + mode,
+                            "name": "Synthetic tracked put-away item", "unit_code": "pcs", "tracking": mode})["product_id"]
+            for mode in ("serial", "batch")
+        ]
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        parent = frappe.db.get_value("Warehouse", shelf, "parent_warehouse")
+        parent_label = frappe.db.get_value("Warehouse", parent, "warehouse_name")
+        with _as_erpnext():
+            hold = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"{parent_label} Incoming Hold",
+                                  "parent_warehouse": parent, "is_group": 0, "company": company}).insert(ignore_permissions=True)
+        def counts():
+            return ([frappe.db.count(dt, {"company": company})
+                     for dt in ("Stock Entry", "Stock Ledger Entry", "Purchase Receipt", "Purchase Invoice")],
+                    frappe.db.count(DOCTYPE, {"company": COMPANY_A}))
+        snapshot = counts()
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, {
+            "allow_tests": True, READ_API_FLAG: True, ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}},
+        }):
+            for product in products:
+                scope = (COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01)
+                self.assertEqual(code(self, lambda: list_putaway_operator_fixture_sources(*scope)),
+                                 "putaway_identity_review_required")
+                self.assertEqual(code(self, lambda: putaway_operator_fixture_preview(
+                    *scope, source_key=str(uuid4()), review_key=str(uuid4()))), "putaway_identity_review_required")
+        self.assertEqual(counts(), snapshot)
+
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
         import re
         from uuid import uuid4

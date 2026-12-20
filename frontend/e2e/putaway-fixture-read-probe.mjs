@@ -15,7 +15,8 @@ const employee = "single-receiver@smartstock.example.com";
 const viewer = "viewer@smartstock.example.com";
 const scope = { company_id, warehouse_id, location_id, product_id };
 const method = "putaway_fixture_source_choices";
-const safeCodes = new Set(["permission_denied", "validation_error", "putaway_route_unavailable", "putaway_preview_unavailable"]);
+const safeCodes = new Set(["permission_denied", "validation_error", "putaway_route_unavailable",
+  "putaway_preview_unavailable", "putaway_identity_review_required"]);
 function expectedStatus(result, expected, check) {
   if (result.status === expected) return;
   const code = safeCodes.has(result.error) ? result.error : "not_reported";
