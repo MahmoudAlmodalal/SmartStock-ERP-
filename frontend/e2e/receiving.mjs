@@ -2874,6 +2874,36 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await invoicePanel.getByText(/20\.00 EUR/).waitFor();
   const secondInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
   check("two shipments list separate invoices for their shipped quantities", secondInvoice !== firstInvoice);
+  const returnPickerA = firstShipment.getByRole("button", { name: "Select items to return", exact: true });
+  const secondShipment = split.locator('[data-test="order-shipment"]').last();
+  const returnPickerB = secondShipment.getByRole("button", { name: "Select items to return", exact: true });
+  const secondNote = await secondShipment.locator("p .code").first().innerText();
+  const splitReturn = split.locator('[data-test="return-quantities"]');
+  let splitReturnWrites = 0;
+  const watchSplitReturns = request => { if (isFixturePost(request, "return_shipment")) splitReturnWrites++; };
+  admin.on("request", watchSplitReturns);
+  try {
+    await returnPickerA.click();
+    await splitReturn.getByText(recordedSplitInvoice.data.delivery_note, { exact: true }).waitFor();
+    await splitReturn.locator('[data-test="return-line-quantity"]').fill("1");
+    await splitReturn.locator('[data-test="return-selected-submit"]:enabled').waitFor();
+    await admin.route(url => url.pathname.endsWith(".returnable_items"), route => route.fulfill({
+      status: 503, json: { error: { code: "server", message: "Temporary second shipment lookup interruption." } },
+    }), { times: 1 });
+    await returnPickerB.click();
+    await admin.locator('[data-test="orders-error"]').waitFor();
+    assert.equal(await splitReturn.count(), 0);
+    const readSecondReturn = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(".returnable_items") && response.ok());
+    await returnPickerB.click();
+    const returnQuery = new URL((await readSecondReturn).url()).searchParams;
+    await splitReturn.getByText(secondNote, { exact: true }).waitFor();
+    check("a failed return shipment switch hides the old quantity and a retry reads only the new shipment",
+      returnQuery.get("order_id") === recordedSplitInvoice.body.order_id &&
+      returnQuery.has("shipment_id") && returnQuery.get("shipment_id") !== recordedSplitInvoice.body.shipment_id &&
+      await splitReturn.locator('[data-test="return-selected-submit"]').isDisabled() && splitReturnWrites === 0);
+    await splitReturn.getByRole("button", { name: "Cancel", exact: true }).click();
+  } finally { admin.off("request", watchSplitReturns); }
   const refreshInvoice = "**/api/method/smartstock.api.v1.get_invoice?*";
   await admin.route(refreshInvoice, async route => {
     const response = await route.fetch();

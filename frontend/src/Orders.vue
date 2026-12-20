@@ -640,10 +640,17 @@ async function refreshReturnHistory(o: Order, shipment?: OrderShipment) {
   returnHistory.value = { orderId: o.order_id, shipment, rows: returns };
 }
 const showReturnHistory = (o: Order, shipment?: OrderShipment) => runOrderRead(async () => {
-  if (historyIsOpen(o, shipment)) returnHistory.value = null;
-  else await refreshReturnHistory(o, shipment);
+  const closeOnly = historyIsOpen(o, shipment);
+  returnHistory.value = null;
+  if (!closeOnly) await refreshReturnHistory(o, shipment);
 });
+function returnSelectionIsOpen(o: Order, shipment?: OrderShipment) {
+  return returnSelection.value?.orderId === o.order_id &&
+    returnSelection.value.shipment?.shipment_id === shipment?.shipment_id;
+}
 const showReturnSelection = (o: Order, shipment?: OrderShipment) => runOrderRead(async () => {
+  // Never leave the previous shipment's editable choices visible after a failed switch.
+  returnSelection.value = null;
   const { lines } = await api.returnableItems(props.companyId, o.order_id, shipment?.shipment_id);
   returnSelection.value = { orderId: o.order_id, shipment, lines: lines.map((line) => ({ ...line, selected: "0", selectedSerials: [], lotQuantities: {} })) };
 });
@@ -1392,8 +1399,8 @@ onMounted(() => {
                 <button v-if="o.sales_invoice && o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="invoice-show" @click="showInvoice(o)">{{ t("invoiceShow") }}</button>
                 <button v-if="o.sales_invoice" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="invoice-print" @click="printInvoice(o)">{{ t("invoicePrint") }}</button>
                 <button v-if="!o.shipments?.length && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="returnBlocked" data-test="shipment-return" @click="returnShipment(o)">{{ t(o.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
-                <button v-if="o.sales_invoice && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="returnBlocked" data-test="return-select-lines" @click="showReturnSelection(o)">{{ t("returnSelectLines") }}</button>
-                <button v-if="o.delivery_return" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" :aria-expanded="returnHistory?.orderId === o.order_id" @click="showReturnHistory(o)">{{ t("returnHistory") }}</button>
+                <button v-if="o.sales_invoice && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="returnBlocked" :aria-expanded="returnSelectionIsOpen(o)" data-test="return-select-lines" @click="showReturnSelection(o)">{{ t("returnSelectLines") }}</button>
+                <button v-if="o.delivery_return" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" :aria-expanded="historyIsOpen(o)" @click="showReturnHistory(o)">{{ t("returnHistory") }}</button>
                 <button v-if="o.channel === 'direct'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" :aria-expanded="portalReturns?.orderId === o.order_id" @click="showPortalReturns(o)">{{ t("portalCustomerReturns") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :aria-expanded="carrierTarget === o.order_id" @click="carrierTarget = carrierTarget === o.order_id ? '' : o.order_id">{{ t("carrierLabel") }}</button>
@@ -1469,7 +1476,7 @@ onMounted(() => {
                   </template>
                   <template v-if="['dispatched', 'partially_returned'].includes(shipment.status)">
                     <button type="button" :class="[button, 'border border-slate-500']" :disabled="returnBlocked" @click="returnShipment(o, undefined, shipment)">{{ t(shipment.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
-                    <button v-if="shipment.sales_invoice" type="button" :class="[button, 'border border-slate-500']" :disabled="returnBlocked" @click="showReturnSelection(o, shipment)">{{ t("returnSelectLines") }}</button>
+                    <button v-if="shipment.sales_invoice" type="button" :class="[button, 'border border-slate-500']" :disabled="returnBlocked" :aria-expanded="returnSelectionIsOpen(o, shipment)" @click="showReturnSelection(o, shipment)">{{ t("returnSelectLines") }}</button>
                   </template>
                   <button v-if="shipment.delivery_return" type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" :aria-expanded="historyIsOpen(o, shipment)" @click="showReturnHistory(o, shipment)">{{ t("returnHistory") }}</button>
                 </div>
