@@ -39,7 +39,8 @@ const firstReadError = ref("");
 const readbackRequired = ref(false);
 type ReadbackWitness = { id?: string; operationRef?: string; minimumRevision: number };
 let waitingForLine: ReadbackWitness | undefined;
-const waitingForPosted = ref<ReadbackWitness[]>([]);
+type PostedWitness = { id: string; operationRef: string; minimumRevision: number; movementId?: string };
+const waitingForPosted = ref<PostedWitness[]>([]);
 
 const unverifiedRead = ref(false);
 const lines = ref<DeliveryLine[]>([]);
@@ -103,7 +104,8 @@ function validDeliveryRead(data: Awaited<ReturnType<typeof api.delivery>>, activ
     if (!line || typeof line.id !== "string" || !line.id || seen.has(line.id) ||
         !Number.isSafeInteger(line.revision) || line.revision < 1 || typeof line.assignee !== "string" ||
         !Array.isArray(line.history) || !line.request || line.request.company_id !== active.company_id ||
-        line.request.warehouse_id !== active.warehouse || typeof line.request.product_id !== "string" ||
+        line.request.warehouse_id !== active.warehouse || !nonBlank(line.request.operation_ref) ||
+        typeof line.request.product_id !== "string" ||
         typeof line.request.location_id !== "string" || !isStockQuantity(line.request.quantity) ||
         Number(line.request.quantity) <= 0 ||
         (line.result !== null && (!line.result || typeof line.result !== "object" || Array.isArray(line.result)))) return false;
@@ -128,10 +130,25 @@ function observedSavedLine(lines: DeliveryLine[], witness?: ReadbackWitness): bo
     (witness.id ? line.id === witness.id : line.request.operation_ref === witness.operationRef));
 }
 
-function observedPostedLines(lines: DeliveryLine[], witnesses: ReadbackWitness[]): boolean {
+function nonBlank(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function expectedPostedLine(line: DeliveryLine, acknowledgement: DeliveryLine): PostedWitness {
+  const { id, revision, request: { operation_ref: operationRef } } = line;
+  const sameLine = acknowledgement?.id === id && acknowledgement.request?.operation_ref === operationRef;
+  const acknowledgedRevision = sameLine && Number.isSafeInteger(acknowledgement.revision) ? acknowledgement.revision : 0;
+  const result = sameLine ? acknowledgement.result : null;
+  const movementId = result?.operation_ref === operationRef && nonBlank(result?.movement_id)
+    ? result.movement_id : undefined;
+  return { id, operationRef, minimumRevision: Math.max(revision + 1, acknowledgedRevision), movementId };
+}
+
+function observedPostedLines(lines: DeliveryLine[], witnesses: PostedWitness[]): boolean {
   return witnesses.every(witness => lines.some(line => line.id === witness.id &&
-    line.revision >= witness.minimumRevision && line.result?.operation_ref === line.request.operation_ref &&
-    typeof line.result?.movement_id === "string" && line.result.movement_id.length > 0));
+    line.revision >= witness.minimumRevision && line.request.operation_ref === witness.operationRef &&
+    line.result?.operation_ref === witness.operationRef && nonBlank(line.result?.movement_id) &&
+    (!witness.movementId || line.result.movement_id === witness.movementId)));
 }
 
 function stopDeliveryWatch() {
@@ -343,7 +360,7 @@ async function confirmMine() {
   busy.value = true;
   failures.value = {};
   let attempted = false;
-  const posted: ReadbackWitness[] = [];
+  const posted: PostedWitness[] = [];
   try {
     for (const line of selectedLines) {
       if (scope.value !== active || !navigator.onLine || props.blocked) break;
@@ -351,8 +368,7 @@ async function confirmMine() {
       try {
         const command = { action: "confirm", id: line.id, revision: line.revision, expected_actor: props.login };
         const response = await api.changeLine(active, command);
-        const witness = expectedSavedLine(command, response);
-        if (witness) posted.push(witness);
+        posted.push(expectedPostedLine(line, response));
       } catch (e) {
         if (scope.value !== active) break;
         failures.value[line.id] = message(e);

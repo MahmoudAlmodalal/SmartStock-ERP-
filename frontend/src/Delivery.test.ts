@@ -59,24 +59,26 @@ describe("shared receiving draft identity", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("keeps a delivery closed when the reply has an invalid quantity or does not match the requested shelf scope", async () => {
+  it("keeps the delivery closed when quantity, receipt reference, or requested shelf scope is invalid", async () => {
     const wrong = { ...old, request: { ...old.request, warehouse_id: "different" } };
     const incomplete = { ...old, request: { ...old.request, quantity: "" } };
+    const noReference = { ...old, request: { ...old.request, operation_ref: " " } };
     const read = vi.spyOn(api, "delivery").mockResolvedValueOnce({ supervisor: true, lines: [wrong] })
       .mockResolvedValueOnce({ supervisor: true, lines: [incomplete] })
+      .mockResolvedValueOnce({ supervisor: true, lines: [noReference] })
       .mockResolvedValueOnce({ supervisor: false, lines: [old] });
     const changeLine = vi.spyOn(api, "changeLine");
     app.mount(host);
     await flush();
 
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       expect(field("product")).toBeNull();
       expect(field("confirm-mine")).toBeNull();
       expect(host.querySelector("article")).toBeNull();
       field<HTMLButtonElement>("read-retry").click();
       await flush();
     }
-    expect(read.mock.calls).toEqual([[scope], [scope], [scope]]);
+    expect(read.mock.calls).toEqual([[scope], [scope], [scope], [scope]]);
     expect(field("product")).not.toBeNull();
     expect(host.querySelector("article")?.textContent).toContain("tracked-a");
     expect(changeLine).not.toHaveBeenCalled();
@@ -242,9 +244,17 @@ describe("shared receiving draft identity", () => {
       warehouse_id: old.request.warehouse_id, location_id: old.request.location_id, quantity: old.request.quantity,
       unit: old.request.expected_unit_code, posted_at: "2026-12-20",
     } };
+    const otherRef = "another-operation";
+    const wrongOperation = {
+      ...posted, request: { ...posted.request, operation_ref: otherRef },
+      result: { ...posted.result, operation_ref: otherRef },
+    };
+    const wrongMovement = { ...posted, result: { ...posted.result, movement_id: "another-movement" } };
     const read = vi.spyOn(api, "delivery")
       .mockResolvedValueOnce({ supervisor: false, lines: [old] })
       .mockResolvedValueOnce({ supervisor: false, lines: [old] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [wrongOperation] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [wrongMovement] })
       .mockResolvedValueOnce({ supervisor: false, lines: [posted] });
     const write = vi.spyOn(api, "changeLine").mockResolvedValueOnce(posted);
     vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -255,11 +265,18 @@ describe("shared receiving draft identity", () => {
     expect(field("saved-readback")?.textContent).toContain(t("deliveryPostedReadback"));
     expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
     expect(write).toHaveBeenCalledTimes(1);
+    for (let check = 0; check < 2; check++) {
+      field<HTMLButtonElement>("saved-read-retry").click();
+      await flush();
+      expect(field("saved-readback")?.textContent).toContain(t("deliveryPostedReadback"));
+      expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
+      expect(field<HTMLButtonElement>("save").disabled).toBe(true);
+    }
     field<HTMLButtonElement>("saved-read-retry").click();
     await flush();
     expect(field("saved-readback")).toBeNull();
     expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
-    expect(read.mock.calls).toEqual([[scope], [scope], [scope]]);
+    expect(read.mock.calls).toEqual([[scope], [scope], [scope], [scope], [scope]]);
     expect(write).toHaveBeenCalledTimes(1);
   });
 

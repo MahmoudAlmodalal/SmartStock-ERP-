@@ -6941,6 +6941,8 @@ if (results.every(([, ok]) => ok)) {
 if (results.every(([, ok]) => ok)) {
   const receiver = await context.newPage();
   let sent = 0, simulated = false, interceptedReads = 0;
+  let substituteMovement = false, wrongMovementDelivered = false;
+  const wrongMovementId = "fixture-unrelated-movement";
   try {
     assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
     const company = receiptScope.company_id;
@@ -6970,15 +6972,23 @@ if (results.every(([, ok]) => ok)) {
     };
     const delayedPosted = async route => {
       interceptedReads++;
-      if (sent !== 1 || simulated || route.request().method() !== "GET") return route.continue();
+      if (sent !== 1 || (simulated && !substituteMovement) || route.request().method() !== "GET") return route.continue();
+      const wrongMovementRead = substituteMovement;
+      substituteMovement = false;
       const actual = await route.fetch();
       assert.ok(actual.ok());
       const body = await actual.json();
       const line = body.message.lines.find(row => row.id === draft.data.id);
       assert.ok(line?.result?.movement_id, "The fixture ERPNext posting must already be recorded.");
-      line.result = null;
-      line.revision = draft.data.revision;
-      simulated = true;
+      if (wrongMovementRead) {
+        assert.notEqual(line.result.movement_id, wrongMovementId);
+        line.result.movement_id = wrongMovementId;
+        wrongMovementDelivered = true;
+      } else {
+        line.result = null;
+        line.revision = draft.data.revision;
+        simulated = true;
+      }
       await route.fulfill({ response: actual, json: body });
     };
     receiver.on("request", countConfirm);
@@ -7004,6 +7014,20 @@ if (results.every(([, ok]) => ok)) {
       assert(await confirm.isDisabled());
       assert.equal(sent, 1);
 
+      substituteMovement = true;
+      const [mismatched] = await Promise.all([
+        receiver.waitForResponse(response => response.ok() && listRead(new URL(response.url())) && wrongMovementDelivered),
+        notice.locator('[data-test="delivery-saved-read-retry"]').click(),
+      ]);
+      const mismatchedLine = (await mismatched.json()).message.lines.find(row => row.id === draft.data.id);
+      assert.equal(mismatchedLine?.result?.movement_id, wrongMovementId);
+      assert.equal(mismatchedLine?.revision, posting.data.revision);
+      await notice.waitFor();
+      assert(await confirm.isDisabled());
+      assert(await shared.locator('[data-test="delivery-save"]').isDisabled());
+      check("real: shared Receiving does not unlock for a different stock movement on the exact line",
+        wrongMovementDelivered && sent === 1);
+
       const [fresh] = await Promise.all([
         receiver.waitForResponse(response => response.ok() && listRead(new URL(response.url()))),
         notice.locator('[data-test="delivery-saved-read-retry"]').click(),
@@ -7025,7 +7049,7 @@ if (results.every(([, ok]) => ok)) {
     }
   } catch (error) {
     const locale = await receiver.locator("html").getAttribute("lang").catch(() => null);
-    console.log("shared posted-readback fixture failed:", { sent, simulated, interceptedReads, locale }, String(error).slice(0, 450));
+    console.log("shared posted-readback fixture failed:", { sent, simulated, wrongMovementDelivered, interceptedReads, locale }, String(error).slice(0, 450));
     check("real: an acknowledged shared stock posting stays locked until the exact native receipt is read back", false);
   } finally {
     await receiver.close();
