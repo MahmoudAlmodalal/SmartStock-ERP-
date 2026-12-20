@@ -484,6 +484,32 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await acceptedStock.waitFor();
   check("warehouse refuses malformed quantities and only displays a fresh verified stock reply",
     hiddenBadStock && await acceptedStock.innerText() === priorStock && await retryStock.count() === 0);
+  const modeledPages = [];
+  const modelShrinkingPages = async route => {
+    const url = new URL(route.request().url());
+    assert.equal(route.request().method(), "GET");
+    const number = Number(url.searchParams.get("page"));
+    modeledPages.push(number);
+    if (modeledPages.length !== 1) return route.continue();
+    const response = await route.fetch();
+    const { message } = await response.json();
+    await route.fulfill({ response, json: { message: { ...message, total: message.page_size + 1 } } });
+  };
+  await page.route(shelfContents, modelShrinkingPages);
+  try {
+    await page.locator('[data-test="warehouse-refresh-stock"]').click();
+    const lower = page.locator('[data-test="warehouse-page-bottom"]');
+    const nextPage = lower.getByRole("button", { name: "Next", exact: true });
+    await nextPage.waitFor();
+    await nextPage.focus();
+    await nextPage.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-test") === "warehouse-results-heading");
+    check("warehouse lower pager keeps keyboard focus on refreshed shelf results",
+      await lower.count() === 0 && await acceptedStock.innerText() === priorStock &&
+      modeledPages.join(",") === "1,2,1");
+  } finally {
+    await page.unroute(shelfContents, modelShrinkingPages);
+  }
   const expiredReply = route => route.fulfill({ status: 401, json: {
     error: { code: "authentication_required", message: "Mock session ended" },
   } });

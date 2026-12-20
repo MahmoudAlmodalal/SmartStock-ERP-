@@ -951,6 +951,14 @@ await shot("real-warehouse");
     if (requested.length === 1) return route.fulfill({ status: 503, json: {
       error: { code: "server", message: "Temporary fixture interruption" },
     } });
+    if (requested.length === 2) {
+      const real = await route.fetch();
+      assert.ok(real.ok());
+      const body = await real.json();
+      assert.ok(body.message.shelves.length > 0);
+      body.message.totals.on_hand = "";
+      return route.fulfill({ response: real, json: body });
+    }
     return route.continue();
   };
   await page.route(shelfSearch, interruptOnce);
@@ -960,14 +968,25 @@ await shot("real-warehouse");
     await retry.waitFor();
     assert.equal(await page.locator('[data-test="warehouse-shelf"]').count(), 0);
     assert.equal(await page.locator('[data-test="warehouse-stats"]').count(), 0);
+    const receivedInvalid = page.waitForResponse(response => shelfSearch(new URL(response.url())) && response.ok());
+    await retry.click();
+    assert.equal((await receivedInvalid).status(), 200);
+    await retry.waitFor();
+    assert.equal(await page.locator('[data-test="warehouse-shelf"]').count(), 0);
+    assert.equal(await page.locator('[data-test="warehouse-total-on-hand"]').count(), 0);
     const recovered = page.waitForResponse(response => shelfSearch(new URL(response.url())) && response.ok());
     await retry.click();
-    assert.equal((await recovered).status(), 200);
+    const native = await recovered;
+    const { message } = await native.json();
+    const onHand = page.locator('[data-test="warehouse-total-on-hand"]');
+    await onHand.waitFor();
     await page.locator('[data-test="warehouse-shelf-code"]').filter({ hasText: "B-03" }).waitFor();
-    assert.equal(requested.length, 2);
-    assert.equal(requested[0], requested[1]);
-    assert.equal(new URL(requested[1]).searchParams.get("page"), "1");
+    assert.equal(Number((await onHand.innerText()).replace(/,/g, "")), Number(message.totals.on_hand));
+    assert.equal(requested.length, 3);
+    assert.ok(requested.every(url => url === requested[0]));
+    assert.equal(new URL(requested[0]).searchParams.get("page"), "1");
     check("real: retry repeats the same shelf search after an interruption without showing old balances", true);
+    check("real: an incomplete warehouse reply stays unavailable until a fresh native stock read", true);
     check("real warehouse search narrows to one shelf", (await page.locator('[data-test="warehouse-shelf"]').count()) === 1);
   } finally {
     await page.unroute(shelfSearch, interruptOnce);
@@ -997,9 +1016,11 @@ await shot("real-warehouse");
   await page.route(exactSearch, modelStaleCount);
   try {
     await page.fill('[data-test="warehouse-search"]', "A-01");
-    const next = page.locator('[data-test="warehouse"]').getByRole("button", { name: "Next", exact: true });
+    const below = page.locator('[data-test="warehouse-page-bottom"]');
+    const next = below.getByRole("button", { name: "Next", exact: true });
     await next.waitFor();
-    await next.click();
+    await next.focus();
+    await next.press("Enter");
     await next.waitFor({ state: "detached" });
     const recoveredShelves = page.locator('[data-test="warehouse-shelf"]');
     await recoveredShelves.first().waitFor();
@@ -1015,6 +1036,10 @@ await shot("real-warehouse");
     assert.equal(await page.locator('[data-test="warehouse-empty"]').count(), 0);
     assert.equal(await page.locator('[data-test="warehouse-search"]').inputValue(), "A-01");
     check("real: a disappeared warehouse page returns to the surviving shelf with the same search", true);
+    const heading = page.locator('[data-test="warehouse-results-heading"]');
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-test") === "warehouse-results-heading");
+    check("real: the lower warehouse pager keeps keyboard focus at the recovered shelf results",
+      await heading.isVisible() && await below.count() === 0);
   } finally {
     await page.unroute(exactSearch, modelStaleCount);
   }

@@ -49,6 +49,7 @@ describe("warehouse shelf search", () => {
   afterEach(() => {
     app?.unmount();
     app = undefined;
+    root.remove();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -241,6 +242,38 @@ describe("warehouse shelf search", () => {
     expect(shownShelf()).toBe("ZERO");
     expect(root.querySelector('[data-test="warehouse-total-on-hand"]')?.textContent).toBe("0");
     expect(root.querySelector('[data-test="warehouse-item"]')).not.toBeNull();
+  });
+
+  it("pages from below the results and focuses the new heading without taking focus from an active search", async () => {
+    const second = pending();
+    const first = pending();
+    const read = vi.spyOn(api, "shelfContents").mockResolvedValueOnce({ ...shelf("FIRST"), total: 3, page_size: 2 })
+      .mockReturnValueOnce(second.promise).mockReturnValueOnce(first.promise);
+
+    mount("WH-A");
+    document.body.append(root);
+    await finish();
+    expect(root.querySelector('[data-test="warehouse-page-top"]')).not.toBeNull();
+    const bottomNext = root.querySelectorAll<HTMLButtonElement>('[data-test="warehouse-page-bottom"] button')[1]!;
+    bottomNext.focus();
+    bottomNext.click();
+    second.resolve({ ...shelf("SECOND"), total: 3, page: 2, page_size: 2 });
+    await finish();
+    await finish();
+    expect(shownShelf()).toBe("SECOND");
+    expect(read).toHaveBeenLastCalledWith("company", undefined, 2, "WH-A");
+    expect(document.activeElement).toBe(root.querySelector('[data-test="warehouse-results-heading"]'));
+
+    const bottomPrev = root.querySelector<HTMLButtonElement>('[data-test="warehouse-page-bottom"] button')!;
+    bottomPrev.focus();
+    bottomPrev.click();
+    const input = root.querySelector<HTMLInputElement>('[data-test="warehouse-search"]')!;
+    input.focus();
+    first.resolve({ ...shelf("FIRST-AGAIN"), total: 3, page_size: 2 });
+    await finish();
+    await finish();
+    expect(shownShelf()).toBe("FIRST-AGAIN");
+    expect(document.activeElement).toBe(input);
   });
 
   it("refreshes the current search and mounted warehouse page once", async () => {

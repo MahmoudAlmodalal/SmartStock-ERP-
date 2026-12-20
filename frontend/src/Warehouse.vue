@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Pager from "./Pager.vue";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ShelfContents } from "./api";
 import { numberFormat, t } from "./i18n";
 import { formatRoute } from "./route";
@@ -17,6 +17,8 @@ function clearSearch() {
   search.value = "";
   searchInput.value?.focus();
 }
+const resultsHeading = ref<HTMLElement>();
+const errorNotice = ref<HTMLElement>();
 const error = ref<ApiError | null>(null);
 const loaded = ref(false);
 const canRetry = computed(() => {
@@ -65,7 +67,8 @@ function verifyPage(result: ShelfContents, expectedPage: number, warehouse?: str
   }
 }
 
-async function load(page=1) {
+async function load(page=1, returnFocus=false) {
+  const priorFocus = returnFocus ? document.activeElement : null;
   const request = ++revision;
   requestedPage = page;
   loaded.value = false;
@@ -99,8 +102,20 @@ async function load(page=1) {
       if (failure.code === "authentication_required") emit("session-changed", failure);
     }
   } finally {
-    if (request === revision) loaded.value = true;
+    if (request === revision) {
+      loaded.value = true;
+      if (priorFocus) {
+        await nextTick();
+        // Do not interrupt a new search or steal focus from another control.
+        if (request === revision && (document.activeElement === priorFocus || document.activeElement === document.body)) {
+          (error.value ? errorNotice.value : resultsHeading.value)?.focus();
+        }
+      }
+    }
   }
+}
+function changePage(page: number) {
+  void load(page, true);
 }
 function retry() {
   if (canRetry.value) void load(requestedPage);
@@ -147,12 +162,17 @@ const input = "field";
         data-test="warehouse-refresh-stock" @click="refresh">{{ t("warehouseRefreshStock") }}</button>
 
       <div v-if="error" class="mt-3 rounded border border-red-600 bg-red-50 p-3 text-red-900">
-        <p role="alert" data-test="warehouse-denied">✕ {{ t("errors." + error.code) }}</p>
+        <p ref="errorNotice" role="alert" tabindex="-1" data-test="warehouse-denied">✕ {{ t("errors." + error.code) }}</p>
         <button v-if="canRetry" type="button" class="action mt-2" data-test="warehouse-retry" @click="retry">{{ t("retry") }}</button>
       </div>
       <p v-else-if="!loaded" role="status" class="mt-3 text-sm">{{ t("loading") }}</p>
       <template v-else-if="data">
-        <Pager :total="data.total" :page="data.page" :page-size="data.page_size" @change="load"/>
+        <h3 ref="resultsHeading" tabindex="-1" class="mt-4 font-semibold" data-test="warehouse-results-heading">
+          {{ t("warehouseResultsHeading") }}
+        </h3>
+        <nav v-if="data.total > data.page_size || data.page > 1" :aria-label="t('warehousePageTop')" data-test="warehouse-page-top">
+          <Pager :total="data.total" :page="data.page" :page-size="data.page_size" @change="changePage"/>
+        </nav>
         <div v-if="filtered" class="mt-3 flex flex-wrap items-center gap-2">
           <p role="status" data-test="warehouse-filtered-totals">{{ t("warehouseFilteredTotals") }}</p>
           <button type="button" class="action" data-test="warehouse-clear-search" @click="clearSearch">
@@ -238,6 +258,9 @@ const input = "field";
             </div>
           </article>
         </div>
+        <nav v-if="data.total > data.page_size || data.page > 1" :aria-label="t('warehousePageBottom')" data-test="warehouse-page-bottom">
+          <Pager :total="data.total" :page="data.page" :page-size="data.page_size" @change="changePage"/>
+        </nav>
       </template>
     </div>
   </section>
