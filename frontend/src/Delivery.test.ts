@@ -308,6 +308,8 @@ describe("shared receiving draft identity", () => {
     expect(confirm.disabled).toBe(true);
     expect(canSave()).toBe(false);
     expect(field("receipt-reference")).toBeNull();
+    expect(field("uncertain-reference")?.textContent).toBe(old.request.operation_ref);
+    expect(field("uncertain-reference")?.dir).toBe("ltr");
     expect(write).toHaveBeenCalledExactlyOnceWith(scope, {
       action: "confirm", id: old.id, revision: old.revision, expected_actor: caller,
     });
@@ -320,6 +322,7 @@ describe("shared receiving draft identity", () => {
     await flush();
     expect(field("saved-readback")).toBeNull();
     expect(field("receipt-reference")?.textContent).toBe(posted.result.movement_id);
+    expect(field("uncertain-reference")).toBeNull();
     expect(confirm.disabled).toBe(false);
     expect(confirm.textContent).toContain("(1)");
     expect(read.mock.calls).toEqual([[scope], [scope], [scope], [scope]]);

@@ -7120,6 +7120,10 @@ if (results.every(([, ok]) => ok)) {
       await notice.waitFor();
       assert.match(await notice.innerText(), /couldn't verify the stock confirmation/);
       const locked = await confirm.isDisabled() && await save.isDisabled() && await reference.count() === 0 && sent === 1;
+      const pendingRef = notice.locator('[data-test="delivery-uncertain-reference"]');
+      const correctPendingRef = await pendingRef.textContent() === committed.data.request.operation_ref &&
+        await pendingRef.getAttribute("dir") === "ltr" &&
+        committed.data.request.operation_ref === draft.data.request.operation_ref;
       const [refreshed] = await Promise.all([
         receiver.waitForResponse(response => response.ok() && listRead(new URL(response.url()))),
         notice.locator('[data-test="delivery-saved-read-retry"]').click(),
@@ -7129,6 +7133,8 @@ if (results.every(([, ok]) => ok)) {
       const rows = (await refreshed.json()).message.lines;
       const first = rows.find(row => row.id === draft.data.id);
       const untouched = rows.find(row => row.id === next.data.id);
+      check("real: shared Receiving shows only the unresolved operation reference until the receipt is read back",
+        correctPendingRef && await pendingRef.count() === 0 && sent === 1);
       check(proof, locked && rows.length === 2 && !!first?.result?.movement_id &&
         first.result.movement_id === committed.data.result.movement_id && untouched?.result === null &&
         untouched.revision === next.data.revision && sent === 1 && await reference.count() === 1 &&

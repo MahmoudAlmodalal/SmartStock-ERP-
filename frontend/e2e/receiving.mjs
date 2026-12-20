@@ -5558,6 +5558,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await notice.waitFor();
     assert.match(await notice.innerText(), /couldn't verify the stock confirmation/);
     const locked = await confirm.isDisabled() && await save.isDisabled() && await reference.count() === 0 && sent === 1;
+    const pendingRef = notice.locator('[data-test="delivery-uncertain-reference"]');
+    await page.selectOption('[data-test="locale"]', "ar");
+    const handoff = await pendingRef.textContent() === committed.data.request.operation_ref &&
+      await pendingRef.getAttribute("dir") === "ltr" && (await pendingRef.locator("..").innerText()).includes("مرجع العملية المعلّقة");
+    await page.selectOption('[data-test="locale"]', "en");
     const [refreshed] = await Promise.all([
       page.waitForResponse(response => response.ok() && listRead(new URL(response.url()))),
       notice.locator('[data-test="delivery-saved-read-retry"]').click(),
@@ -5570,6 +5575,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       locked && await reference.count() === 1 && await reference.textContent() === committed.data.result.movement_id &&
       await confirm.isEnabled() && (await confirm.textContent()).includes("(1)") &&
       sent === 1 && (await scenario({})).receipts === 1);
+    check("shared Receiving shows the original pending operation reference in Arabic and clears it after recovery",
+      handoff && await pendingRef.count() === 0 && sent === 1);
   } finally {
     page.off("request", counter);
     await page.unroute(listRead, returnStale);

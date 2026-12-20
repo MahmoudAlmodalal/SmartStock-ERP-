@@ -41,7 +41,7 @@ type ReadbackWitness = { id?: string; operationRef?: string; minimumRevision: nu
 let waitingForLine: ReadbackWitness | undefined;
 type PostedWitness = { id: string; operationRef: string; minimumRevision: number; movementId?: string };
 const waitingForPosted = ref<PostedWitness[]>([]);
-const confirmationUncertain = ref(false);
+const uncertainOperationRef = ref("");
 
 const unverifiedRead = ref(false);
 const lines = ref<DeliveryLine[]>([]);
@@ -203,7 +203,7 @@ async function refresh() {
       readbackRequired.value = false;
       waitingForLine = undefined;
       waitingForPosted.value = [];
-      confirmationUncertain.value = false;
+      uncertainOperationRef.value = "";
     }
     if (firstRead) {
       scopeReady.value = true;
@@ -230,7 +230,7 @@ function close() {
   readbackRequired.value = false;
   waitingForLine = undefined;
   waitingForPosted.value = [];
-  confirmationUncertain.value = false;
+  uncertainOperationRef.value = "";
   unverifiedRead.value = false;
   reference = createId();
   product.value = batch.value = serials.value = "";
@@ -383,7 +383,7 @@ async function confirmMine() {
         if (!(e instanceof ApiError) || e.uncertain) {
           // A network or server error does not tell us whether the stock write committed.
           // Keep this exact line protected until a read shows the recorded receipt.
-          confirmationUncertain.value = true;
+          uncertainOperationRef.value = line.request.operation_ref;
           posted.push(expectedPostedLine(line));
           break;
         }
@@ -471,8 +471,12 @@ function undoQuantity() {
       <button type="button" class="action" data-test="delivery-read-retry" @click="refresh">{{ t("retry") }}</button>
     </div>
     <div v-if="scope && readbackRequired && !readBusy" role="status" data-test="delivery-saved-readback">
-      {{ t(confirmationUncertain ? "deliveryUncertainReadback" :
+      {{ t(uncertainOperationRef ? "deliveryUncertainReadback" :
         waitingForPosted.length ? "deliveryPostedReadback" : "deliverySavedReadback") }}
+      <p v-if="uncertainOperationRef" class="text-sm">
+        {{ t("pendingOperationReference") }}
+        <bdi class="code break-all select-text" dir="ltr" data-test="delivery-uncertain-reference">{{ uncertainOperationRef }}</bdi>
+      </p>
       <button type="button" class="action" :disabled="!online || busy" data-test="delivery-saved-read-retry" @click="refresh">{{ t("retry") }}</button>
     </div>
     <template v-if="scope && scopeReady">
