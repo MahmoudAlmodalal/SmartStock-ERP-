@@ -232,6 +232,12 @@ The frontend regression delays an older supplier-list response until a new draft
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49999759490) saved a serialized draft line, then interrupted the list read. SmartStock showed that the change was saved and kept editing and stock confirmation disabled. **Retry** loaded the same delivery, showed exactly one draft line and did not repeat the save or change either shelf's stock ledger. All 248 browser checks and the second-site restore passed. See [the runbook for an acknowledged save](runbook.md#reload-a-shared-delivery-after-the-line-was-saved).
 
+[The follow-up ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50591805047) withheld the editor and confirmation when the initial list was incomplete. It then repeated the check after an acknowledged draft change: the malformed read did not reopen the editor or resend the saved draft. All 351 native browser checks and the disposable restore passed.
+
+[The shared editing check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50592952750) showed a newer revision while a fixture operator was editing. The operator's input stayed visible, save was disabled, and the earlier edit sent no write. All 352 native browser checks and the disposable restore passed.
+
+[The acknowledged-revision check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50594312235) returned an older empty list with a successful response. The previously acknowledged draft stayed protected until a read showed the saved revision. The run passed all 353 native browser checks, 20 synthetic PDFs and the isolated restore.
+
 ### Recovering a saved product draft
 
 [The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49982407169) interrupted the read of a saved product draft. **Reload saved draft** read the same company's workspace and restored the saved SKU without creating a product or writing a workspace preference during the retry. All 246 browser checks and the second-site restore passed. A separate local browser check with a mock API verified that newer form edits and a different saved draft are both preserved without a write. See [draft recovery in the runbook](runbook.md#recover-a-workspace-draft-after-a-failed-read).

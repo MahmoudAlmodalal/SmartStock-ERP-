@@ -233,9 +233,13 @@ If access is refused, check the active company and warehouse assignment with the
 
 ## Reload a shared delivery after the line was saved
 
-If SmartStock says a line change was saved but the list cannot be refreshed, do not add or hand over the line again. Select **Retry** to load the same delivery. Editing and confirmation stay disabled until the fresh list appears. Check the saved line and its current assignee before continuing.
+If SmartStock says a line change was saved but the list cannot be refreshed, do not add or hand over the line again. Select **Retry** to load the same delivery. Editing and confirmation stay disabled until the verified list contains the saved line and its acknowledged revision or a newer one. A successful read with an older or empty list is not a reason to resend. [ERPNext fixture evidence](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50594312235) verifies that an empty reply cannot unlock the editor before the saved line appears. Check the saved line and its current assignee before continuing.
 
 This message confirms a draft-line change, not a stock posting. If the save itself was not acknowledged, or a stock confirmation is uncertain, stop and reconcile the delivery with the authorized supervisor before sending anything again.
+
+## Reopen a shared receiving line that changed during editing
+
+If the line changes while you are editing, SmartStock keeps your unsent values visible but blocks the save. Cancel the older edit and reopen the current line if it is still assigned to you. Compare with the physical receipt before re-entering any differences. If another employee now owns the line or it is already posted, do not recreate it as a replacement. See the [isolated newer-revision check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50592952750) for the verified fixture behavior.
 
 ## Enter a collected quantity on an Arabic keyboard
 
