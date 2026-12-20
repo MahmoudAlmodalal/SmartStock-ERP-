@@ -12,6 +12,7 @@ import frappe
 
 from smartstock.access import AccessError
 from smartstock.receipt_rules import SerialReceivingCounts, batch_name, review_serial_receiving_counts, serial_numbers
+from smartstock.receiving import receiving_warehouse_scope
 from smartstock.tracked_putaway_match import (
     MAX_ROWS, Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine,
     reviewed_held_serial_quantity, reviewed_quantity,
@@ -344,3 +345,19 @@ def review_native_tracked_purchase_line(
         raise IdentityReviewRequired()
     ordered, posted = read_posted_native_order_serials(scope, native_supplier)
     return review_serial_receiving_counts(ordered, observation.physically_seen, observation.verified, posted)
+
+
+def review_assigned_tracked_purchase_line(
+    scope: TrackedPurchaseOrderLine, native_supplier: str, observation: TrackedDeliveryObservation,
+) -> SerialReceivingCounts:
+    """Check the current receiving assignment before reading trusted observation evidence.
+
+    The internal caller still chooses an approved hold and supplies the scoped
+    physical observation. This is not an endpoint or a supervisor approval path.
+    """
+    if type(scope) is not TrackedPurchaseOrderLine:
+        raise IdentityReviewRequired()
+    _, _, warehouse = receiving_warehouse_scope(scope.company, scope.warehouse)
+    if not warehouse.active:
+        raise IdentityReviewRequired()
+    return review_native_tracked_purchase_line(scope, native_supplier, observation)

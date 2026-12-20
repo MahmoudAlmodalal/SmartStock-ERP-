@@ -270,3 +270,26 @@ class TestPostedOrderSerialEvidence(unittest.TestCase):
                          evidence.SerialReceivingCounts(8, 7, 1, 0))
         self.db.set_value.assert_not_called()
         self.db.commit.assert_not_called()
+
+
+    def test_receiving_assignment_is_checked_before_reading_observation_evidence(self):
+        observation = evidence.TrackedDeliveryObservation(self.scope, 3, ("SSD-01", "SSD-02"))
+        denied = evidence.AccessError("permission_denied", 403, "Not assigned.")
+        with patch.object(evidence, "receiving_warehouse_scope", side_effect=denied) as assignment:
+            with self.assertRaises(evidence.AccessError):
+                evidence.review_assigned_tracked_purchase_line(self.scope, "vendor", observation)
+        assignment.assert_called_once_with("company", "warehouse")
+        with patch.object(evidence, "receiving_warehouse_scope", return_value=(None, "warehouse", Row(active=0))):
+            with self.assertRaises(evidence.IdentityReviewRequired):
+                evidence.review_assigned_tracked_purchase_line(self.scope, "vendor", observation)
+        self.db.get_value.assert_not_called()
+        self.cards.assert_not_called()
+        self.original.assert_not_called()
+
+    def test_assigned_receiver_uses_exact_observation_and_leaves_stock_unchanged(self):
+        observation = evidence.TrackedDeliveryObservation(self.scope, 3, ("SSD-01", "SSD-02"))
+        with patch.object(evidence, "receiving_warehouse_scope", return_value=(None, "warehouse", Row(active=1))):
+            self.assertEqual(evidence.review_assigned_tracked_purchase_line(self.scope, "vendor", observation),
+                             evidence.SerialReceivingCounts(8, 7, 1, 0))
+        self.db.set_value.assert_not_called()
+        self.db.commit.assert_not_called()

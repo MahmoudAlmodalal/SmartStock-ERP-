@@ -1307,14 +1307,14 @@ class TestSupplierInvoice(IntegrationTestCase):
         from frappe.utils import nowdate
 
         from smartstock.catalog import create_product
-        from smartstock.fixture_data import WAREHOUSE_A1
+        from smartstock.fixture_data import WAREHOUSE_A1, WAREHOUSE_A2
         from smartstock.orders import _allocate, _shelves
         from smartstock.receipt_rules import SerialReceivingCounts, review_serial_receiving_counts
         from smartstock.receipts import RECEIPT, _tracking_fields, post_receipt
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.supplier_purchase_receipt_evidence import (
             TrackedDeliveryObservation, TrackedPurchaseOrderLine, read_posted_native_order_serials,
-            review_native_tracked_purchase_line,
+            review_assigned_tracked_purchase_line, review_native_tracked_purchase_line,
         )
         from smartstock.tracked_putaway_match import IdentityReviewRequired
 
@@ -1481,6 +1481,18 @@ class TestSupplierInvoice(IntegrationTestCase):
             review_native_tracked_purchase_line(other_scope, supplier, observation)
         self.assertEqual(review_native_tracked_purchase_line(scope, supplier, observation),
                          SerialReceivingCounts(2, 2, 0, 0))
+        with acting_as(SINGLE_RECEIVER):
+            self.assertEqual(review_assigned_tracked_purchase_line(scope, supplier, observation),
+                             SerialReceivingCounts(2, 2, 0, 0))
+            unassigned = TrackedPurchaseOrderLine(COMPANY_A, WAREHOUSE_A2, hold, po.name, po.items[0].name, product)
+            with self.assertRaises(AccessError) as warehouse_denied:
+                review_assigned_tracked_purchase_line(unassigned, supplier,
+                                                     TrackedDeliveryObservation(unassigned, physical, verified_after))
+            self.assertEqual(warehouse_denied.exception.code, "permission_denied")
+        with acting_as(VIEWER):
+            with self.assertRaises(AccessError) as view_denied:
+                review_assigned_tracked_purchase_line(scope, supplier, observation)
+            self.assertEqual(view_denied.exception.code, "permission_denied")
         expected_order, posted_here = read_posted_native_order_serials(scope, supplier)
         self.assertEqual(expected_order, ordered)
         self.assertCountEqual(posted_here, verified_after)
