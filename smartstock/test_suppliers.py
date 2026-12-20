@@ -1051,6 +1051,131 @@ class TestSupplierInvoice(IntegrationTestCase):
                     *scope, source_key=str(uuid4()), review_key=str(uuid4()))), "putaway_identity_review_required")
         self.assertEqual(counts(), snapshot)
 
+    def test_native_tracked_purchase_receipt_keeps_exact_serial_lot_pairs_on_incoming_hold(self):
+        import re
+        from uuid import uuid4
+
+        from smartstock.catalog import create_product
+        from smartstock.fixture_data import WAREHOUSE_A1
+        from smartstock.orders import _allocate, _shelves
+        from smartstock.putaway_preview import READ_API_FLAG, list_putaway_operator_fixture_sources
+        from smartstock.putaway_register import DOCTYPE
+        from smartstock.putaway_route import ROUTE_PROFILE
+        from smartstock.receipt_rules import batch_name
+        from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.tracked_putaway_match import (
+            Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine, reviewed_quantity,
+        )
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Tracked purchase receipt rehearsal requires a disposable site.")
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        self.assertEqual(company, "Fixture Company A")
+        currency = frappe.db.get_value("Company", company, "default_currency")
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        parent = frappe.db.get_value("Warehouse", {"name": shelf, "company": company}, "parent_warehouse")
+        self.assertTrue(currency and parent)
+        nonce = uuid4().hex[:8]
+        frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+        product = create_product({"company_id": COMPANY_A, "sku": f"HOLD-TRACKED-{nonce}",
+                                  "name": "Synthetic tracked incoming hold product", "unit_code": "pcs",
+                                  "tracking": "serial_batch"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", {"name": product, "company": COMPANY_A}, "item")
+        unit = frappe.db.get_value("Item", item, "stock_uom")
+        self.assertTrue(item and unit)
+
+        def counts():
+            return (
+                frappe.db.count("Purchase Receipt", {"company": company}),
+                frappe.db.count("Purchase Invoice", {"company": company}),
+                frappe.db.count("Stock Entry", {"company": company}),
+                frappe.db.count(DOCTYPE, {"company": COMPANY_A}),
+            )
+
+        def balance(warehouse):
+            return frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty") or 0
+
+        before = counts()
+        shelf_before = balance(shelf)
+        expected_pairs = [Identity(f"TRACK-HOLD-{nonce}-{index}", f"HOLD-LOT-{index}", 1) for index in (1, 2)]
+        receipts = []
+        with _as_erpnext():
+            hold_label = frappe.db.get_value("Warehouse", parent, "warehouse_name")
+            hold = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"{hold_label} Incoming Hold",
+                                   "parent_warehouse": parent, "is_group": 0,
+                                   "company": company}).insert(ignore_permissions=True).name
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"Synthetic tracked receipt {nonce}",
+                                       "supplier_type": "Company",
+                                       "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name"),
+                                       }).insert(ignore_permissions=True).name
+            for expected in expected_pairs:
+                batch = batch_name(item, expected.lot)
+                frappe.get_doc({"doctype": "Batch", "batch_id": batch, "item": item}).insert(ignore_permissions=True)
+                receipt = frappe.get_doc({
+                    "doctype": "Purchase Receipt", "company": company, "supplier": supplier,
+                    "currency": currency, "conversion_rate": 1,
+                    "items": [{"item_code": item, "qty": 1, "received_qty": 1, "rate": 10,
+                               "warehouse": hold, "uom": unit, "stock_uom": unit, "conversion_factor": 1,
+                               "use_serial_batch_fields": 1, "serial_no": expected.serial, "batch_no": batch}],
+                })
+                receipt.flags.ignore_permissions = True
+                receipt.insert()
+                receipt.submit()
+                receipts.append((receipt.name, receipt.items[0].name))
+
+        self.assertEqual(counts(), (before[0] + 2, *before[1:]))
+        self.assertNotEqual(receipts[0], receipts[1])
+        ledger = frappe.get_all(
+            "Stock Ledger Entry", {"company": company, "item_code": item, "is_cancelled": 0},
+            ["voucher_type", "voucher_no", "voucher_detail_no", "warehouse", "actual_qty", "serial_and_batch_bundle"],
+        )
+        self.assertCountEqual([(row.voucher_type, row.voucher_no, row.voucher_detail_no, row.warehouse, row.actual_qty)
+                               for row in ledger],
+                              [("Purchase Receipt", receipt, line, hold, 1) for receipt, line in receipts])
+        movements = {row.voucher_detail_no: row for row in ledger}
+        for index, (receipt, line) in enumerate(receipts):
+            bundle = movements[line].serial_and_batch_bundle
+            self.assertTrue(bundle)
+            self.assertTrue(frappe.db.exists("Purchase Receipt Item", {"name": line, "parent": receipt,
+                                                                      "serial_and_batch_bundle": bundle}))
+            self.assertTrue(frappe.db.exists("Serial and Batch Bundle", {
+                "name": bundle, "company": company, "warehouse": hold, "item_code": item,
+                "voucher_type": "Purchase Receipt", "voucher_no": receipt, "voucher_detail_no": line,
+                "type_of_transaction": "Inward", "docstatus": 1, "is_cancelled": 0, "is_rejected": 0, "total_qty": 1,
+            }))
+            linked = frappe.get_all(
+                "Serial and Batch Entry", {"parent": bundle, "parenttype": "Serial and Batch Bundle",
+                                           "parentfield": "entries", "docstatus": 1}, ["serial_no", "batch_no", "qty"],
+            )
+            self.assertEqual(len(linked), 1)
+            native = linked[0]
+            self.assertEqual(native.qty, 1)
+            expected = expected_pairs[index]
+            self.assertEqual((native.serial_no, native.batch_no), (expected.serial, batch_name(item, expected.lot)))
+            self.assertTrue(frappe.db.exists("Serial No", {"name": native.serial_no, "company": company,
+                                                          "item_code": item, "warehouse": hold, "status": "Active",
+                                                          "batch_no": native.batch_no}))
+            scope = ReceiptLine(COMPANY_A, WAREHOUSE_A1, hold, receipt, line, product)
+            identities = ReceiptIdentityEvidence(scope, "serial_batch", (
+                Identity(native.serial_no, native.batch_no.removeprefix(batch_name(item, "")), 1),
+            ))
+            self.assertEqual(reviewed_quantity(scope, identities, (expected,)), 1)
+            with self.assertRaises(IdentityReviewRequired):
+                reviewed_quantity(scope, identities, (expected_pairs[1 - index],))
+
+        shelves = _shelves(COMPANY_A)
+        self.assertIn(shelf, shelves)
+        self.assertNotIn(hold, shelves)
+        self.assertEqual((balance(hold), balance(shelf)), (2, shelf_before))
+        self.assertEqual(_allocate(item, 2, shelves, {}), ([], 2))
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, {
+            "allow_tests": True, READ_API_FLAG: True, ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold}},
+        }):
+            self.assertEqual(code(self, lambda: list_putaway_operator_fixture_sources(
+                COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01)), "putaway_identity_review_required")
+        self.assertEqual(counts(), (before[0] + 2, *before[1:]))
+        self.assertEqual((balance(hold), balance(shelf)), (2, shelf_before))
+
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
         import re
         from uuid import uuid4
