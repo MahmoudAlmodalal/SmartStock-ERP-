@@ -777,6 +777,26 @@ def reset_browser_memberships():
     frappe.db.commit()
 
 
+def set_browser_profitability_viewer(mode: str) -> None:
+    """Test a real Viewer without leaking the owner-transfer test role into it."""
+    _require_browser_fixture()
+    transition = {"enter": ("Administrator", "Viewer"), "restore": ("Viewer", "Administrator")}
+    if mode not in transition:
+        raise ValueError("Use a supported profitability fixture role transition.")
+    if frappe.db.get_value("SmartStock Company", data.COMPANY_A, "company") != "Fixture Company A":
+        raise ValueError("The exact synthetic company is required.")
+    table = "SmartStock Company Membership"
+    member = frappe.db.get_value(
+        table, {"company": data.COMPANY_A, "user": data.VIEWER, "active": 1},
+        ["name", "role"], as_dict=True,
+    )
+    before, after = transition[mode]
+    if not member or member.role != before:
+        raise ValueError("The profitability fixture user must have the expected active role.")
+    frappe.db.set_value(table, member.name, "role", after)
+    frappe.db.commit()
+
+
 def set_browser_diagnosis_membership(action: str):
     """Temporarily grant the synthetic administrator access for Company B browser tests."""
     _require_browser_fixture()

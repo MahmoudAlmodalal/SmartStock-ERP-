@@ -6058,30 +6058,52 @@ if (results.every(([, ok]) => ok)) {
         wrongOrder.status === 404 && wrongOrder.code === "profitability_rehearsal_unavailable" &&
         !wrongOrder.hasProjection && /no-store/i.test(wrongOrder.cache));
 
+      // The earlier round-trip owner transfer leaves this synthetic user as
+      // Administrator, not Viewer. Scope the negative check to the actual role.
+      const setProfitabilityViewer = mode => execFileSync("../runtime/compose", [
+        "exec", "-T", "backend", "bench", "--site", SITE, "execute",
+        "smartstock.fixtures.set_browser_profitability_viewer", "--args", JSON.stringify([mode]),
+      ], { encoding: "utf8", timeout: 60000 });
       const viewerContext = await smokeContext({ ignoreHTTPSErrors: true });
+      let enteredViewerRole = false;
       try {
+        setProfitabilityViewer("enter");
+        enteredViewerRole = true;
         const viewer = await viewerContext.newPage();
+        const login = "viewer@smartstock.example.com";
         await viewer.goto(`${BASE}/smartstock?company=${fixtureCompany}`);
         await viewer.waitForSelector('[data-test="signin"]', { timeout: 45000 });
-        await viewer.fill('[data-test="usr"]', "viewer@smartstock.example.com");
+        await viewer.fill('[data-test="usr"]', login);
         await viewer.fill('[data-test="pwd"]', PASSWORD);
         await viewer.click('[data-test="signin-submit"]');
         await viewer.waitForURL(`**#/${fixtureCompany}/home`);
-        const noPreview = await viewer.evaluate(async company_id => {
+        const observed = await viewer.evaluate(async ({ company_id, login }) => {
           const response = await fetch(`/api/method/smartstock.api.v1.context?${new URLSearchParams({ company_id })}`, {
             cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(10000),
           });
-          const data = await response.json();
-          return response.ok && data.message?.company_id === company_id &&
-                 !("profitability_rehearsal_order_id" in data.message) &&
-                 !data.message.capabilities.includes("manage_invoices");
-        }, fixtureCompany);
+          const { message } = await response.json();
+          return {
+            status: response.status,
+            correctActor: message?.user?.login === login,
+            correctCompany: message?.company_id === company_id,
+            viewerRole: message?.companies?.some(company => company.company_id === company_id && company.role === "Viewer") === true,
+            invoiceCapabilityAbsent: Array.isArray(message?.capabilities) && !message.capabilities.includes("manage_invoices"),
+            approvedOrderAbsent: !!message && !Object.hasOwn(message, "profitability_rehearsal_order_id"),
+          };
+        }, { company_id: fixtureCompany, login });
+        assert.deepEqual(observed, {
+          status: 200, correctActor: true, correctCompany: true, viewerRole: true,
+          invoiceCapabilityAbsent: true, approvedOrderAbsent: true,
+        });
         const denied = await readRehearsal(viewer, profile.order_id);
-        check("real: a signed-in Viewer gets no profitability order or figures from an enabled fixture",
-          noPreview && denied.status === 403 && denied.code === "permission_denied" &&
-          !denied.hasProjection && /no-store/i.test(denied.cache));
+        assert.deepEqual({
+          status: denied.status, correctCode: denied.code === "permission_denied",
+          hasProjection: denied.hasProjection, noStore: /no-store/i.test(denied.cache),
+        }, { status: 403, correctCode: true, hasProjection: false, noStore: true });
+        check("real: a signed-in Viewer gets no profitability order or figures from an enabled fixture", true);
       } finally {
-        await viewerContext.close();
+        try { await viewerContext.close(); }
+        finally { if (enteredViewerRole) setProfitabilityViewer("restore"); }
       }
     } finally {
       configureProfitability("disable");
