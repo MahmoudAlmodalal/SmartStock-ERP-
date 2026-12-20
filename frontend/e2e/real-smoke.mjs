@@ -2634,14 +2634,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }
     await splitQuantity.fill("١");
     const submitSplit = () => submitSplitButton.click();
-    const sent = await fixturePostReply(admin, "dispatch_order", submitSplit, { loseReply: true });
+    const sent = await fixturePostReply(admin, "dispatch_order", submitSplit, { replaceReplyStatus: 503 });
     await split.locator('[data-status="partially_dispatched"]').waitFor();
     await admin.locator('[data-test="shipment-pending"]').waitFor();
+    await admin.route(url => url.pathname.endsWith(".list_orders"), route => route.fulfill({
+      status: 503, json: { error: { code: "server", message: "Temporary order list outage." } },
+    }), { times: 1 });
     await admin.reload();
+    await admin.locator('[data-test="orders-refresh-error"]').waitFor();
     await admin.locator('[data-test="shipment-pending"]').waitFor();
     const remaining = split.locator('[data-test="shipment-dispatch-remaining"]');
     check("real: an unconfirmed split shipment survives reload and blocks dispatch of the remainder",
-      await remaining.isDisabled() && (await split.locator('[data-test="order-shipment"]').count()) === 1);
+      await admin.locator('[data-test="shipment-retry"]').isDisabled() && await remaining.count() === 0);
     const readBack = admin.waitForResponse(response => response.request().method() === "GET" &&
       new URL(response.url()).pathname.endsWith(".dispatch_result") && response.ok());
     let firstRecoveryPosts = 0;
@@ -2651,6 +2655,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await admin.locator('[data-test="shipment-check"]').click();
       const saved = (await (await readBack).json()).message;
       await admin.locator('[data-test="shipment-pending"]').waitFor({ state: "hidden" });
+      check("real: a temporary order list outage does not block the exact shipment readback",
+        await admin.locator('[data-test="orders-refresh-error"]').count() === 1 && await remaining.count() === 0 &&
+        (await admin.locator('[data-test="shipment-recorded"]').innerText()).includes(saved.delivery_note));
+      await admin.locator('[data-test="orders-refresh"]').click();
+      await split.waitFor();
       const shipmentRows = split.locator('[data-test="order-shipment"]');
       check("real: Arabic keypad shipped one unit and a read-only check recovered the exact delivery note",
         firstRecoveryPosts === 0 && sent.body.lines.length === 1 && sent.body.lines[0].quantity === 1 &&

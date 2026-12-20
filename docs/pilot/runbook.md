@@ -167,7 +167,7 @@ Only use the direct entry where company policy permits it. Select the exact SKU 
 
 ## Check a pending split shipment without sending another dispatch
 
-If a split shipment was submitted but you did not receive a confirmation, reopen **Orders** in the same tab and choose **Check shipment status** on the pending notice. Compare the returned delivery note to the physical shipment. The check only reads the saved reference for that order; it does not send a dispatch or move stock.
+If a split shipment was submitted but you did not receive a confirmation, or saw a temporary server error, reopen **Orders** in the same tab and choose **Check shipment status** on the pending notice. Compare the returned delivery note to the physical shipment. The check only reads the saved reference for that order; it does not send a dispatch or move stock. If the order list is temporarily unavailable, you can still check the saved shipment. Refresh the list separately before taking another order action.
 
 If the shipment is still unconfirmed or the check fails, keep the reference. That result does not establish that the first dispatch failed. Check again, or use **Retry shipment** to send the original reference and quantities. Do not discard the reference and start a new dispatch just because a response is missing.
 

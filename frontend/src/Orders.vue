@@ -389,8 +389,8 @@ function resolveReview(r: ImportReview) {
     }
   });
 }
-async function runOrderRead(action: () => Promise<void>) {
-  if (actionsBlocked.value) return;
+async function runOrderRead(action: () => Promise<void>, blocked = actionsBlocked.value) {
+  if (blocked) return;
   busy.value = true;
   error.value = null;
   try {
@@ -1112,6 +1112,12 @@ const pendingShipment = ref<DispatchAttempt | null>(readPendingShipment());
 const shipmentStorageError = ref(false);
 const shipmentStatusUnconfirmed = ref(false);
 const verifiedShipmentNote = ref("");
+const temporaryOrderListFailure = computed(() => !!refreshError.value &&
+  (refreshError.value.uncertain || refreshError.value.status >= 500));
+const shipmentReadVisible = computed(() => (loaded.value || temporaryOrderListFailure.value) &&
+  !["permission_denied", "authentication_required"].some(code => code === refreshError.value?.code || code === error.value?.code));
+const shipmentCheckBlocked = computed(() => !shipmentReadVisible.value || busy.value ||
+  (!!refreshError.value && !temporaryOrderListFailure.value));
 let shipmentReadRevision = 0;
 onBeforeUnmount(() => { ++shipmentReadRevision; });
 const dispatchSelection = ref<{ orderId: string; lines: QuantityChoice[] } | null>(null);
@@ -1199,7 +1205,7 @@ const checkShipment = () => runOrderRead(async () => {
     pendingShipment.value = null;
     dispatchSelection.value = null;
   }
-});
+}, shipmentCheckBlocked.value);
 async function reviewDispatchInspection(orderId: string, event: Event) {
   const row = (event.currentTarget as HTMLElement).closest('[data-test="order"]');
   inspectionTarget.value = orderId;
@@ -1227,8 +1233,9 @@ async function postShipment(attempt: DispatchAttempt, retry: boolean) {
       dispatchSelection.value = null;
     }
   } catch (failure) {
+    // Even a structured 5xx is not proof that dispatch did not commit.
     // The shipment-specific pending banner already explains an uncertain outcome.
-    if (failure instanceof ApiError && failure.uncertain) return;
+    if (failure instanceof ApiError && (failure.uncertain || failure.status >= 500)) return;
     if (!retry && failure instanceof ApiError && failure.code !== "authentication_required") {
       shipmentStorageError.value = !clearShipment(attempt);
       if (!shipmentStorageError.value) pendingShipment.value = null;
@@ -1310,6 +1317,20 @@ onMounted(() => {
       ) }}</p>
       <button type="button" :class="[button, 'mt-2 border border-slate-500']" :disabled="busy" data-test="orders-refresh" @click="retryLoad()">{{ t("ordersRefreshRetry") }}</button>
     </div>
+    <!-- This reference-specific read remains available during a temporary list outage. -->
+    <template v-if="shipmentReadVisible">
+      <p v-if="shipmentStorageError" role="alert" data-test="shipment-storage-error">{{ t("shipmentStorageError") }}</p>
+      <p v-if="verifiedShipmentNote" role="status" data-test="shipment-recorded">
+        {{ t("shipmentRecorded", { note: verifiedShipmentNote }) }}
+      </p>
+      <div v-if="pendingShipment" :class="[card, 'space-y-2 border-amber-600']" data-test="shipment-pending">
+        <p role="alert">{{ t("shipmentPending", { order: pendingShipment.orderLabel }) }}</p>
+        <p v-if="shipmentStatusUnconfirmed" role="status" data-test="shipment-unconfirmed">{{ t("shipmentUnconfirmed") }}</p>
+        <button type="button" :class="[button, 'me-2 border border-slate-500']" :disabled="shipmentCheckBlocked" data-test="shipment-check" @click="checkShipment">{{ t("shipmentCheck") }}</button>
+        <button type="button" :class="[button, 'me-2 border border-slate-500']" :disabled="actionsBlocked || !!verifiedShipmentNote" data-test="shipment-retry" @click="retryShipment">{{ t("shipmentRetry") }}</button>
+        <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="discardShipment">{{ t("shipmentDiscard") }}</button>
+      </div>
+    </template>
     <template v-if="loaded && error?.code !== 'permission_denied' && refreshError?.code !== 'permission_denied' && refreshError?.code !== 'authentication_required'">
       <p v-if="invoiceIssueStorage" role="alert" data-test="invoice-issue-storage">
         {{ t(invoiceIssueStorage === 'cleanup' ? "repairActivityCleanupError" : "invoiceIssueStorageBlocked") }}
@@ -1331,17 +1352,6 @@ onMounted(() => {
       <p v-if="recoveredInvoiceNumber" role="status" data-test="invoice-issue-recovered">
         {{ t("invoiceIssueRecovered", { invoice: recoveredInvoiceNumber }) }}
       </p>
-      <p v-if="shipmentStorageError" role="alert" data-test="shipment-storage-error">{{ t("shipmentStorageError") }}</p>
-      <p v-if="verifiedShipmentNote" role="status" data-test="shipment-recorded">
-        {{ t("shipmentRecorded", { note: verifiedShipmentNote }) }}
-      </p>
-      <div v-if="pendingShipment" :class="[card, 'space-y-2 border-amber-600']" data-test="shipment-pending">
-        <p role="alert">{{ t("shipmentPending", { order: pendingShipment.orderLabel }) }}</p>
-        <p v-if="shipmentStatusUnconfirmed" role="status" data-test="shipment-unconfirmed">{{ t("shipmentUnconfirmed") }}</p>
-        <button type="button" :class="[button, 'me-2 border border-slate-500']" :disabled="actionsBlocked" data-test="shipment-check" @click="checkShipment">{{ t("shipmentCheck") }}</button>
-        <button type="button" :class="[button, 'me-2 border border-slate-500']" :disabled="actionsBlocked || !!verifiedShipmentNote" data-test="shipment-retry" @click="retryShipment">{{ t("shipmentRetry") }}</button>
-        <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="discardShipment">{{ t("shipmentDiscard") }}</button>
-      </div>
       <SectionLinks :sections="['ordersTitle', 'importTitle']" />
       <form novalidate :class="[card, 'space-y-3']" @submit.prevent="send(false)">
         <h2 id="importTitle" tabindex="-1" class="text-lg font-semibold">{{ t("importTitle") }}</h2>

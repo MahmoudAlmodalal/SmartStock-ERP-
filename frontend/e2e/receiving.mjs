@@ -2891,7 +2891,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await shipmentQuantity.fill("١٫٥");
   assert(await submitShipment.isDisabled());
   await shipmentQuantity.fill("۱");
-  const splitShipment = await fixturePostReply(admin, "dispatch_order", () => submitShipment.click(), { loseReply: true });
+  const splitShipment = await fixturePostReply(admin, "dispatch_order", () => submitShipment.click(), { replaceReplyStatus: 503 });
   assert.deepEqual(splitShipment.body.lines.map(line => line.quantity), [1]);
   await split.locator('[data-test="order-status"][data-status="partially_dispatched"]').waitFor();
   const pendingFirstShipment = admin.locator('[data-test="shipment-pending"]');
@@ -2968,8 +2968,33 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       check("the recorded shipment remains visible and retry stays disabled when its reference cannot be cleared",
         await pendingFirstShipment.count() === 1 && await admin.locator('[data-test="shipment-retry"]').isDisabled());
     } finally { await admin.evaluate(() => window.restoreShipmentKeyRead?.()); }
-    await verifyFirstShipment.click();
-    await pendingFirstShipment.waitFor({ state: "detached" });
+    const listRoute = url => url.pathname.endsWith(".list_orders");
+    await admin.route(listRoute, route => route.fulfill({
+      status: 403, json: { error: { code: "permission_denied", message: "Orders are not allowed." } },
+    }), { times: 1 });
+    await admin.reload();
+    await admin.locator('[data-test="orders-refresh-error"]').waitFor();
+    assert.equal(await verifyFirstShipment.count(), 0);
+    await admin.route(listRoute, route => route.fulfill({
+      status: 503, json: { error: { code: "server", message: "Temporary order list outage." } },
+    }), { times: 1 });
+    await admin.reload();
+    await admin.locator('[data-test="orders-refresh-error"]').waitFor();
+    assert(await admin.locator('[data-test="shipment-retry"]').isDisabled());
+    assert.equal(await split.count(), 0);
+    let listReads = 0;
+    const observeListReads = req => { if (listRoute(new URL(req.url()))) listReads++; };
+    admin.on("request", observeListReads);
+    try {
+      await verifyFirstShipment.click();
+      await pendingFirstShipment.waitFor({ state: "detached" });
+      check("a temporary order list failure still allows exact shipment readback without refreshing the list or shipping",
+        listReads === 0 && await admin.locator('[data-test="orders-refresh-error"]').count() === 1 &&
+        (await admin.locator('[data-test="shipment-recorded"]').innerText()).includes(splitShipment.data.delivery_note) &&
+        await split.count() === 0);
+    } finally { admin.off("request", observeListReads); }
+    await admin.locator('[data-test="orders-refresh"]').click();
+    await split.waitFor();
     check("checking a pending split shipment retains its reference until the exact recorded delivery is read without a POST",
       readOps.length === 4 && readOps.every(req => req.method() === "GET" &&
         JSON.stringify(Object.fromEntries(new URL(req.url()).searchParams)) === JSON.stringify(dispatchReadScope)) &&

@@ -7,8 +7,8 @@ export const isCountPost = (request) => isFixturePost(request, "count_stock");
 
 // Read one fixture acknowledgement inside the browser before optionally hiding
 // it from the app. Each wait has a deadline, even when a response never arrives.
-export async function fixturePostReply(page, method, click, { loseReply = false, failNextRead = "" } = {}) {
-  await page.evaluate(({ method, lose, nextRead }) => {
+export async function fixturePostReply(page, method, click, { loseReply = false, failNextRead = "", replaceReplyStatus = 0 } = {}) {
+  await page.evaluate(({ method, lose, nextRead, replaceStatus }) => {
     const fetchNormally = window.fetch.bind(window);
     delete window.__fixturePostReply;
     window.fetch = async (url, options) => {
@@ -24,6 +24,10 @@ export async function fixturePostReply(page, method, click, { loseReply = false,
           status: response.status, body: JSON.parse(options.body), data: reply.message, code: reply.error?.code,
         };
         if (lose && response.ok) throw new TypeError("Fixture: acknowledgement lost after commit");
+        if (replaceStatus && response.ok) {
+          return new Response(JSON.stringify({ error: { code: "server", message: "Fixture: upstream acknowledgement unavailable." } }),
+            { status: replaceStatus, headers: { "Content-Type": "application/json" } });
+        }
         if (nextRead && response.ok) {
           // Arm the failure only once this write is acknowledged. An unrelated list
           // request from an earlier action must not consume the failure.
@@ -42,7 +46,7 @@ export async function fixturePostReply(page, method, click, { loseReply = false,
         throw error;
       }
     };
-  }, { method, lose: loseReply, nextRead: failNextRead });
+  }, { method, lose: loseReply, nextRead: failNextRead, replaceStatus: replaceReplyStatus });
   await click();
   const handle = await page.waitForFunction(() => window.__fixturePostReply, null, { timeout: 45000 });
   const reply = await handle.jsonValue();
