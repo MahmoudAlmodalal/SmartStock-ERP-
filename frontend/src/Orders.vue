@@ -1190,16 +1190,25 @@ const retryShipment = () => run(async () => {
 const dispatch = (o: Order) => run(async () => {
   if (!pendingShipment.value) await requestDispatch({ company_id: props.companyId, order_id: o.order_id });
 });
-const chooseShipment = (o: Order) => run(async () => {
+const chooseShipment = (o: Order) => runOrderRead(async () => {
   if (pendingShipment.value) return;
+  dispatchSelection.value = null;
   const { lines } = await api.shipmentOptions(props.companyId, o.order_id);
   dispatchSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: "0" })) };
 });
 const dispatchShipment = (o: Order, lines?: ShipmentLine[]) => run(async () => {
   if (pendingShipment.value) return;
-  // Freeze remaining quantities too: an exact retry must not use a later idea of "remaining".
-  const selected = lines ?? (await api.shipmentOptions(props.companyId, o.order_id)).lines
-    .map(({ item_code, quantity }) => ({ item_code, quantity }));
+  // Freeze only quantities verified for this order. A failed read does not send a dispatch or reload the whole list.
+  let selected = lines;
+  if (!selected) {
+    try {
+      selected = (await api.shipmentOptions(props.companyId, o.order_id)).lines
+        .map(({ item_code, quantity }) => ({ item_code, quantity }));
+    } catch (failure) {
+      error.value = failure as ApiError;
+      return READ_ONLY_ORDER_ACTION;
+    }
+  }
   if (!validShipmentLines(selected)) throw new ApiError("validation_error", 400, "Invalid shipment quantities.");
   const attempt: DispatchAttempt = {
     request: { company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID(), lines: selected },

@@ -2650,7 +2650,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       sent.body.lines.length === 1 && sent.body.lines[0].quantity === 1 && !!sent.data.shipment_id && replayed.data.shipment_id === sent.data.shipment_id &&
       replayed.data.delivery_note === sent.data.delivery_note && (await shipmentRows.count()) === 1);
     assert.deepEqual(replayed.body, sent.body);
+    const remainingRead = admin.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(".shipment_options") && url.searchParams.get("order_id") === sent.body.order_id
+        && response.request().method() === "GET" && response.ok();
+    });
     const final = await fixturePostReply(admin, "dispatch_order", () => remaining.click());
+    const verifiedRemaining = (await (await remainingRead).json()).message;
+    assert.equal(verifiedRemaining.company_id, sent.body.company_id);
+    assert.equal(verifiedRemaining.order_id, sent.body.order_id);
+    assert.equal(verifiedRemaining.lines.length, 1);
+    assert.equal(verifiedRemaining.lines[0].quantity, 1);
     await split.locator('[data-status="dispatched"]').waitFor();
     const [firstLine] = sent.body.lines;
     check("real: dispatching the remainder creates a second delivery with only the remaining unit",

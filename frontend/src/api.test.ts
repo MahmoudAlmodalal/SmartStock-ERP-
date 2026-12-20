@@ -66,6 +66,30 @@ describe("blind count workspace API", () => {
   });
 });
 
+describe("shipment option scope", () => {
+  it("rejects another order or company before freezing staged quantities for dispatch", async () => {
+    const lines = [{ item_code: "RAM", sku: "RAM-001", quantity: 1 }];
+    const exact = { company_id: "company", order_id: "order", lines };
+    const reply = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const fetchOptions = vi.fn()
+      .mockResolvedValueOnce(reply({ ...exact, company_id: "another-company" }))
+      .mockResolvedValueOnce(reply({ ...exact, order_id: "another-order" }))
+      .mockResolvedValueOnce(reply({ ...exact, lines: null }))
+      .mockResolvedValueOnce(reply(exact));
+    vi.stubGlobal("fetch", fetchOptions);
+    try {
+      for (let i = 0; i < 3; i++) {
+        await expect(api.shipmentOptions("company", "order")).rejects.toMatchObject({ code: "server", status: 502 });
+      }
+      await expect(api.shipmentOptions("company", "order")).resolves.toEqual({ lines });
+      expect(fetchOptions).toHaveBeenLastCalledWith(
+        "/api/method/smartstock.api.v1.shipment_options?company_id=company&order_id=order",
+        expect.objectContaining({ method: "GET", cache: "no-store", body: undefined }),
+      );
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
 describe("returnable item scope", () => {
   it("requires the current company, order and exact shipment in an uncached return read", async () => {
     const lines = [{ item_code: "RAM", sku: "RAM-001", quantity: 1 }];

@@ -1123,7 +1123,9 @@ createServer(async (req, res) => {
       const order = state.orders.find((x) => x.order_id === q.get("order_id"));
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       if (!order || !["picked", "partially_dispatched"].includes(order.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
-      return send(res, 200, { message: { lines: shipmentLines(order) } });
+      return send(res, 200, { message: {
+        company_id: companyId, order_id: order.order_id, lines: shipmentLines(order),
+      } });
     }
     case "carrier_label":
     case "quote_carrier_label":

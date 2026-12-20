@@ -2951,7 +2951,28 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     && await checkSplitInvoice.count() === 0);
   await invoicePanel.getByText(/10\.00 EUR/).waitFor();
   const firstInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
-  await split.locator('[data-test="shipment-dispatch-remaining"]').click();
+  const remainingButton = split.locator('[data-test="shipment-dispatch-remaining"]');
+  let rejectedDispatchWrites = 0;
+  const recordRejectedDispatch = request => { if (isFixturePost(request, "dispatch_order")) rejectedDispatchWrites++; };
+  admin.on("request", recordRejectedDispatch);
+  try {
+    const options = url => url.pathname.endsWith(".shipment_options");
+    await admin.route(options, async route => {
+      const real = await route.fetch();
+      const response = await real.json();
+      assert(real.ok());
+      response.message.order_id = "UNRELATED-FIXTURE-ORDER";
+      await route.fulfill({ response: real, json: response });
+    }, { times: 1 });
+    const wrongOptions = admin.waitForResponse(response => options(new URL(response.url())) && response.ok());
+    await remainingButton.click();
+    await wrongOptions;
+    await admin.locator('[data-test="orders-error"]').waitFor();
+    check("remaining shipment rejects a different order's quantities without sending a dispatch",
+      rejectedDispatchWrites === 0 && await split.locator('[data-test="order-shipment"]').count() === 1 &&
+      await admin.locator('[data-test="shipment-pending"]').count() === 0);
+  } finally { admin.off("request", recordRejectedDispatch); }
+  await remainingButton.click();
   await split.locator('[data-test="order-status"][data-status="dispatched"]').waitFor();
   await split.locator('[data-test="order-shipment"]').last().getByRole("button", { name: "Issue invoice", exact: true }).click();
   await invoicePanel.getByText(/20\.00 EUR/).waitFor();

@@ -947,7 +947,14 @@ export const api = {
   confirmPick: (body: { company_id: string; order_id: string; picked?: { reservation_id?: string; location_id: string; sku: string; quantity: number; serial_numbers?: string[] }[] }) =>
     call<{ status: string }>("POST", "confirm_pick", body).then((r) => r.data),
   shipmentOptions: (company_id: string, order_id: string) =>
-    call<{ lines: (ReturnLine & { sku: string })[] }>("GET", "shipment_options", { company_id, order_id }).then((r) => r.data),
+    call<{ company_id: string; order_id: string; lines: (ReturnLine & { sku: string })[] }>(
+      "GET", "shipment_options", { company_id, order_id }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.order_id !== order_id || !Array.isArray(data.lines)) {
+        throw new ApiError("server", 502, "Could not verify the remaining items for this order.");
+      }
+      return { lines: data.lines };
+    }),
   carrierLabel: (scope: ShipmentScope) =>
     call<{ carriers: string[]; label: CarrierLabel | null; test_mode: boolean }>("GET", "carrier_label", { ...scope }, "no-store").then((r) => r.data),
   quoteCarrierLabel: (body: ShipmentScope & { carrier: string; recipient: Record<string, string>; parcel: Record<string, string> }) =>

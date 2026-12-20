@@ -254,7 +254,8 @@ def shipment_options(company_id, order_id):
         raise AccessError("order_state", 409, "Pick the order before shipping it.")
     warehouse = _staging(access.erpnext_company)
     reservations = shipments.open_reservations(order, warehouse)
-    return {"lines": shipments.lines(access.company_id, shipments.pending(reservations, "item_code"))}
+    return {"company_id": access.company_id, "order_id": order.name,
+            "lines": shipments.lines(access.company_id, shipments.pending(reservations, "item_code"))}
 
 
 def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:

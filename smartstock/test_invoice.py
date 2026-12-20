@@ -1772,6 +1772,10 @@ class TestReturn(IntegrationTestCase):
             confirm_pick(base)
             (line,) = shipment_options(COMPANY_A, order)["lines"]
             first = {**base, "operation_reference": str(uuid4()), "lines": [{"item_code": line["item_code"], "quantity": 2}]}
+            before = ledger()
+            options = shipment_options(COMPANY_A, order)
+            self.assertEqual((options["company_id"], options["order_id"], options["lines"]), (COMPANY_A, order, [line]))
+            self.assertEqual(ledger(), before)
             dispatched = dispatch_order(first)
             self.assertEqual(dispatched["status"], "partially_dispatched")
             self.assertEqual(dispatch_order(first)["shipment_id"], dispatched["shipment_id"])
