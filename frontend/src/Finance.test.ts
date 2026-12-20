@@ -743,6 +743,43 @@ describe("profitability rehearsal review", () => {
     expect(element("profitability-contribution_pct")?.textContent).toContain("15.00");
   });
 
+  it("clears open and pending profitability figures when leaving, without a silent refresh", async () => {
+    let resolve!: (value: typeof rows) => void;
+    const read = vi.spyOn(api, "orderProfitabilityRehearsal")
+      .mockResolvedValueOnce(rows)
+      .mockReturnValueOnce(new Promise((done) => { resolve = done; }))
+      .mockResolvedValueOnce(rows);
+    chosen.value = approved;
+    app.mount(host);
+    await flush();
+    element("profitability-read")!.click();
+    await flush();
+    expect(element("profitability-gross_profit")?.textContent).toContain("20.00");
+    window.dispatchEvent(new Event("pagehide"));
+    await flush();
+    expect(element("profitability-gross_profit")).toBeNull();
+    expect(element("profitability-cleared")).not.toBeNull();
+
+    element("profitability-read")!.click();
+    await flush();
+    const visible = vi.spyOn(document, "visibilityState", "get");
+    visible.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    resolve(rows);
+    await flush();
+    expect(element("profitability-gross_profit")).toBeNull();
+    visible.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(read).toHaveBeenCalledTimes(2);
+    element("profitability-read")!.click();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(element("profitability-gross_profit")?.textContent).toContain("20.00");
+    expect(element("profitability-cleared")).toBeNull();
+  });
+
   it("drops the previous company's delayed response and rejects mismatched scope", async () => {
     let resolve!: (value: typeof rows) => void;
     const read = vi.spyOn(api, "orderProfitabilityRehearsal")

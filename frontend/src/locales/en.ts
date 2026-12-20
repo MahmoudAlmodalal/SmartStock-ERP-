@@ -1,5 +1,6 @@
 export default {
   profitabilityRehearsal: {
+    cleared: "The result was cleared when you left this tab. Read it again to see current figures.",
     title: "Order profitability rehearsal",
     readOnly: "Read-only result for the approved test order. No accounting entry is posted.",
     read: "Read approved order margin",

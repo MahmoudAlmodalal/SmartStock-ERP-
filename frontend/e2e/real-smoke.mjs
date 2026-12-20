@@ -6038,6 +6038,29 @@ if (results.every(([, ok]) => ok)) {
         const fits = await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1 &&
           document.documentElement.scrollWidth <= window.innerWidth + 1);
         check("real: opted-in Finance reads verified same-order contribution on a narrow screen without posting", fits);
+
+        await finance.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+        const cleared = panel.locator('[data-test="profitability-cleared"]');
+        await cleared.waitFor();
+        for (const [key] of fields) {
+          assert.equal(await panel.locator(`[data-test="profitability-${key}"]`).count(), 0);
+        }
+        assert.equal(trace.length, 1, "The page lifecycle must not request the figures in the background.");
+        const [fresh] = await Promise.all([
+          finance.waitForResponse(reply =>
+            new URL(reply.url()).pathname.endsWith(".order_profitability_rehearsal"), { timeout: 15000 }),
+          panel.locator('[data-test="profitability-read"]').click(),
+        ]);
+        assert.equal(fresh.status(), 200);
+        assert.match(fresh.headers()["cache-control"] ?? "", /no-store/i);
+        const result = (await fresh.json()).message;
+        assert.equal(result.company_id, fixtureCompany);
+        assert.equal(result.order_id, profile.order_id);
+        assert.equal(Number(result.contribution_after_freight), 6);
+        await panel.locator('[data-test="profitability-contribution_after_freight"] bdi').waitFor();
+        assert.equal(await cleared.count(), 0);
+        assert.deepEqual(trace.map(request => request.method()), ["GET", "GET"]);
+        check("real: Finance lifecycle clears native figures and only deliberate reading reloads them", true);
       } finally {
         finance.off("request", watchProfitability);
       }

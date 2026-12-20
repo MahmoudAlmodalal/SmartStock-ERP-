@@ -2,6 +2,7 @@ import type en from "./en";
 
 const de: typeof en = {
   profitabilityRehearsal: {
+    cleared: "Beim Verlassen des Tabs wurde das Ergebnis ausgeblendet. Lesen Sie die aktuellen Zahlen erneut ein.",
     title: "Testansicht zur Auftragsrentabilität",
     readOnly: "Schreibgeschütztes Ergebnis für den freigegebenen Testauftrag. Es wird nichts gebucht.",
     read: "Marge des Testauftrags lesen",

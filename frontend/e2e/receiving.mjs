@@ -5079,6 +5079,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       document.documentElement.scrollWidth <= window.innerWidth + 1);
     check("Arabic mobile profitability preview reads only on request and distinguishes unknown expenses from verified contribution",
       fits && reads === 2 && mutations === 0 && await finance.locator("html").getAttribute("dir") === "rtl");
+    await finance.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+    await panel.locator('[data-test="profitability-cleared"]').waitFor();
+    check("profitability clears figures on page lifecycle change without reading again",
+      await contribution.count() === 0 && reads === 2 && mutations === 0 && await button.isEnabled());
   } finally {
     await finance.context().close();
   }

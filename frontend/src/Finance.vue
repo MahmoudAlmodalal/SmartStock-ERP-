@@ -26,6 +26,7 @@ const profitSnapshot = ref<OrderProfitabilityRehearsal>();
 const profitLoading = ref(false);
 const profitError = ref<"loadFailed" | "profitabilityRehearsal.unavailable">();
 const profitDenied = ref(false);
+const profitCleared = ref(false);
 let profitRevision = 0;
 const profitMetrics = ["net_revenue", "net_cogs", "gross_profit", "gross_profit_pct", "net_carrier_cost",
   "contribution_after_freight", "contribution_pct"] as const;
@@ -36,13 +37,36 @@ watch(() => [props.companyId, props.profitabilityOrder], () => {
   profitLoading.value = false;
   profitError.value = undefined;
   profitDenied.value = false;
+  profitCleared.value = false;
 }, { flush: "sync" });
+
+function discardProfitability() {
+  if (!profitSnapshot.value && !profitLoading.value) return;
+  ++profitRevision;
+  profitSnapshot.value = undefined;
+  profitLoading.value = false;
+  profitCleared.value = true;
+}
+
+function clearHiddenProfitability() {
+  if (document.visibilityState === "hidden") discardProfitability();
+}
+
+onMounted(() => {
+  document.addEventListener("visibilitychange", clearHiddenProfitability);
+  window.addEventListener("pagehide", discardProfitability);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", clearHiddenProfitability);
+  window.removeEventListener("pagehide", discardProfitability);
+});
 
 async function loadProfitability() {
   const company = props.companyId, order = props.profitabilityOrder;
-  if (!active || !order || profitLoading.value || profitDenied.value) return;
+  if (!active || !order || profitLoading.value || profitDenied.value || document.visibilityState === "hidden") return;
   const revision = ++profitRevision;
   const current = () => active && revision === profitRevision && props.companyId === company && props.profitabilityOrder === order;
+  profitCleared.value = false;
   profitSnapshot.value = undefined;
   profitError.value = undefined;
   profitLoading.value = true;
@@ -316,6 +340,7 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
       <button type="button" class="action" data-test="profitability-read"
         :disabled="profitLoading || profitDenied" @click="loadProfitability">{{ t("profitabilityRehearsal.read") }}</button>
       <p v-if="profitLoading" role="status">{{ t("loading") }}</p>
+      <p v-if="profitCleared" role="status" data-test="profitability-cleared">{{ t("profitabilityRehearsal.cleared") }}</p>
       <p v-if="profitError" role="alert" data-test="profitability-error">{{ t(profitError) }}</p>
       <template v-if="profitSnapshot">
         <p v-if="profitSnapshot.missing_sources.length" role="status" data-test="profitability-missing">
