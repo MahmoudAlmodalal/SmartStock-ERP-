@@ -991,8 +991,8 @@ def _stocked_split_net_cogs(company_id, order_id, return_id):
                 "net_cogs": format(gross - credit, "f"), "return_voucher": return_voucher, "missing_vouchers": ()}
 
 
-def _split_buyer_invoice_scope(company_id, order_id, return_id):
-    """Verify goods-only split invoice and approved buyer credit sources, not amounts."""
+def _split_buyer_invoice_scope(company_id, order_id, return_id, *, approved_freight=None):
+    """Verify goods and optional explicitly approved, retained freight lines, not amounts."""
     from smartstock.shipment_returns import SHIPMENT_RETURN
     from smartstock.shipments import SHIPMENT
 
@@ -1008,6 +1008,19 @@ def _split_buyer_invoice_scope(company_id, order_id, return_id):
 
     if currency != accepted["currency"] or not 2 <= len(deliveries) <= 10:
         raise unverified()
+    freight_item = freight_account = None
+    if approved_freight is not None:
+        if (not isinstance(approved_freight, tuple) or len(approved_freight) != 2
+                or any(not isinstance(value, str) or not value.strip() or value.strip() != value
+                       for value in approved_freight)):
+            raise unverified()
+        freight_item, freight_account = approved_freight
+        if (not frappe.db.exists("Item", {"name": freight_item, "is_stock_item": 0, "is_sales_item": 1,
+                                          "disabled": 0, "has_serial_no": 0, "has_batch_no": 0})
+                or not frappe.db.exists("Account", {"name": freight_account, "company": company,
+                                                   "account_currency": currency, "root_type": "Income",
+                                                   "disabled": 0, "is_group": 0})):
+            raise unverified()
     records = frappe.get_all(SHIPMENT, {"company": tenant, "order": order_id},
                             ["delivery_note", "sales_invoice"], order_by="name asc", limit_page_length=11)
     invoices = {}
@@ -1043,10 +1056,10 @@ def _split_buyer_invoice_scope(company_id, order_id, return_id):
     def invoice_items(voucher):
         return frappe.get_all("Sales Invoice Item", {"parenttype": "Sales Invoice", "parent": voucher, "docstatus": 1},
                               ["name", "item_code", "qty", "conversion_factor", "delivery_note", "dn_detail",
-                               "sales_invoice_item"], order_by="idx asc, name asc", limit_page_length=101)
+                               "sales_invoice_item", "income_account", "sales_order", "so_detail"], order_by="idx asc, name asc", limit_page_length=101)
 
     shared_customer = None
-    original_lines = {}
+    original_lines, freight_by_invoice = {}, {}
     for delivery, voucher in invoices.items():
         customer = frappe.db.get_value("Delivery Note", {"name": delivery, "company": company,
                                                          "currency": currency, "docstatus": 1}, "customer")
@@ -1059,11 +1072,21 @@ def _split_buyer_invoice_scope(company_id, order_id, return_id):
             raise unverified()
         expected = {line["detail"]: (line["item"], int(Decimal(line["quantity"]))) for line in deliveries[delivery]}
         lines = invoice_items(voucher)
-        if not lines or len(lines) != len(expected):
+        if not lines or len(lines) > 100 or len(lines) not in (len(expected), len(expected) + 1):
             raise unverified()
-        seen = set()
+        seen, names = set(), set()
         for row in lines:
-            if (not row.name or row.dn_detail in seen or row.delivery_note != delivery
+            if not row.name or row.name in names:
+                raise unverified()
+            names.add(row.name)
+            if freight_item and row.item_code == freight_item:
+                if (voucher in freight_by_invoice or row.income_account != freight_account or units(row) != 1
+                        or any((row.delivery_note, row.dn_detail, row.sales_order, row.so_detail, row.sales_invoice_item))):
+                    raise unverified()
+                freight_by_invoice[voucher] = row.name
+                continue
+            if ((freight_account and row.income_account == freight_account)
+                    or row.dn_detail in seen or row.delivery_note != delivery
                     or expected.get(row.dn_detail) != (row.item_code, units(row))):
                 raise unverified()
             seen.add(row.dn_detail)
@@ -1087,6 +1110,7 @@ def _split_buyer_invoice_scope(company_id, order_id, return_id):
         link = original_lines.get(row.sales_invoice_item)
         quantity = units(row)
         if (not row.name or row.name in seen or not link or link[0] != row.item_code
+                or (freight_account and row.income_account == freight_account)
                 or (row.delivery_note and row.delivery_note != original_delivery)
                 or (row.dn_detail and row.dn_detail != link[1]) or quantity >= 0 or -quantity > returned.get(link, 0)):
             raise unverified()
@@ -1095,7 +1119,8 @@ def _split_buyer_invoice_scope(company_id, order_id, return_id):
     if any(returned.values()):
         raise unverified()
     return {"company_id": tenant, "native_company": company, "order_id": order_id, "currency": currency,
-            "invoice_by_delivery": dict(sorted(invoices.items())), "original_by_credit": {credit_note: original_invoice}}
+            "invoice_by_delivery": dict(sorted(invoices.items())), "original_by_credit": {credit_note: original_invoice},
+            "freight_by_invoice": dict(sorted(freight_by_invoice.items()))}
 
 
 def _split_buyer_posted_revenue(company_id, order_id, return_id):

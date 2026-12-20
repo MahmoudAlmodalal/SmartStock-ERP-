@@ -558,6 +558,98 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
         print("PASS buyer scope matches both posted invoices and the linked non-stock credit without reading money", flush=True)
 
+    def test_internal_buyer_scope_matches_one_approved_retained_freight_line_per_invoice(self):
+        import re
+
+        from erpnext.accounts.doctype.sales_invoice.sales_invoice import SalesInvoice
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _split_buyer_invoice_scope
+        from smartstock.orders import _as_erpnext
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Buyer freight provenance requires the disposable SmartStock fixture.")
+        with signed_in_as(ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            (order,) = reserved_orders(f"SYNTH-BUYER-FREIGHT-SCOPE-{seed}\ti1\t2026-12-01\tRAM-001\t3")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+            center = frappe.db.get_value("Company", company, "cost_center")
+            income = frappe.db.get_value("Company", company, "default_income_account")
+            income_root = frappe.db.get_value("Account", {"company": company, "root_type": "Income", "is_group": 1,
+                                                           "parent_account": ["is", "not set"]}, "name")
+            self.assertTrue(center and income and income_root)
+            confirm_pick(params)
+            (line,) = shipment_options(COMPANY_A, order)["lines"]
+            first = dispatch_order({**params, "operation_reference": str(uuid4()),
+                                    "lines": [{"item_code": line["item_code"], "quantity": 2}]})
+            second = dispatch_order({**params, "operation_reference": str(uuid4())})
+            sale = {**params, "shipment_id": first["shipment_id"]}
+            group, unit = frappe.db.get_value("Item", line["item_code"], ["item_group", "stock_uom"])
+            with _as_erpnext():
+                freight_account = frappe.get_doc({"doctype": "Account", "company": company,
+                    "account_name": f"Synthetic buyer freight income {seed}", "parent_account": income_root,
+                    "is_group": 0, "account_currency": "EUR"}).insert(ignore_permissions=True).name
+                freight_item = frappe.get_doc({"doctype": "Item", "item_code": f"SYNTH-SPLIT-FREIGHT-{seed}",
+                    "item_name": "Synthetic buyer freight", "item_group": group, "stock_uom": unit,
+                    "is_stock_item": 0, "is_sales_item": 1, "has_serial_no": 0, "has_batch_no": 0,
+                }).insert(ignore_permissions=True).name
+
+            insert = SalesInvoice.insert
+            def add_freight(doc, *args, **kwargs):
+                self.assertTrue(not doc.is_return and not doc.update_stock and doc.company == company)
+                doc.append("items", {"item_code": freight_item, "qty": 1, "rate": 10, "income_account": freight_account,
+                                     "cost_center": center, "uom": unit, "stock_uom": unit, "conversion_factor": 1})
+                return insert(doc, *args, **kwargs)
+
+            stock_before = ledger()
+            with patch.object(SalesInvoice, "insert", new=add_freight):
+                bills = [issue_invoice({**params, "shipment_id": shipment["shipment_id"], "operation_reference": ref})["invoice"]
+                         for shipment, ref in ((first, "freight-proof-a"), (second, "freight-proof-b"))]
+            self.assertEqual(ledger(), stock_before)
+            returned = return_shipment({**sale, "operation_reference": "freight-proof-return",
+                                        "lines": [{"item_code": line["item_code"], "quantity": 1}]})
+            approved = inspect_return({**sale, "return_id": returned["return_id"], "operation_reference": "freight-proof-restock",
+                                       "disposition": "restock", "location_id": LOCATION_A1_A01})
+            credit = approved["credit_note"]
+            expected = {}
+            for voucher in bills:
+                [row] = [r for r in frappe.get_doc("Sales Invoice", voucher).items if r.item_code == freight_item]
+                self.assertEqual(row.income_account, freight_account)
+                expected[voucher] = row.name
+            self.assertNotIn(freight_item, {r.item_code for r in frappe.get_doc("Sales Invoice", credit).items})
+            kinds = ("Sales Invoice", "Delivery Note", "Stock Ledger Entry", "GL Entry")
+            before = tuple(frappe.db.count(kind) for kind in kinds)
+            real = frappe.get_all
+
+            def no_money(kind, *args, **kwargs):
+                self.assertNotEqual(kind, "GL Entry")
+                if kind == "Sales Invoice Item":
+                    self.assertTrue({"rate", "amount", "net_amount"}.isdisjoint(args[1]))
+                return real(kind, *args, **kwargs)
+
+            def read(mapping=(freight_item, freight_account)):
+                return _split_buyer_invoice_scope(COMPANY_A, order, returned["return_id"], approved_freight=mapping)
+
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                with patch.object(frappe, "get_all", side_effect=no_money):
+                    scope = read()
+                    self.assertEqual((scope["freight_by_invoice"], scope["original_by_credit"]), (expected, {credit: bills[0]}))
+                    self.assertEqual(code(self, lambda: read(None)), "buyer_invoice_scope_unverified")
+                    self.assertEqual(code(self, lambda: read((freight_item, income))), "buyer_invoice_scope_unverified")
+                    self.assertEqual(code(self, lambda: read((line["item_code"], freight_account))), "buyer_invoice_scope_unverified")
+
+                def tied_to_delivery(kind, *args, **kwargs):
+                    rows = real(kind, *args, **kwargs)
+                    if kind == "Sales Invoice Item" and args[0]["parent"] == bills[0]:
+                        return [frappe._dict({**row, "delivery_note": first["delivery_note"]})
+                                if row.item_code == freight_item else row for row in rows]
+                    return rows
+
+                with patch.object(frappe, "get_all", side_effect=tied_to_delivery):
+                    self.assertEqual(code(self, read), "buyer_invoice_scope_unverified")
+            self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
+        print("PASS buyer scope matches explicitly mapped retained freight without reading money", flush=True)
+
     def test_internal_native_buyer_revenue_reconciles_goods_tax_and_receivable_separately(self):
         import re
 
