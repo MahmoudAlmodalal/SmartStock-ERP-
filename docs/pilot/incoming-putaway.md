@@ -22,6 +22,12 @@ The [dedicated HTTPS rehearsal](https://github.com/MahmoudAlmodalal/SmartStock-E
 
 The [dedicated browser rehearsal](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50614502024) uses the same scope through the read-only panel. On a narrow Arabic screen the assigned receiver explicitly selected the receipt line and entered **٢**. The panel projected zero on the bench and four on A-01; clearing the selection removed the projection. These were projected values only: the two actual quantities were unchanged. The English disabled state and the viewer's refusal exposed no preview. The test panel and its requests are absent from the standard operator build.
 
+The [read-only two-shelf rehearsal](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50616336177) preserved the same two held units and two units remaining on the receipt while A-01 had two available units and B-03 had none. No stock changed. A real shelf from another warehouse was refused. In the [Arabic mobile shelf-switch rehearsal](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50618561252), changing shelves cleared the chosen receipt line, entered quantity and old projection. The receiver had to read the new shelf explicitly before projecting a quantity.
+
+For tracked goods, the [native refusal check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50620288614) rejects the quantity-only preview for serial- and batch-tracked items before presenting receipt evidence or quantities. Keep those goods on the receiving bench. Record only a physically verified identity against the original receipt line; an unreadable label or a serial paired with a different lot needs supervisor review. Treat a quantity match alone as insufficient evidence. This check does not approve tracked put-away or make it available.
+
+The [interface rehearsal](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50622097203) showed the assigned receiver the Arabic guidance for tracked stock without listing a source line or presenting quantities. The viewer still saw only the generic refusal. These screens were read-only; native stock, receipts, bills and the registered movement did not change.
+
 ## Before enabling the operator workflow
 
 | Scenario to validate in SmartStock | Evidence required |
@@ -39,6 +45,7 @@ Use only fixture receipts before opening customer writes. The [two-receipt run](
 
 | What the operator sees | What to do before attempting a new movement |
 |---|---|
+| The item needs review of a serial or batch number | Leave the item in receiving. Verify the markings against the receipt line; escalate a missing or conflicting identity rather than guessing or switching to a quantity-only workflow. |
 | Stock is on the bench, but this receipt has no units left | Check the receipt and physical labels; select the correct receipt rather than moving against the exhausted one. Keep the earlier receipt and transfer unchanged. |
 | The bench has an unexpected reservation | Stop using that bench for put-away. Have the assigned supervisor reconcile the reservation from the warehouse records. Do not clear it to make the screen proceed. |
 | The intended shelf is under count or has an open discrepancy | Keep the items on the bench. Use another approved shelf only if the warehouse lead authorizes it and confirms the physical destination. An expired counting session is not approval to ignore an unresolved discrepancy. |

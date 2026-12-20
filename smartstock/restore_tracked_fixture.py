@@ -11,9 +11,10 @@ from smartstock.catalog import create_product
 from smartstock.combined_opening_rehearsal import CombinedOpeningRow, compare_combined_opening
 from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, WAREHOUSE_A1
 from smartstock.receipt_rules import batch_name
-from smartstock.receipts import post_receipt
+from smartstock.receipts import RECEIPT, post_receipt
 from smartstock.restore_putaway_fixture import SOURCE, TARGET
 from smartstock.restore_supplier_evidence import fingerprint_rows
+from smartstock.tracked_putaway_match import Identity, ReceiptIdentityEvidence, ReceiptLine, reviewed_quantity
 
 
 SKU = "RESTORE-TRACKED-LINK-FIXTURE"
@@ -73,12 +74,21 @@ def tracked_snapshot():
     currency = frappe.db.get_value("Company", company, "default_currency")
     ledger = frappe.get_all(
         "Stock Ledger Entry", filters={"company": company, "item_code": product.item, "is_cancelled": 0},
-        fields=["name", "voucher_no", "voucher_type", "warehouse", "actual_qty", "stock_value_difference",
+        fields=["name", "voucher_no", "voucher_type", "voucher_detail_no", "warehouse", "actual_qty", "stock_value_difference",
                 "serial_and_batch_bundle"])
     if len(ledger) != len(PAIRS):
         raise ValueError("Expected exactly two native tracked receipt movements.")
     expected = [CombinedOpeningRow(COMPANY_A, product.name, LOCATION_A1_A01, serial, "EUR", Decimal(10), lot, EXPIRY)
                 for serial, lot, _ in PAIRS]
+    by_voucher = {}
+    for serial, lot, reference in PAIRS:
+        voucher = frappe.db.get_value(
+            RECEIPT, {"company": COMPANY_A, "warehouse": WAREHOUSE_A1, "location": LOCATION_A1_A01,
+                      "product": product.name, "actor": BOTH_RECEIVER, "operation_ref": reference}, "stock_entry",
+        )
+        if not voucher or voucher in by_voucher:
+            raise ValueError("Expected distinct registered receipts for the two tracked source lines.")
+        by_voucher[voucher] = Identity(serial, lot, 1)
     observed = []
     native_rows = []
     for movement in ledger:
@@ -92,6 +102,18 @@ def tracked_snapshot():
         if len(identity) != 1 or identity[0].qty != 1 or not identity[0].serial_no or not identity[0].batch_no:
             raise ValueError("Expected exactly one linked serial and lot per synthetic movement.")
         evidence = identity[0]
+        expected_identity = by_voucher.pop(movement.voucher_no, None)
+        detail = frappe.db.exists("Stock Entry Detail", {"name": movement.voucher_detail_no, "parent": movement.voucher_no,
+                                  "parenttype": "Stock Entry", "parentfield": "items", "item_code": product.item,
+                                  "t_warehouse": shelf})
+        if not expected_identity or not detail:
+            raise ValueError("The tracked movement must point to the registered receipt's native stock line.")
+        scope = ReceiptLine(COMPANY_A, WAREHOUSE_A1, shelf, movement.voucher_no, movement.voucher_detail_no, product.name)
+        if not evidence.batch_no.startswith(batch_name(product.item, "")):
+            raise ValueError("The tracked lot must belong to this item's native namespace.")
+        actual = Identity(evidence.serial_no, evidence.batch_no.removeprefix(batch_name(product.item, "")), 1)
+        if reviewed_quantity(scope, ReceiptIdentityEvidence(scope, "serial_batch", (expected_identity,)), (actual,)) != 1:
+            raise ValueError("The tracked identity must match its own receipt line.")
         native_batch = frappe.db.get_value("Batch", {"name": evidence.batch_no, "item": product.item},
                                            ["expiry_date"], as_dict=True)
         if not native_batch or not native_batch.expiry_date:
@@ -100,9 +122,9 @@ def tracked_snapshot():
         observed.append(CombinedOpeningRow(COMPANY_A, product.name, LOCATION_A1_A01, evidence.serial_no, currency,
                                             Decimal(str(movement.stock_value_difference)),
                                             evidence.batch_no.removeprefix(batch_name(product.item, "")), expiry))
-        native_rows.append({"ledger": movement.name, "voucher": movement.voucher_no,
+        native_rows.append({"ledger": movement.name, "voucher": movement.voucher_no, "line": movement.voucher_detail_no,
                             "bundle": movement.serial_and_batch_bundle,
                             "serial": evidence.serial_no, "batch": evidence.batch_no})
-    if not compare_combined_opening(expected, observed)["match"]:
+    if by_voucher or not compare_combined_opening(expected, observed)["match"]:
         raise ValueError("Restored native serial–lot links do not match the synthetic manifest.")
     return fingerprint_rows(native_rows)
