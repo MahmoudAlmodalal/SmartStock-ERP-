@@ -5938,7 +5938,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     saves === 2 && await confirm.isEnabled());
   await page.context().close();
 }
-{
+for (const interruptedBy of ["pagehide", "camera-ended"]) {
   await scenario({ reset: true, user: "single" });
   const page = await browser.newPage({ locale: "en" });
   page.setDefaultTimeout(6500);
@@ -5980,10 +5980,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await panel.locator('[data-test="scanner-camera"]').click();
   await started;
   const reply = page.waitForResponse(r => isExactProductLookup(new URL(r.url())));
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event("pagehide"));
-    window.dispatchEvent(new Event("pageshow"));
-  });
+  await page.evaluate(reason => {
+    if (reason === "camera-ended") {
+      // Stopping CanvasCaptureMediaStreamTrack directly does not dispatch
+      // "ended", so the fixture also delivers the device-disconnect event.
+      window.fixtureCameraTrack.stop();
+      window.fixtureCameraTrack.dispatchEvent(new Event("ended"));
+    } else {
+      window.dispatchEvent(new Event("pagehide"));
+      window.dispatchEvent(new Event("pageshow"));
+    }
+  }, interruptedBy);
+  if (interruptedBy === "camera-ended") {
+    await panel.getByText("Scan again or enter manually", { exact: true }).waitFor();
+  }
   openLookup();
   await reply;
   const input = panel.locator('[data-test="scan"]');
@@ -5993,7 +6003,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await manual;
   const result = panel.locator('[data-test="delivery-quantity"]');
   await panel.locator("form .primary:enabled").waitFor();
-  check("leaving receiving releases the camera and a late lookup does not join a later keyboard scan",
+  check(interruptedBy === "pagehide"
+    ? "leaving receiving releases the camera and a late lookup does not join a later keyboard scan"
+    : "an ended receiving camera discards its late barcode lookup and leaves the later keyboard scan usable",
     (await result.inputValue()) === "1" && await page.evaluate(() =>
       window.fixtureCameraStarts === 1 && window.fixtureCameraTrack?.readyState === "ended") &&
       (await scenario({})).receipts === 0);
