@@ -251,6 +251,16 @@ def _supplier_credit_evidence():
     return {"invoices": fingerprint_rows(invoices), "ledger": fingerprint_rows(ledger), "preview_disabled": True}
 
 
+def verify_profitability_preview_disabled():
+    """Check merged site settings without loading or printing any ledger claims."""
+    if not re.fullmatch(f"{FIXTURE_SITE}|{RESTORE_SITE}", frappe.local.site):
+        raise ValueError("Restore checks require a disposable site.")
+    from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, ORDER_PROFITABILITY_REHEARSAL_PROFILE
+
+    if any(key in frappe.conf for key in (ORDER_COST_SCOPE_REHEARSAL_PROFILE, ORDER_PROFITABILITY_REHEARSAL_PROFILE)):
+        raise ValueError("Remove both profitability rehearsal settings before verifying backup and restore.")
+
+
 def snapshot(include_receivables=False, include_supplier_credit=False):
     if not re.fullmatch(f"{FIXTURE_SITE}|{RESTORE_SITE}", frappe.local.site):
         raise ValueError("Restore checks require a disposable site.")

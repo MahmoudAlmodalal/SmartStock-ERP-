@@ -75,6 +75,29 @@ class TestReceivableRestoreEvidence(unittest.TestCase):
             "smartstock.quotes": SimpleNamespace(CUSTOMER="SmartStock Sales Customer"),
         })
 
+    def test_profitability_restore_refuses_either_profile_on_both_disposable_sites(self):
+        import sys
+        from types import SimpleNamespace
+
+        fixture = self._load_fixture()
+        scope = "smartstock_order_cost_scope_rehearsal"
+        preview = "smartstock_order_profitability_rehearsal"
+        report = SimpleNamespace(ORDER_COST_SCOPE_REHEARSAL_PROFILE=scope, ORDER_PROFITABILITY_REHEARSAL_PROFILE=preview)
+        with patch.dict(sys.modules, {"smartstock.operations_report": report}):
+            for site in ("fixture-ci-a.smartstock.localhost", "restore-ci-scratch.smartstock.localhost"):
+                with self.subTest(site=site), patch.object(fixture.frappe, "local", SimpleNamespace(site=site), create=True):
+                    for conf in ({}, {scope: {}}, {preview: {"fixture": "do-not-print"}}):
+                        with patch.object(fixture.frappe, "conf", conf, create=True):
+                            if not conf:
+                                self.assertIsNone(fixture.verify_profitability_preview_disabled())
+                            else:
+                                with self.assertRaisesRegex(ValueError, "Remove both profitability rehearsal settings") as error:
+                                    fixture.verify_profitability_preview_disabled()
+                                self.assertNotIn("do-not-print", str(error.exception))
+            with patch.object(fixture.frappe, "local", SimpleNamespace(site="live.example.invalid"), create=True):
+                with self.assertRaisesRegex(ValueError, "disposable site"):
+                    fixture.verify_profitability_preview_disabled()
+
     def test_exact_dates_and_links_survive_without_exposing_the_synthetic_ids(self):
         fixture = self._load_fixture()
 

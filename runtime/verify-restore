@@ -51,6 +51,7 @@ bench --site "$src" execute smartstock.restore_tracked_fixture.seed_tracked
 db="$scratch/database.sql.gz"
 pub="$scratch/public.tar"
 priv="$scratch/private.tar"
+bench --site "$src" execute smartstock.restore_fixture.verify_profitability_preview_disabled
 bench --site "$src" backup --with-files --backup-path-conf "$scratch/site-config.json" \
     --backup-path-db "$db" --backup-path-files "$pub" --backup-path-private-files "$priv"
 snapshot "$src" "$scratch/source.json"
@@ -66,6 +67,7 @@ if [[ -n $key ]]; then
 fi
 bench --site "$dst" restore "$db" --with-public-files "$pub" --with-private-files "$priv" --db-root-password "${DB_ROOT_PASSWORD:?}" --force
 bench --site "$dst" migrate --skip-search-index
+bench --site "$dst" execute smartstock.restore_fixture.verify_profitability_preview_disabled
 snapshot "$dst" "$scratch/restored.json"
 diff -u "$scratch/source.json" "$scratch/restored.json"
 echo "PASS memberships, companies, stock ledger, audit, public and private attachments, and pending work match"
@@ -102,6 +104,7 @@ if supplier_credit is not None:
     assert supplier_credit["preview_disabled"] is True, "Supplier preview was enabled during restore verification"
     print("PASS supplier credit restore preserves the original bill and independent ledger while preview stays disabled")
 PROCUREMENT
+echo "PASS profitability rehearsal settings are absent before backup and after restore"
 echo "PASS restored site has an empty background queue"
 echo "Restore and verification took $((SECONDS - seconds_before)) seconds"
 BENCH

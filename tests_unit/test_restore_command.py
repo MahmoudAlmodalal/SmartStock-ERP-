@@ -20,6 +20,7 @@ set -euo pipefail
 [[ $1 == run && $2 == --rm && $3 == -T && $4 == bench ]]
 shift 4
 export PATH="$PWD:$PATH" DB_ROOT_PASSWORD=synthetic ADMIN_PASSWORD=synthetic
+rm -f source-profitability-checked restored-profitability-checked backup-written destination-migrated
 exec "$@"
 ''')
             bench = fake / "bench"
@@ -29,12 +30,21 @@ site=
 if [[ $1 == --site ]]; then site=$2; shift 2; fi
 case "$1" in
     execute)
-        if [[ $2 == smartstock.restore_putaway_fixture.seed_putaway ]]; then
+        if [[ $2 == smartstock.restore_fixture.verify_profitability_preview_disabled ]]; then
+            if [[ $site == fixture-* ]]; then
+                [[ ! -f backup-written && ${SOURCE_PROFITABILITY_CONFIGURED:-0} == 0 ]]
+                touch source-profitability-checked
+            else
+                [[ -f destination-migrated && ${RESTORED_PROFITABILITY_CONFIGURED:-0} == 0 ]]
+                touch restored-profitability-checked
+            fi
+        elif [[ $2 == smartstock.restore_putaway_fixture.seed_putaway ]]; then
             touch putaway-seeded
         elif [[ $2 == smartstock.restore_tracked_fixture.seed_tracked ]]; then
             touch tracked-seeded
         elif [[ $2 == smartstock.restore_fixture.snapshot ]]; then
             [[ -f putaway-seeded && -f tracked-seeded ]]
+            if [[ $site == restore-* ]]; then [[ -f restored-profitability-checked ]]; fi
             linked_hash=original-links
             allocation_hash=original-allocation
             receivable_hash=original-receivables
@@ -66,6 +76,8 @@ case "$1" in
         fi
         ;;
     backup)
+        [[ -f source-profitability-checked ]]
+        touch backup-written
         while [[ $# -gt 1 && $1 != --backup-path-conf ]]; do shift; done
         [[ $1 == --backup-path-conf ]]
         printf '%s\\n' '{"encryption_key":"-qsynthetic-test-key=="}' > "$2"
@@ -76,7 +88,8 @@ case "$1" in
         touch key-as-value
         ;;
     restore) [[ -f key-as-value ]]; ;;
-    new-site|migrate|drop-site) ;;
+    migrate) touch destination-migrated ;;
+    new-site|drop-site) ;;
     *) exit 22 ;;
 esac
 ''')
@@ -86,6 +99,15 @@ esac
                                        env={**os.environ, "SMARTSTOCK_REQUIRE_RECEIVABLES": "1",
                                             "SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT": "1"})
             self.assertEqual(completed.returncode, 0, completed.stderr)
+            marker = "PASS profitability rehearsal settings are absent before backup and after restore"
+            self.assertIn(marker, completed.stdout)
+            for variable in ("SOURCE_PROFITABILITY_CONFIGURED", "RESTORED_PROFITABILITY_CONFIGURED"):
+                with self.subTest(variable=variable):
+                    blocked = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True,
+                                             text=True, timeout=15, env={**os.environ, variable: "1"})
+                    self.assertNotEqual(blocked.returncode, 0)
+                    self.assertNotIn(marker, blocked.stdout)
+                    self.assertEqual((fake / "backup-written").exists(), variable.startswith("RESTORED_"))
             self.assertIn("PASS restored site has an empty background queue", completed.stdout)
             self.assertIn("2 invoice lot links, 1 price proposal records", completed.stdout)
             self.assertIn("PASS supplier payment allocation snapshot: 1 exact posted allocations", completed.stdout)
