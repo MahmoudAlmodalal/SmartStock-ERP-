@@ -28,7 +28,7 @@ function expectedStatus(result, expected, check) {
 export async function probe() {
   const mode = process.env.PUTAWAY_PREVIEW_MODE;
   const port = Number(process.env.PUTAWAY_FIXTURE_PORT);
-  if (!["off", "on"].includes(mode) || process.env.PUTAWAY_FIXTURE_SITE !== SITE ||
+  if (!["off", "on", "tracked-off", "tracked-on"].includes(mode) || process.env.PUTAWAY_FIXTURE_SITE !== SITE ||
       !Number.isSafeInteger(port) || port < 1 || port > 65535 || !process.env.PUTAWAY_FIXTURE_PASSWORD_FILE) {
     throw new Error("Dedicated fixture settings are required.");
   }
@@ -75,6 +75,44 @@ export async function probe() {
     } finally { await session.close(); }
   }
   try {
+    if (mode === "tracked-off" || mode === "tracked-on") {
+      const endpoint = "tracked_receiving_counts_fixture";
+      const first = { company_id, warehouse_id, review_key: "dcc02175-19db-40d7-b9e3-230b0d77676c" };
+      const second = { ...first, review_key: "b615fbf4-44ae-403a-a894-bf74efc87ee2" };
+      await withSession(employee, async read => {
+        const outcome = await read(endpoint, first);
+        if (mode === "tracked-off") {
+          expectedStatus(outcome, 403, "tracked counts disabled before explicit opt-in");
+          assert.equal(outcome.error, "permission_denied");
+          assert(outcome.data == null, "Disabled tracked reading returned data.");
+          return;
+        }
+        expectedStatus(outcome, 200, "assigned receiver tracked counts");
+        assert.deepEqual(outcome.data, { remaining_on_order: 3, physically_missing: 2,
+          unidentified_on_hold: 1, identified_unposted: 0 });
+        const separate = await read(endpoint, second);
+        expectedStatus(separate, 200, "second native order with the same SKU");
+        assert.deepEqual(separate.data, { remaining_on_order: 0, physically_missing: 0,
+          unidentified_on_hold: 0, identified_unposted: 0 });
+        const unknown = await read(endpoint, { ...first, review_key });
+        expectedStatus(unknown, 409, "unknown tracked evidence key");
+        assert(unknown.data == null, "An unknown key returned data.");
+        const unassigned = await read(endpoint, { ...first, warehouse_id: "a0000000-0000-4000-8001-000000000002" });
+        expectedStatus(unassigned, 403, "unassigned warehouse cannot read tracked counts");
+        assert(unassigned.data == null, "An unassigned warehouse returned data.");
+      });
+      if (mode === "tracked-on") {
+        await withSession(viewer, async read => {
+          const denied = await read(endpoint, first);
+          expectedStatus(denied, 403, "viewer cannot read tracked counts");
+          assert(denied.data == null, "A viewer received tracked counts.");
+        });
+        console.log("PASS tracked receiving HTTPS fixture: two separate orders, counts only, assigned receiver only");
+      } else {
+        console.log("PASS tracked receiving HTTPS fixture is off before explicit opt-in");
+      }
+      return;
+    }
     if (mode === "off") {
       await withSession(employee, async (read, page) => {
         for (const denied of [await read(method, scope),

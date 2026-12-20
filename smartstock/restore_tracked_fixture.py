@@ -266,3 +266,45 @@ def tracked_purchase_order_snapshot():
     if not primary_seen or not other_seen:
         raise ValueError("Missing one of the original synthetic purchase orders.")
     return fingerprint_rows(rows)
+
+
+TRACKED_COUNTS_HTTPS_SITE = "fixture-putaway-preview-ci-a.smartstock.localhost"
+TRACKED_COUNTS_FIRST_KEY = "dcc02175-19db-40d7-b9e3-230b0d77676c"
+TRACKED_COUNTS_OTHER_KEY = "b615fbf4-44ae-403a-a894-bf74efc87ee2"
+
+
+def _tracked_counts_https_company():
+    if frappe.local.site != TRACKED_COUNTS_HTTPS_SITE:
+        raise ValueError("Tracked counts HTTPS checks require their dedicated disposable site.")
+    return _scope(SOURCE)[0]
+
+
+def prepare_tracked_counts_https():
+    from smartstock.putaway_preview import TRACKED_COUNT_PROFILE
+
+    company = _tracked_counts_https_company()
+    seed_tracked_purchase_orders()
+    product = _order_fixture_product()
+    hold = frappe.db.get_value("Warehouse", {"warehouse_name": PO_WAREHOUSE, "company": company}, "name")
+    supplier = frappe.db.get_value("Supplier", {"supplier_name": PO_VENDOR}, "name")
+    orders = frappe.get_all("Purchase Order", {"supplier": supplier, "company": company, "docstatus": 1},
+                            pluck="name", limit_page_length=3)
+    lines = frappe.get_all("Purchase Order Item", {"parent": ["in", orders], "parenttype": "Purchase Order",
+                                                   "parentfield": "items", "item_code": product.item},
+                           ["name", "parent", "qty"], limit_page_length=3)
+    config = {10: (TRACKED_COUNTS_FIRST_KEY, 8, PRIMARY_SERIALS), 1: (TRACKED_COUNTS_OTHER_KEY, 1, OTHER_SERIALS)}
+    if len(lines) != 2 or {line.qty for line in lines} != set(config):
+        raise ValueError("Expected both original, independent synthetic purchase order lines.")
+    reviews = {}
+    for line in lines:
+        key, physically_seen, verified = config[line.qty]
+        reviews[key] = {"order": line.parent, "line": line.name, "product": product.name, "hold": hold,
+                        "supplier": supplier, "verified": list(verified), "physically_seen": physically_seen}
+    return {TRACKED_COUNT_PROFILE: {COMPANY_A: {WAREHOUSE_A1: reviews}}}
+
+
+def tracked_counts_https_snapshot():
+    company = _tracked_counts_https_company()
+    docs = {dt: frappe.db.count(dt, {"company": company}) for dt in
+            ("Purchase Receipt", "Purchase Invoice", "Stock Entry", "Stock Ledger Entry", "Serial No")}
+    return {"docs": docs, "tracked_purchase_orders": tracked_purchase_order_snapshot()}

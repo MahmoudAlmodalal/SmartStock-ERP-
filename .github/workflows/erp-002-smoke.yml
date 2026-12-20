@@ -386,6 +386,37 @@ jobs:
           runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.operator_preview_snapshot > "$after"
           cmp "$before" "$after"
           echo "PASS read-only put-away left native stock, receipts, bills and registered transfer unchanged"
+      - name: Verify tracked receiving counts through synthetic authenticated HTTPS
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[tracked-counts-https-ci]') }}
+        timeout-minutes: 8
+        run: |
+          run=putaway-preview-ci
+          export PUTAWAY_FIXTURE_SITE="fixture-${run}-a.smartstock.localhost"
+          export PUTAWAY_FIXTURE_PASSWORD_FILE="$PWD/runtime/.local/tenant-fixtures/$run/password"
+          runtime/setup-tenant-fixtures "$run"
+          export PUTAWAY_FIXTURE_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          flag=smartstock_tracked_receiving_fixture_read_api
+          profile=smartstock_tracked_receiving_fixture_counts
+          settings="$RUNNER_TEMP/tracked-counts-settings.json"
+          before="$RUNNER_TEMP/tracked-counts-before.json"
+          after="$RUNNER_TEMP/tracked-counts-after.json"
+          trap 'runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$flag" 0; rm -f "$settings"' EXIT
+          umask 077
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$flag" 0
+          PUTAWAY_PREVIEW_MODE=tracked-off node frontend/e2e/putaway-fixture-read-probe.mjs
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_tracked_fixture.prepare_tracked_counts_https > "$settings"
+          value=$(python3 -c 'import json,pathlib,sys; print(json.dumps(json.loads(pathlib.Path(sys.argv[1]).read_text().strip().splitlines()[-1])[sys.argv[2]]))' "$settings" "$profile")
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$profile" "$value"
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$flag" 1
+          runtime/compose restart backend
+          curl --fail --silent --show-error --insecure --max-time 5 --retry 12 --retry-all-errors --retry-delay 2 \
+            --resolve "$PUTAWAY_FIXTURE_SITE:$PUTAWAY_FIXTURE_PORT:127.0.0.1" \
+            "https://$PUTAWAY_FIXTURE_SITE:$PUTAWAY_FIXTURE_PORT/smartstock" >/dev/null
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_tracked_fixture.tracked_counts_https_snapshot > "$before"
+          PUTAWAY_PREVIEW_MODE=tracked-on node frontend/e2e/putaway-fixture-read-probe.mjs
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_tracked_fixture.tracked_counts_https_snapshot > "$after"
+          cmp "$before" "$after"
+          echo "PASS tracked receiving HTTPS left native receipts, invoices, serial cards and stock ledger unchanged"
       - name: Check read-only partial supplier bills in native Catalog
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-catalog-ci]') }}
         timeout-minutes: 8
