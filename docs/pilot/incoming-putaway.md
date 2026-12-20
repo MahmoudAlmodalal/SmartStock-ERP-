@@ -41,6 +41,8 @@ The [separate-order check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/a
 
 Keep the unreadable unit physically aside and unavailable. Do not copy a sibling serial, book an unidentified unit, or tell the supplier that three units are missing. The fixture simulated supervisor verification and posted the eighth unit to the bench, not to a saleable shelf. It did not prove an operator screen, a durable exception record, approval by a distinct supervisor, safe retry after a lost response, or recovery of that exception after restore.
 
+The [isolated purchase-order restore](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50648399023) matched the original purchase order lines, receipt children, serials, bundles and native ledger entries across two orders. The synthetic count of eight physically present was supplied again to the check; no durable unreadable-serial exception or approval decision was restored.
+
 ## Before enabling the operator workflow
 
 | Scenario to validate in SmartStock | Evidence required |
@@ -65,6 +67,20 @@ Use only fixture receipts before opening customer writes. The [two-receipt run](
 | A response was lost and the move may have committed | Recheck or retry the original request with the same reference and quantities. Do not start another move until the outcome is known. |
 
 In the sign-off record, separate manual observation of an operator from automated fixture evidence. Record the candidate commit, test roles, expected and observed balances, approved exception handling, and original move reference or proof that no move was created. Keep underlying operational documents outside the repository. Live posting, external writers, tracked put-away and operator acceptance remain out of scope for these automated checks.
+
+### Rehearse an unreadable serial with a supervisor
+
+This is a test to run once the [tracked receiving workflow](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/40) can store and reopen an exception. It is not a procedure for live inventory. Use two orders for the same SSD and supplier, plus separate receiver, supervisor and unassigned test accounts. Do not give the receiver administrator access to finish the exercise.
+
+| Check | Evidence to record |
+|---|---|
+| Receiver counts 8 of 10 and scans 7; a separate order receives 1 of 1 | Record the original order line, 7 registered, 3 still open, 1 unidentified held and 2 missing. The other order's serial is not available to resolve this one. No fake serial, saleable stock or supplier bill should be created. |
+| Close the page and sign in again | Find the same durable exception, tied to the original warehouse and order line, not to the last open screen or SKU. Confirm that the physical hold and the absence of a stock record for the eighth unit are still separate facts. |
+| Try to resolve the exception outside its scope | A receiver without supervisor permission, a viewer or unassigned account, a different order line and a serial already in use must not resolve it. Record the refusal and confirm that the exception, ledger and each order's quantities did not change. |
+| An assigned supervisor physically verifies the eighth unit | Record the authorized actor, original exception and order line, new receipt line and native ledger entry. Confirm 8 registered but 2 still missing; the newly received unit is on the receiving bench and cannot be sold there. |
+| Interrupt the response and retry the same resolution | Reopen the saved resolution, with the same receipt and ledger references. Conflicting details must not reuse it as a new operation. On an isolated restore, compare the saved exception, decision, actor and movement, not just the quantity on the order. |
+
+Keep this rehearsal pending until the evidence includes the actual SmartStock screen, the operator roles and the native records. A server-created fixture receipt or a restored purchase order alone does not satisfy it.
 
 ### Local visual check (synthetic only)
 
