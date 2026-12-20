@@ -6032,27 +6032,36 @@ for (const interruptedBy of ["pagehide", "camera-ended"]) {
     url.searchParams.get("search") === "RAM-001" && url.searchParams.get("exact") === "1";
   let release;
   const delayed = new Promise(resolve => { release = resolve; });
-  await page.route(exact, async route => { await delayed; await route.continue(); }, { times: 1 });
+  await page.route(exact, async route => {
+    await delayed;
+    // The browser deliberately aborts the first intercepted GET.
+    await route.continue().catch(() => {});
+  }, { times: 1 });
   let writes = 0;
   page.on("request", request => { if (isFixturePost(request, "change_delivery_line")) writes++; });
   const enterCode = async () => { await input.fill("RAM-001"); await input.press("Enter"); };
   const first = page.waitForRequest(request => exact(new URL(request.url())));
   await enterCode();
-  await first;
-  await quantity.fill("4");
   const firstRequest = await first;
+  const aborted = page.waitForEvent("requestfailed", { predicate: request => request === firstRequest });
+  await quantity.fill("4");
+  const canceled = await aborted;
   const second = page.waitForResponse(response => exact(new URL(response.url())) && response.ok() &&
     response.request() !== firstRequest);
   await enterCode();
-  release();
+  // The second lookup must finish while the obsolete first route is still held.
   await second;
+  await page.waitForFunction(() => document.querySelector('[data-test="delivery-quantity"]').value === "5");
+  assert.equal(await panel.getByRole("alert").count(), 0);
+  release();
   // The explicit miss enters the same serialized scan queue, so its warning
   // means both RAM reads have finished applying (or been discarded).
   await input.fill("FIXTURE-CODE-NOT-IN-CATALOG");
   await input.press("Enter");
   await panel.getByText("Scan again or enter manually", { exact: true }).waitFor();
-  check("a delayed delivery scan cannot change a manually edited quantity and a new scan counts only once",
-    await quantity.inputValue() === "5" && writes === 0 && (await scenario({})).receipts === 0);
+  check("manual receiving edits cancel an obsolete barcode read and a fresh scan can finish without waiting",
+    canceled.failure()?.errorText === "net::ERR_ABORTED" && await quantity.inputValue() === "5" &&
+    writes === 0 && (await scenario({})).receipts === 0);
   await page.close();
 }
 {

@@ -231,7 +231,7 @@ export function toApiError(status: number, body: any): ApiError {
   return new ApiError("unknown", status, "Request failed.");
 }
 
-async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>, cache?: RequestCache): Promise<{ status: number; data: T }> {
+async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>, cache?: RequestCache, signal?: AbortSignal): Promise<{ status: number; data: T }> {
   const clean = Object.fromEntries(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ""),
   );
@@ -242,6 +242,7 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
       method,
       credentials: "same-origin",
       cache,
+      ...(signal ? { signal } : {}),
       headers: {
         Accept: "application/json",
         ...(method === "POST"
@@ -710,8 +711,10 @@ export const api = {
   saveDashboard: (company_id: string, view: string) =>
     call<{ dashboard_view: string }>("POST", "set_dashboard_view", { company_id, view }),
   context: (company_id?: string) => call<Context>("GET", "context", { company_id }).then((r) => r.data),
-  products: (company_id: string, search?: string, exact = false) =>
-    call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, exact: exact ? 1 : undefined, active: 1, page_size: 100 }).then((r) => r.data),
+  products: (company_id: string, search?: string, exact = false, signal?: AbortSignal) =>
+    call<{ products: Product[]; total: number }>(
+      "GET", "list_products", { company_id, search, exact: exact ? 1 : undefined, active: 1, page_size: 100 }, undefined, signal,
+    ).then((r) => r.data),
   locations: (company_id: string, search?: string, page=1) =>
     call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page, page_size: 100 }).then((r) => r.data),
   balances: (company_id: string, search?: string, page = 1) =>

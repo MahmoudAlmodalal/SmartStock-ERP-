@@ -66,6 +66,26 @@ describe("blind count workspace API", () => {
   });
 });
 
+describe("cancellable product reads", () => {
+  it("forwards the receiving signal only with the exact, read-only product lookup", async () => {
+    const controller = new AbortController();
+    const products = { products: [], total: 0 };
+    const fetchProduct = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ message: products }) });
+    vi.stubGlobal("fetch", fetchProduct);
+    try {
+      await expect(api.products("fixture-company", "RAM-001", true, controller.signal)).resolves.toEqual(products);
+      expect(fetchProduct).toHaveBeenLastCalledWith(
+        "/api/method/smartstock.api.v1.list_products?company_id=fixture-company&search=RAM-001&exact=1&active=1&page_size=100",
+        expect.objectContaining({ method: "GET", signal: controller.signal, body: undefined }),
+      );
+      await api.products("fixture-company");
+      expect(fetchProduct.mock.lastCall?.[1]).not.toHaveProperty("signal");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("order list page sizes", () => {
   it("requests only five waiting orders for a preview and retains 100 for the full list", async () => {
     const fetchOrders = vi.fn().mockResolvedValue({

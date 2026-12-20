@@ -13,7 +13,12 @@ const emit = defineEmits<{ posted: [] }>();
 const createId = () => crypto.randomUUID();
 let reference = createId();
 let manualEditRevision = 0;
-function invalidatePendingScans() { manualEditRevision++; }
+let activeBarcodeLookup: AbortController | undefined;
+function invalidatePendingScans() {
+  manualEditRevision++;
+  activeBarcodeLookup?.abort();
+  activeBarcodeLookup = undefined;
+}
 function changeShelf() {
   invalidatePendingScans();
   clearTracking();
@@ -301,6 +306,7 @@ async function refresh() {
   }
 }
 function close() {
+  invalidatePendingScans();
   resetSupervisorCheck();
   supervisorReference.value = "";
   stopDeliveryWatch();
@@ -510,6 +516,15 @@ async function confirmMine() {
     if (attempted) emit("posted");
   } finally { busy.value = false; }
 }
+async function readBarcode(code: string) {
+  const lookup = new AbortController();
+  activeBarcodeLookup = lookup;
+  try {
+    return await api.products(props.company, code, true, lookup.signal);
+  } finally {
+    if (activeBarcodeLookup === lookup) activeBarcodeLookup = undefined;
+  }
+}
 let queue = Promise.resolve();
 function scan(code: string, stillActive?: () => boolean) {
   const active = scope.value;
@@ -521,7 +536,7 @@ function scan(code: string, stillActive?: () => boolean) {
     if (!active || !scopeReady.value || !current() || busy.value || readbackRequired.value || staleEdit.value) return;
     error.value = "";
     const local=items.value.filter(p=>p.sku===code.toUpperCase() || p.barcode===code);
-    const matches = navigator.onLine ? await api.products(props.company,code,true) : {total:local.length,products:local};
+    const matches = navigator.onLine ? await readBarcode(code) : {total:local.length,products:local};
     if (!current() || staleEdit.value) return;
     const shelves = props.locations.filter(l=>l.active && l.warehouse_id===active.warehouse && l.location_code===code);
     if (matches.total + shelves.length !== 1) {
