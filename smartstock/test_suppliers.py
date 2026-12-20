@@ -1051,7 +1051,7 @@ class TestSupplierInvoice(IntegrationTestCase):
                     *scope, source_key=str(uuid4()), review_key=str(uuid4()))), "putaway_identity_review_required")
         self.assertEqual(counts(), snapshot)
 
-    def test_native_tracked_partial_putaway_preserves_unmoved_identities_on_both_receipts(self):
+    def test_native_tracked_receipts_separate_waiting_quarantine_and_saleable_shelf(self):
         import re
         from uuid import uuid4
 
@@ -1237,6 +1237,54 @@ class TestSupplierInvoice(IntegrationTestCase):
             with self.assertRaises(IdentityReviewRequired):
                 reviewed_held_serial_quantity(evidence.scope, evidence, held, (selected,))
         self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 1, before[3]))
+
+        # Native quarantine is a separate non-saleable leaf. Do not simulate a
+        # stock loss or change the original purchase receipt's quantities.
+        suspect_lot = batch_name(item, same_receipt.lot)
+        with _as_erpnext():
+            quarantine = frappe.get_doc({
+                "doctype": "Warehouse", "warehouse_name": f"{hold_label} Quarantine",
+                "parent_warehouse": parent, "is_group": 0, "company": company,
+            }).insert(ignore_permissions=True).name
+            isolate = frappe.get_doc({
+                "doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": company,
+                "items": [{"item_code": item, "qty": 1, "s_warehouse": hold, "t_warehouse": quarantine,
+                           "use_serial_batch_fields": 1, "serial_no": same_receipt.serial, "batch_no": suspect_lot}],
+            })
+            isolate.flags.ignore_permissions = True
+            isolate.insert()
+            isolate.submit()
+        self.assertEqual(len({hold, shelf, quarantine}), 3)
+        self.assertNotIn(quarantine, _shelves(COMPANY_A))
+        quarantine_ledger = frappe.get_all(
+            "Stock Ledger Entry", {"company": company, "item_code": item, "is_cancelled": 0,
+                                   "voucher_type": "Stock Entry", "voucher_no": isolate.name},
+            ["voucher_detail_no", "warehouse", "actual_qty", "serial_and_batch_bundle"],
+        )
+        self.assertCountEqual([(row.voucher_detail_no, row.warehouse, row.actual_qty) for row in quarantine_ledger],
+                              [(isolate.items[0].name, hold, -1), (isolate.items[0].name, quarantine, 1)])
+        self.assertEqual(len({row.serial_and_batch_bundle for row in quarantine_ledger}), 2)
+        for row in quarantine_ledger:
+            self.assertTrue(row.serial_and_batch_bundle)
+            entries = frappe.get_all(
+                "Serial and Batch Entry", {"parent": row.serial_and_batch_bundle, "parentfield": "entries",
+                                           "parenttype": "Serial and Batch Bundle", "docstatus": 1},
+                ["serial_no", "batch_no", "qty"],
+            )
+            self.assertEqual([(entry.serial_no, entry.batch_no, entry.qty) for entry in entries],
+                             [(same_receipt.serial, suspect_lot, row.actual_qty)])
+        for identity, warehouse in ((selected, shelf), (same_receipt, quarantine), (other_receipt, hold)):
+            self.assertTrue(frappe.db.exists("Serial No", {"name": identity.serial, "company": company,
+                                                          "item_code": item, "warehouse": warehouse,
+                                                          "batch_no": batch_name(item, identity.lot), "status": "Active"}))
+        self.assertEqual((balance(hold), balance(quarantine), balance(shelf)), (1, 1, shelf_before + 1))
+        self.assertEqual(_allocate(item, 3, _shelves(COMPANY_A), {}), ([(shelf, 1)], 2))
+        self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 2, before[3]))
+        first_receipt = original_evidence[0]
+        with self.assertRaises(IdentityReviewRequired):
+            reviewed_held_serial_quantity(first_receipt.scope, first_receipt,
+                                          ReceiptIdentityEvidence(first_receipt.scope, first_receipt.mode, ()),
+                                          (same_receipt,))
 
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
         import re
