@@ -6940,10 +6940,13 @@ if (results.every(([, ok]) => ok)) {
 // Post one separately scoped synthetic line at the end, so earlier fixture evidence is unchanged.
 if (results.every(([, ok]) => ok)) {
   const receiver = await context.newPage();
+  let sent = 0, simulated = false, interceptedReads = 0;
   try {
     assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
     const company = receiptScope.company_id;
     await receiver.goto(`${BASE}/smartstock/#/${company}/receiving`);
+    await receiver.bringToFront();
+    await receiver.locator('[data-test="locale"]').selectOption("en");
     const shared = receiver.locator(".delivery");
     await shared.locator("summary").click();
     const shelf = shared.locator('[data-test="delivery-shelf"]');
@@ -6959,14 +6962,15 @@ if (results.every(([, ok]) => ok)) {
       const button = document.querySelector('[data-test="delivery-confirm-mine"]');
       return button && !button.disabled;
     });
-    const listRead = url => url.origin === BASE && url.pathname.endsWith(".delivery_lines") &&
-      url.searchParams.get("company_id") === company && url.searchParams.get("delivery") === draft.body.delivery;
-    let sent = 0, simulated = false;
+    const listRead = url => url.origin === new URL(BASE).origin && url.pathname.endsWith(".delivery_lines") &&
+      url.searchParams.get("company_id") === company && url.searchParams.get("warehouse") === draft.body.warehouse &&
+      url.searchParams.get("delivery") === draft.body.delivery;
     const countConfirm = request => {
       if (isFixturePost(request, "change_delivery_line") && request.postDataJSON().action === "confirm") sent++;
     };
     const delayedPosted = async route => {
-      if (sent !== 1 || simulated) return route.continue();
+      interceptedReads++;
+      if (sent !== 1 || simulated || route.request().method() !== "GET") return route.continue();
       const actual = await route.fetch();
       assert.ok(actual.ok());
       const body = await actual.json();
@@ -6981,13 +6985,22 @@ if (results.every(([, ok]) => ok)) {
     await receiver.route(listRead, delayedPosted);
     try {
       receiver.once("dialog", dialog => dialog.accept());
-      const posting = await fixturePostReply(receiver, "change_delivery_line", () => confirm.click());
+      const [posting, staleReply] = await Promise.all([
+        fixturePostReply(receiver, "change_delivery_line", () => confirm.click()),
+        receiver.waitForResponse(response => response.ok() && listRead(new URL(response.url())) &&
+          response.request().method() === "GET" && simulated),
+      ]);
       assert.equal(posting.body.action, "confirm");
       const postedId = posting.data.result.movement_id;
       const operation = posting.data.request.operation_ref;
       assert.ok(postedId && operation);
+      const stale = (await staleReply.json()).message.lines.find(row => row.id === draft.data.id);
+      assert.equal(stale?.result, null, "The first read after confirmation must actually carry the fixture's stale draft.");
+      assert.equal(stale?.revision, draft.data.revision);
       const notice = shared.locator('[data-test="delivery-saved-readback"]');
-      await notice.getByText(/Stock confirmation was acknowledged/).waitFor();
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /Stock confirmation was acknowledged/);
+      assert(await shared.locator('[data-test="delivery-save"]').isDisabled());
       assert(await confirm.isDisabled());
       assert.equal(sent, 1);
 
@@ -7011,7 +7024,8 @@ if (results.every(([, ok]) => ok)) {
       await receiver.unroute(listRead, delayedPosted);
     }
   } catch (error) {
-    console.log("shared posted-readback fixture failed:", String(error).slice(0, 450));
+    const locale = await receiver.locator("html").getAttribute("lang").catch(() => null);
+    console.log("shared posted-readback fixture failed:", { sent, simulated, interceptedReads, locale }, String(error).slice(0, 450));
     check("real: an acknowledged shared stock posting stays locked until the exact native receipt is read back", false);
   } finally {
     await receiver.close();
