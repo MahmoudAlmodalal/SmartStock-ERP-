@@ -7061,6 +7061,90 @@ if (results.every(([, ok]) => ok)) {
   }
 }
 
+// Lose only the acknowledgement after an actual posting on a separate disposable delivery.
+if (results.every(([, ok]) => ok)) {
+  const receiver = await context.newPage();
+  const proof = "real: a lost shared stock confirmation only reads the recorded native receipt and leaves other lines unsent";
+  let sent = 0, stale = false;
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const company = receiptScope.company_id;
+    await receiver.goto(`${BASE}/smartstock/#/${company}/receiving`);
+    await receiver.bringToFront();
+    await receiver.locator('[data-test="locale"]').selectOption("en");
+    const shared = receiver.locator(".delivery");
+    await shared.locator("summary").click();
+    await shared.locator('[data-test="delivery-shelf"]').selectOption(receiptScope.location_id);
+    await shared.locator("button").first().click();
+    const save = shared.locator('[data-test="delivery-save"]');
+    const add = async () => {
+      await shared.locator('[data-test="delivery-product"]').selectOption(receiptScope.product_id);
+      return fixturePostReply(receiver, "change_delivery_line", () => save.click());
+    };
+    const draft = await add();
+    const next = await add();
+    assert.notEqual(draft.data.id, next.data.id);
+    const confirm = shared.locator('[data-test="delivery-confirm-mine"]');
+    await confirm.getByText(/\(2\)/).waitFor();
+    const listRead = url => url.origin === new URL(BASE).origin && url.pathname.endsWith(".delivery_lines") &&
+      url.searchParams.get("company_id") === company && url.searchParams.get("warehouse") === draft.body.warehouse &&
+      url.searchParams.get("delivery") === draft.body.delivery;
+    const countConfirm = request => {
+      if (isFixturePost(request, "change_delivery_line") && request.postDataJSON().action === "confirm") sent++;
+    };
+    const returnStale = async route => {
+      if (sent !== 1 || stale) return route.continue();
+      const actual = await route.fetch();
+      assert.ok(actual.ok());
+      const body = await actual.json();
+      const line = body.message.lines.find(row => row.id === draft.data.id);
+      assert.ok(line?.result?.movement_id);
+      line.result = null;
+      line.revision = draft.data.revision;
+      stale = true;
+      await route.fulfill({ response: actual, json: body });
+    };
+    receiver.on("request", countConfirm);
+    await receiver.route(listRead, returnStale);
+    try {
+      receiver.once("dialog", dialog => dialog.accept());
+      const [committed, staleReply] = await Promise.all([
+        fixturePostReply(receiver, "change_delivery_line", () => confirm.click(), { loseReply: true }),
+        receiver.waitForResponse(response => response.ok() && listRead(new URL(response.url())) && stale),
+      ]);
+      assert.equal(committed.body.id, draft.data.id);
+      const staleRows = (await staleReply.json()).message.lines;
+      assert(staleRows.every(line => line.result === null), "Both lines must still appear unposted in the deliberately stale read.");
+      const notice = shared.locator('[data-test="delivery-saved-readback"]');
+      const reference = shared.locator('[data-test="delivery-receipt-reference"]');
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /couldn't verify the stock confirmation/);
+      const locked = await confirm.isDisabled() && await save.isDisabled() && await reference.count() === 0 && sent === 1;
+      const [refreshed] = await Promise.all([
+        receiver.waitForResponse(response => response.ok() && listRead(new URL(response.url()))),
+        notice.locator('[data-test="delivery-saved-read-retry"]').click(),
+      ]);
+      await reference.waitFor();
+      await notice.waitFor({ state: "detached" });
+      const rows = (await refreshed.json()).message.lines;
+      const first = rows.find(row => row.id === draft.data.id);
+      const untouched = rows.find(row => row.id === next.data.id);
+      check(proof, locked && rows.length === 2 && !!first?.result?.movement_id &&
+        first.result.movement_id === committed.data.result.movement_id && untouched?.result === null &&
+        untouched.revision === next.data.revision && sent === 1 && await reference.count() === 1 &&
+        await reference.textContent() === first.result.movement_id && (await confirm.textContent()).includes("(1)"));
+    } finally {
+      receiver.off("request", countConfirm);
+      await receiver.unroute(listRead, returnStale);
+    }
+  } catch (error) {
+    console.log("uncertain shared receipt fixture failed:", { sent, stale }, String(error).slice(0, 500));
+    check(proof, false);
+  } finally {
+    await receiver.close();
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);

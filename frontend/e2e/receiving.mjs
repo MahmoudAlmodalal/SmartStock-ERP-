@@ -5509,6 +5509,74 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.context().close();
 }
 
+// A lost confirmation reply does not authorize retrying the stock POST or the other lines.
+{
+  const page = await open("single");
+  const panel = page.locator(".delivery");
+  await panel.locator("summary").click();
+  await panel.locator('[data-test="delivery-shelf"]').selectOption({ label: "North Receiving · A-01" });
+  await panel.locator("button").first().click();
+  const product = panel.locator('[data-test="delivery-product"]');
+  const save = panel.locator('[data-test="delivery-save"]');
+  const add = async () => {
+    await product.selectOption({ label: "RAM-001 · Fixture memory module" });
+    return fixturePostReply(page, "change_delivery_line", () => save.click());
+  };
+  const draft = await add();
+  const next = await add();
+  assert.notEqual(draft.data.id, next.data.id);
+  const confirm = panel.locator('[data-test="delivery-confirm-mine"]');
+  await confirm.getByText(/\(2\)/).waitFor();
+  const listRead = url => url.pathname.endsWith(".delivery_lines") &&
+    url.searchParams.get("company_id") === draft.body.company_id &&
+    url.searchParams.get("warehouse") === draft.body.warehouse && url.searchParams.get("delivery") === draft.body.delivery;
+  let sent = 0, stale = false;
+  const counter = request => {
+    if (isFixturePost(request, "change_delivery_line") && request.postDataJSON().action === "confirm") sent++;
+  };
+  const returnStale = async route => {
+    if (sent !== 1 || stale) return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    const line = body.message.lines.find(row => row.id === draft.data.id);
+    assert.ok(line?.result?.movement_id);
+    line.result = null;
+    line.revision = draft.data.revision;
+    stale = true;
+    await route.fulfill({ response, json: body });
+  };
+  page.on("request", counter);
+  await page.route(listRead, returnStale);
+  try {
+    page.once("dialog", dialog => dialog.accept());
+    const [committed] = await Promise.all([
+      fixturePostReply(page, "change_delivery_line", () => confirm.click(), { loseReply: true }),
+      page.waitForResponse(response => response.ok() && listRead(new URL(response.url())) && stale),
+    ]);
+    const notice = panel.locator('[data-test="delivery-saved-readback"]');
+    const reference = panel.locator('[data-test="delivery-receipt-reference"]');
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /couldn't verify the stock confirmation/);
+    const locked = await confirm.isDisabled() && await save.isDisabled() && await reference.count() === 0 && sent === 1;
+    const [refreshed] = await Promise.all([
+      page.waitForResponse(response => response.ok() && listRead(new URL(response.url()))),
+      notice.locator('[data-test="delivery-saved-read-retry"]').click(),
+    ]);
+    const rows = (await refreshed.json()).message.lines;
+    assert.equal(rows.find(row => row.id === next.data.id)?.result, null);
+    await reference.waitFor();
+    await notice.waitFor({ state: "detached" });
+    check("shared Receiving checks a lost stock confirmation using only reads and leaves the next line unsent",
+      locked && await reference.count() === 1 && await reference.textContent() === committed.data.result.movement_id &&
+      await confirm.isEnabled() && (await confirm.textContent()).includes("(1)") &&
+      sent === 1 && (await scenario({})).receipts === 1);
+  } finally {
+    page.off("request", counter);
+    await page.unroute(listRead, returnStale);
+    await page.context().close();
+  }
+}
+
 {
   await scenario({ reset: true, largeCatalog: true });
   const page = await open("single", "en", false);

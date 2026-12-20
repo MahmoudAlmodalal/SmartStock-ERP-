@@ -41,6 +41,7 @@ type ReadbackWitness = { id?: string; operationRef?: string; minimumRevision: nu
 let waitingForLine: ReadbackWitness | undefined;
 type PostedWitness = { id: string; operationRef: string; minimumRevision: number; movementId?: string };
 const waitingForPosted = ref<PostedWitness[]>([]);
+const confirmationUncertain = ref(false);
 
 const unverifiedRead = ref(false);
 const lines = ref<DeliveryLine[]>([]);
@@ -140,7 +141,7 @@ function postedMovement(line: DeliveryLine): string | undefined {
     ? result.movement_id : undefined;
 }
 
-function expectedPostedLine(line: DeliveryLine, acknowledgement: DeliveryLine): PostedWitness {
+function expectedPostedLine(line: DeliveryLine, acknowledgement?: DeliveryLine): PostedWitness {
   const { id, revision, request: { operation_ref: operationRef } } = line;
   const sameLine = acknowledgement?.id === id && acknowledgement.request?.operation_ref === operationRef;
   const acknowledgedRevision = sameLine && Number.isSafeInteger(acknowledgement.revision) ? acknowledgement.revision : 0;
@@ -202,6 +203,7 @@ async function refresh() {
       readbackRequired.value = false;
       waitingForLine = undefined;
       waitingForPosted.value = [];
+      confirmationUncertain.value = false;
     }
     if (firstRead) {
       scopeReady.value = true;
@@ -228,6 +230,7 @@ function close() {
   readbackRequired.value = false;
   waitingForLine = undefined;
   waitingForPosted.value = [];
+  confirmationUncertain.value = false;
   unverifiedRead.value = false;
   reference = createId();
   product.value = batch.value = serials.value = "";
@@ -377,8 +380,15 @@ async function confirmMine() {
         posted.push(expectedPostedLine(line, response));
       } catch (e) {
         if (scope.value !== active) break;
+        if (!(e instanceof ApiError) || e.uncertain) {
+          // A network or server error does not tell us whether the stock write committed.
+          // Keep this exact line protected until a read shows the recorded receipt.
+          confirmationUncertain.value = true;
+          posted.push(expectedPostedLine(line));
+          break;
+        }
         failures.value[line.id] = message(e);
-        if (!(e instanceof ApiError) || e.uncertain || [401, 403].includes(e.status)) break;
+        if ([401, 403].includes(e.status)) break;
       }
     }
     if (scope.value === active) {
@@ -461,7 +471,8 @@ function undoQuantity() {
       <button type="button" class="action" data-test="delivery-read-retry" @click="refresh">{{ t("retry") }}</button>
     </div>
     <div v-if="scope && readbackRequired && !readBusy" role="status" data-test="delivery-saved-readback">
-      {{ t(waitingForPosted.length ? "deliveryPostedReadback" : "deliverySavedReadback") }}
+      {{ t(confirmationUncertain ? "deliveryUncertainReadback" :
+        waitingForPosted.length ? "deliveryPostedReadback" : "deliverySavedReadback") }}
       <button type="button" class="action" :disabled="!online || busy" data-test="delivery-saved-read-retry" @click="refresh">{{ t("retry") }}</button>
     </div>
     <template v-if="scope && scopeReady">

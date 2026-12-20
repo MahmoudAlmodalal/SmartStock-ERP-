@@ -284,6 +284,84 @@ describe("shared receiving draft identity", () => {
     expect(write).toHaveBeenCalledTimes(1);
   });
 
+  it("checks an uncertain stock confirmation without resending it or auto-confirming the remaining line", async () => {
+    const next = { ...old, id: "next-line", request: { ...old.request, operation_ref: "next-ref" } };
+    const posted = { ...old, revision: old.revision + 1, result: {
+      movement_id: "receipt-entry", operation_ref: old.request.operation_ref, product_id: old.request.product_id,
+      warehouse_id: old.request.warehouse_id, location_id: old.request.location_id, quantity: old.request.quantity,
+      unit: old.request.expected_unit_code, posted_at: "2026-12-20",
+    } };
+    const read = vi.spyOn(api, "delivery")
+      .mockResolvedValueOnce({ supervisor: false, lines: [old, next] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [old, next] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [old, next] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [posted, next] });
+    const write = vi.spyOn(api, "changeLine").mockRejectedValueOnce(new ApiError("network", 0, "Reply lost"));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    app.mount(host);
+    await flush();
+    const confirm = field<HTMLButtonElement>("confirm-mine");
+    confirm.click();
+    await flush();
+    expect(field("saved-readback")?.textContent).toContain(t("deliveryUncertainReadback"));
+    expect(field("saved-readback")?.textContent).not.toContain(t("deliveryPostedReadback"));
+    expect(confirm.disabled).toBe(true);
+    expect(canSave()).toBe(false);
+    expect(field("receipt-reference")).toBeNull();
+    expect(write).toHaveBeenCalledExactlyOnceWith(scope, {
+      action: "confirm", id: old.id, revision: old.revision, expected_actor: caller,
+    });
+    field<HTMLButtonElement>("saved-read-retry").click();
+    await flush();
+    expect(field("saved-readback")?.textContent).toContain(t("deliveryUncertainReadback"));
+    expect(confirm.disabled).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    field<HTMLButtonElement>("saved-read-retry").click();
+    await flush();
+    expect(field("saved-readback")).toBeNull();
+    expect(field("receipt-reference")?.textContent).toBe(posted.result.movement_id);
+    expect(confirm.disabled).toBe(false);
+    expect(confirm.textContent).toContain("(1)");
+    expect(read.mock.calls).toEqual([[scope], [scope], [scope], [scope]]);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires both the acknowledged and the uncertain receipts before proceeding with a partial batch", async () => {
+    const known = { ...old, id: "known-line", request: { ...old.request, operation_ref: "known-ref" } };
+    const next = { ...old, id: "next-line", request: { ...old.request, operation_ref: "next-ref" } };
+    const withReceipt = (line: DeliveryLine, movement_id: string): DeliveryLine => ({
+      ...line, revision: line.revision + 1, result: {
+        movement_id, operation_ref: line.request.operation_ref, product_id: line.request.product_id,
+        warehouse_id: line.request.warehouse_id, location_id: line.request.location_id, quantity: line.request.quantity,
+        unit: line.request.expected_unit_code, posted_at: "2026-12-20",
+      },
+    });
+    const knownPosted = withReceipt(known, "acknowledged-stock-entry");
+    const uncertainPosted = withReceipt(old, "checked-stock-entry");
+    vi.spyOn(api, "delivery")
+      .mockResolvedValueOnce({ supervisor: false, lines: [known, old, next] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [knownPosted, old, next] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [known, uncertainPosted, next] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [knownPosted, uncertainPosted, next] });
+    const write = vi.spyOn(api, "changeLine").mockResolvedValueOnce(knownPosted)
+      .mockRejectedValueOnce(new ApiError("server", 502, "Reply could not be read"));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    app.mount(host);
+    await flush();
+    field<HTMLButtonElement>("confirm-mine").click();
+    await flush();
+    expect(field("saved-readback").textContent).toContain(t("deliveryUncertainReadback"));
+    field<HTMLButtonElement>("saved-read-retry").click();
+    await flush();
+    expect(field("saved-readback").textContent).toContain(t("deliveryUncertainReadback"));
+    expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
+    field<HTMLButtonElement>("saved-read-retry").click();
+    await flush();
+    expect(field("saved-readback")).toBeNull();
+    expect(field<HTMLButtonElement>("confirm-mine").textContent).toContain("(1)");
+    expect(write.mock.calls.map(([, command]) => command.id)).toEqual([known.id, old.id]);
+  });
+
   it("does not send other lines after the delivery panel closes during confirmation", async () => {
     vi.spyOn(api, "delivery").mockResolvedValue({
       supervisor: false, lines: [old, { ...old, id: "next-line" }],

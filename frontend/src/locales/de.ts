@@ -122,6 +122,7 @@ const de: typeof en = {
   resetLayout: "Layout zurücksetzen",
   wideMetric: "Breit",
   deliveryStaleEdit: "Diese Zeile wurde während der Bearbeitung geändert. Brechen Sie die Bearbeitung ab und öffnen Sie die aktuelle Zeile erneut, sofern sie Ihnen noch zugewiesen ist.",
+  deliveryUncertainReadback: "Die Bestandsbuchung konnte nicht bestätigt werden. Erneut versuchen prüft nur das Ergebnis. Bleibt es unklar, fragen Sie die Aufsicht, bevor Sie erneut buchen.",
   deliveryPostedReadback: "Die Bestandsbuchung wurde bestätigt. Aktualisieren Sie die gebuchten Zeilen, statt sie erneut zu bestätigen.",
   deliverySavedReadback: "Die Zeilenänderung wurde gespeichert. Laden Sie die Lieferung erneut, bevor Sie etwas ändern.",
   deliveryQuantityWhole: "Geben Sie eine ganze Menge von 1 bis 999.999 ein.",
