@@ -562,7 +562,9 @@ class TestInvoice(IntegrationTestCase):
         import re
 
         from erpnext.accounts.doctype.sales_invoice.sales_invoice import SalesInvoice
-        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _split_buyer_invoice_scope
+        from smartstock.operations_report import (
+            ORDER_COST_SCOPE_REHEARSAL_PROFILE, _split_buyer_invoice_scope, _split_buyer_posted_revenue,
+        )
         from smartstock.orders import _as_erpnext
         from smartstock.restore_fixture import FIXTURE_SITE
 
@@ -577,7 +579,9 @@ class TestInvoice(IntegrationTestCase):
             income = frappe.db.get_value("Company", company, "default_income_account")
             income_root = frappe.db.get_value("Account", {"company": company, "root_type": "Income", "is_group": 1,
                                                            "parent_account": ["is", "not set"]}, "name")
-            self.assertTrue(center and income and income_root)
+            tax_root = frappe.db.get_value("Account", {"company": company, "root_type": "Liability", "is_group": 1,
+                                                        "parent_account": ["is", "not set"]}, "name")
+            self.assertTrue(center and income and income_root and tax_root)
             confirm_pick(params)
             (line,) = shipment_options(COMPANY_A, order)["lines"]
             first = dispatch_order({**params, "operation_reference": str(uuid4()),
@@ -586,6 +590,9 @@ class TestInvoice(IntegrationTestCase):
             sale = {**params, "shipment_id": first["shipment_id"]}
             group, unit = frappe.db.get_value("Item", line["item_code"], ["item_group", "stock_uom"])
             with _as_erpnext():
+                tax_account = frappe.get_doc({"doctype": "Account", "company": company,
+                    "account_name": f"Synthetic tax on goods and freight {seed}", "parent_account": tax_root,
+                    "is_group": 0, "account_type": "Tax", "account_currency": "EUR"}).insert(ignore_permissions=True).name
                 freight_account = frappe.get_doc({"doctype": "Account", "company": company,
                     "account_name": f"Synthetic buyer freight income {seed}", "parent_account": income_root,
                     "is_group": 0, "account_currency": "EUR"}).insert(ignore_permissions=True).name
@@ -599,6 +606,8 @@ class TestInvoice(IntegrationTestCase):
                 self.assertTrue(not doc.is_return and not doc.update_stock and doc.company == company)
                 doc.append("items", {"item_code": freight_item, "qty": 1, "rate": 10, "income_account": freight_account,
                                      "cost_center": center, "uom": unit, "stock_uom": unit, "conversion_factor": 1})
+                doc.set("taxes", [{"charge_type": "On Net Total", "account_head": tax_account, "rate": 10,
+                                   "description": "Synthetic tax on approved freight and goods", "cost_center": center}])
                 return insert(doc, *args, **kwargs)
 
             stock_before = ledger()
@@ -647,8 +656,34 @@ class TestInvoice(IntegrationTestCase):
 
                 with patch.object(frappe, "get_all", side_effect=tied_to_delivery):
                     self.assertEqual(code(self, read), "buyer_invoice_scope_unverified")
+                def posted():
+                    return _split_buyer_posted_revenue(COMPANY_A, order, returned["return_id"],
+                                                       approved_freight=(freight_item, freight_account))
+
+                verified = posted()
+                self.assertEqual(tuple(Decimal(verified[key]) for key in ("net_goods", "net_billed_freight",
+                                                                          "net_revenue", "sales_tax")),
+                                 (Decimal("20"), Decimal("20"), Decimal("40"), Decimal("4")))
+                self.assertEqual(verified["missing_vouchers"], ())
+
+                [goods_income] = {row.income_account for row in frappe.get_doc("Sales Invoice", bills[0]).items
+                                  if row.item_code != freight_item}
+
+                def wrong_classification(kind, *args, **kwargs):
+                    rows = real(kind, *args, **kwargs)
+                    if kind == "GL Entry" and args[0]["voucher_no"] == bills[0]:
+                        # Preserve total credited income while assigning freight to goods.
+                        return [frappe._dict({**row, "account": goods_income}) if row.account == freight_account else row
+                                for row in rows]
+                    return rows
+
+                with patch.object(frappe, "get_all", side_effect=wrong_classification):
+                    missing = posted()
+                    self.assertIsNone(missing["net_revenue"])
+                    self.assertEqual(missing["missing_vouchers"], (bills[0],))
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
         print("PASS buyer scope matches explicitly mapped retained freight without reading money", flush=True)
+        print("PASS posted buyer revenue includes 20 retained freight and excludes 4 tax; misclassified freight withholds totals", flush=True)
 
     def test_internal_native_buyer_revenue_reconciles_goods_tax_and_receivable_separately(self):
         import re

@@ -1123,13 +1123,14 @@ def _split_buyer_invoice_scope(company_id, order_id, return_id, *, approved_frei
             "freight_by_invoice": dict(sorted(freight_by_invoice.items()))}
 
 
-def _split_buyer_posted_revenue(company_id, order_id, return_id):
-    """Compare narrow goods-only invoice amounts against persisted GL, without writing."""
+def _split_buyer_posted_revenue(company_id, order_id, return_id, *, approved_freight=None):
+    """Reconcile invoice goods, approved retained freight and tax without writing."""
     from decimal import localcontext
 
     from smartstock.profitability import PostedOrderRevenueEvidence, match_order_revenue
 
-    scope = _split_buyer_invoice_scope(company_id, order_id, return_id)
+    scope = _split_buyer_invoice_scope(company_id, order_id, return_id, approved_freight=approved_freight)
+    freight_by_invoice = scope["freight_by_invoice"]
     company, currency = scope["native_company"], scope["currency"]
     invoice_by_delivery, original_by_credit = scope["invoice_by_delivery"], scope["original_by_credit"]
     delivery_by_invoice = {invoice: delivery for delivery, invoice in invoice_by_delivery.items()}
@@ -1163,21 +1164,33 @@ def _split_buyer_posted_revenue(company_id, order_id, return_id):
                 or not doc.debit_to or not doc.customer or not doc.items or len(doc.items) > 100):
             raise unverified()
 
-        income_accounts = {row.income_account for row in doc.items}
+        freight_name = freight_by_invoice.get(voucher)
+        freight_lines = [row for row in doc.items if freight_name and row.name == freight_name]
+        goods_lines = [row for row in doc.items if not freight_name or row.name != freight_name]
+        if freight_name and (original or len(freight_lines) != 1 or not approved_freight
+                             or (freight_lines[0].item_code, freight_lines[0].income_account) != approved_freight):
+            raise unverified()
+        income_accounts = {row.income_account for row in goods_lines}
+        freight_accounts = {row.income_account for row in freight_lines}
         tax_accounts = {row.account_head for row in doc.taxes}
-        if (len(income_accounts) != 1 or len(tax_accounts) > 1 or not all(income_accounts | tax_accounts)
-                or income_accounts & tax_accounts
-                or doc.debit_to in income_accounts | tax_accounts
+        all_income = income_accounts | freight_accounts
+        if (len(income_accounts) != 1 or len(tax_accounts) > 1 or not all(all_income | tax_accounts)
+                or (approved_freight and approved_freight[1] in income_accounts)
+                or income_accounts & freight_accounts or all_income & tax_accounts
+                or doc.debit_to in all_income | tax_accounts
                 or any(row.charge_type != "On Net Total" or row.included_in_print_rate for row in doc.taxes)):
             raise unverified()
-        leaves(income_accounts, root_type="Income")
+        leaves(all_income, root_type="Income")
         leaves(tax_accounts, account_type="Tax")
         leaves({doc.debit_to}, account_type="Receivable")
-        goods = sum((amount(row.net_amount) for row in doc.items), Decimal(0))
+        goods = sum((amount(row.net_amount) for row in goods_lines), Decimal(0))
+        freight = sum((amount(row.net_amount) for row in freight_lines), Decimal(0))
+        if freight_lines and freight <= 0:
+            raise unverified()
         tax = sum((amount(row.tax_amount_after_discount_amount) for row in doc.taxes), Decimal(0))
         expected = (amount(doc.net_total), amount(doc.total_taxes_and_charges), amount(doc.grand_total))
         base_expected = (amount(doc.base_net_total), amount(doc.base_total_taxes_and_charges), amount(doc.base_grand_total))
-        if (goods, tax, goods + tax) != expected or base_expected != expected:
+        if (goods + freight, tax, goods + freight + tax) != expected or base_expected != expected:
             raise unverified()
 
         native = frappe.get_all("GL Entry", {"company": company, "voucher_type": "Sales Invoice", "voucher_no": voucher,
@@ -1189,7 +1202,7 @@ def _split_buyer_posted_revenue(company_id, order_id, return_id):
         if len(native) > 400:
             raise unverified()
         seen, coverage = set(), set()
-        revenue = tax_ledger = receivable = Decimal(0)
+        goods_ledger = freight_ledger = tax_ledger = receivable = Decimal(0)
         for row in native:
             if (not row.name or row.name in seen or (row.company, row.voucher_no, row.account_currency) != (company, voucher, currency)):
                 raise unverified()
@@ -1201,16 +1214,21 @@ def _split_buyer_posted_revenue(company_id, order_id, return_id):
             if row.account == doc.debit_to and row.party_type == "Customer" and row.party == doc.customer:
                 receivable += debit - credit
             elif row.account in income_accounts and not row.party_type and not row.party:
-                revenue += credit - debit
+                goods_ledger += credit - debit
+            elif row.account in freight_accounts and not row.party_type and not row.party:
+                freight_ledger += credit - debit
             elif row.account in tax_accounts and not row.party_type and not row.party:
                 tax_ledger += credit - debit
             else:
                 raise unverified()
-        if doc.debit_to not in coverage or not coverage & income_accounts or (tax and not coverage & tax_accounts):
+        if (doc.debit_to not in coverage or not coverage & income_accounts
+                or (tax and not coverage & tax_accounts) or (freight and not coverage & freight_accounts)):
             return None
         return PostedOrderRevenueEvidence(company, scope["order_id"], currency, voucher, delivery, original,
-                                           format(goods, "f"), "0", format(tax, "f"), format(revenue, "f"),
-                                           format(tax_ledger, "f"), format(receivable, "f"))
+                                           format(goods, "f"), format(freight, "f"), format(tax, "f"),
+                                           format(goods_ledger + freight_ledger, "f"), format(tax_ledger, "f"),
+                                           format(receivable, "f"), posted_goods=format(goods_ledger, "f"),
+                                           posted_freight=format(freight_ledger, "f"))
 
     try:
         with localcontext() as ctx:
