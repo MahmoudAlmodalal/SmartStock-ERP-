@@ -44,16 +44,78 @@ export async function checkPanel(page, origin, bundleDir, { actor, language, ava
       return;
     }
     await byTest("tracked-fixture-counts").waitFor();
+    const firstKey = "dcc02175-19db-40d7-b9e3-230b0d77676c";
+    const countsMethod = "/api/method/smartstock.api.v1.tracked_receiving_counts_fixture";
+    const firstCountsRequest = url => url.origin === home.origin && url.pathname === countsMethod &&
+      url.searchParams.get("review_key") === firstKey;
+    const failFirstRefresh = route => route.fulfill({ status: 503, json: { error: { code: "fixture_temporary_failure" } } });
+    await page.route(firstCountsRequest, failFirstRefresh, { times: 1 });
+    await byTest("tracked-fixture-load").click();
+    await byTest("tracked-fixture-unavailable").waitFor();
+    assert.equal(await byTest("tracked-fixture-counts").count(), 0, "Failed refresh must hide the previous counts.");
+    const replayRead = page.waitForRequest(request => request.method() === "GET" && firstCountsRequest(new URL(request.url())));
+    await byTest("tracked-fixture-load").click();
+    await replayRead;
+    await byTest("tracked-fixture-counts").waitFor();
+    assert.equal(await byTest("tracked-fixture-unavailable").count(), 0);
+    console.log("PASS tracked phone refresh failure clears counts and stays on the same order for retry");
     assert.match(await byTest("tracked-fixture-remaining_on_order").innerText(), /^(3|٣)$/);
     assert.match(await byTest("tracked-fixture-physically_missing").innerText(), /^(2|٢)$/);
     assert.match(await byTest("tracked-fixture-unidentified_on_hold").innerText(), /^(1|١)$/);
     assert.match(await byTest("tracked-fixture-identified_unposted").innerText(), /^(0|٠)$/);
-    await byTest("tracked-fixture-order").selectOption("second");
-    await byTest("tracked-fixture-counts").waitFor({ state: "detached" });
-    await byTest("tracked-fixture-load").click();
-    await byTest("tracked-fixture-counts").waitFor();
-    for (const key of ["remaining_on_order", "physically_missing", "unidentified_on_hold", "identified_unposted"]) {
-      assert.match(await byTest(`tracked-fixture-${key}`).innerText(), /^(0|٠)$/);
+    await page.evaluate(({ countsMethod, firstKey }) => {
+      const originalFetch = window.fetch;
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const probe = { waiting: false, aborted: false, returned: false, release, restore: () => { window.fetch = originalFetch; } };
+      window.__trackedFixtureLateRead = probe;
+      window.fetch = async (input, init) => {
+        const url = new URL(input, location.origin);
+        const response = await originalFetch(input, init);
+        if (url.origin !== location.origin || url.pathname !== countsMethod ||
+            url.searchParams.get("review_key") !== firstKey) return response;
+        const json = response.json.bind(response);
+        response.json = async () => {
+          const payload = await json();
+          probe.waiting = true;
+          init.signal.addEventListener("abort", () => { probe.aborted = true; }, { once: true });
+          await gate;
+          probe.returned = true;
+          return payload;
+        };
+        return response;
+      };
+    }, { countsMethod, firstKey });
+    const assertSecondCounts = async () => {
+      for (const key of ["remaining_on_order", "physically_missing", "unidentified_on_hold", "identified_unposted"]) {
+        assert.match(await byTest(`tracked-fixture-${key}`).innerText(), /^(0|٠)$/);
+      }
+    };
+    try {
+      await byTest("tracked-fixture-load").click();
+      await page.waitForFunction(() => window.__trackedFixtureLateRead.waiting);
+      await byTest("tracked-fixture-order").selectOption("second");
+      await byTest("tracked-fixture-counts").waitFor({ state: "detached" });
+      assert.equal(await page.evaluate(() => window.__trackedFixtureLateRead.aborted), true);
+      await byTest("tracked-fixture-load").click();
+      await byTest("tracked-fixture-counts").waitFor();
+      await assertSecondCounts();
+      await page.evaluate(async () => {
+        window.__trackedFixtureLateRead.release();
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      assert.equal(await page.evaluate(() => window.__trackedFixtureLateRead.returned), true);
+      assert.equal(await byTest("tracked-fixture-order").inputValue(), "second");
+      assert.equal(await byTest("tracked-fixture-unavailable").count(), 0);
+      await assertSecondCounts();
+      console.log("PASS tracked phone ignores a late previous-order response after switching");
+    } finally {
+      await page.evaluate(() => {
+        const probe = window.__trackedFixtureLateRead;
+        probe.release();
+        probe.restore();
+        delete window.__trackedFixtureLateRead;
+      });
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(await page.locator('form, button[type="submit"]').count(), 0);
@@ -178,7 +240,7 @@ async function offlineCheck() {
         assert.deepEqual(violations, []);
       } finally { await context.close(); }
     }
-    console.log("PASS local fixture-panel browser Arabic mobile and English desktop reset projection between two shelves, refused reader and no writes");
+    console.log("PASS local fixture-panel browser: Arabic and English, tracked refresh error and explicit same-order retry, refused reader and no writes");
   } finally { await browser.close(); }
 }
 
