@@ -1312,6 +1312,8 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.receipt_rules import SerialReceivingCounts, review_serial_receiving_counts
         from smartstock.receipts import RECEIPT, _tracking_fields, post_receipt
         from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.supplier_purchase_receipt_evidence import TrackedPurchaseOrderLine, read_posted_native_order_serials
+        from smartstock.tracked_putaway_match import IdentityReviewRequired
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
             self.skipTest("Unreadable serial rehearsal requires a disposable site.")
@@ -1399,10 +1401,14 @@ class TestSupplierInvoice(IntegrationTestCase):
                 pr.submit()
             return pr.name, pr.items[0].name
 
+        scope = TrackedPurchaseOrderLine(COMPANY_A, WAREHOUSE_A1, hold, po.name, po.items[0].name, product)
+
         def review(known):
-            posted = tuple(card.name for card in cards())
+            expected_order, posted = read_posted_native_order_serials(scope, supplier)
+            self.assertEqual(expected_order, ordered)
             self.assertEqual(posted_quantity(), len(posted))
-            return review_serial_receiving_counts(ordered, physical, known, posted)
+            self.assertCountEqual(posted, [card.name for card in cards()])
+            return review_serial_receiving_counts(expected_order, physical, known, posted)
 
         self.assertEqual(review(verified_before), SerialReceivingCounts(10, 2, 1, 7))
         first = native_receipt(scans)
@@ -1438,6 +1444,15 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertIn(shelf, shelves)
         self.assertNotIn(hold, shelves)
         self.assertEqual(_allocate(item, 8, shelves, {}), ([], 8))
+
+        # A real serial for the same item is not enough to identify the
+        # order line that received it.
+        with self.assertRaises(IdentityReviewRequired):
+            read_posted_native_order_serials(
+                TrackedPurchaseOrderLine(COMPANY_A, WAREHOUSE_A1, hold, po.name, first[1], product), supplier,
+            )
+        with self.assertRaises(IdentityReviewRequired):
+            read_posted_native_order_serials(scope, "Unrelated synthetic supplier")
 
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
         import re

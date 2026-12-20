@@ -194,3 +194,42 @@ class TestOriginalNativeTrackedReceipt(unittest.TestCase):
         with self.assertRaises(evidence.IdentityReviewRequired):
             evidence.review_native_incoming_serial_scan(self.scope, "vendor", (self.first,))
         self.assertNotIn("Serial No", [call.args[0] for call in self.cards.call_args_list])
+
+
+class TestPostedOrderSerialEvidence(unittest.TestCase):
+    def setUp(self):
+        self.scope = evidence.TrackedPurchaseOrderLine("company", "warehouse", "bench", "PO-01", "PO-ITEM", "product")
+        self.db = Mock()
+        self.db.exists.return_value = True
+        self.db.get_value.return_value = Row(qty=10, received_qty=2, conversion_factor=1)
+        self.cards = Mock(return_value=[Row(parent="PR-1", name="PR-ITEM-1", item_code="sku", warehouse="bench"),
+                                        Row(parent="PR-2", name="PR-ITEM-2", item_code="sku", warehouse="bench")])
+        self.original = Mock(side_effect=[Row(rows=(evidence.Identity("SSD-01", None, 1),)),
+                                         Row(rows=(evidence.Identity("SSD-02", None, 1),))])
+        self.enterContext(patch.object(evidence, "_native_serial_scope", return_value=("native co", "sku", "bench")))
+        self.enterContext(patch.object(evidence, "read_original_native_receipt_serials", self.original))
+        self.enterContext(patch.object(evidence.frappe, "db", self.db, create=True))
+        self.enterContext(patch.object(evidence.frappe, "get_all", self.cards, create=True))
+
+    def test_exact_purchase_order_child_scopes_receipts_and_not_other_serial_cards(self):
+        self.assertEqual(evidence.read_posted_native_order_serials(self.scope, "vendor"), (10, ("SSD-01", "SSD-02")))
+        self.assertEqual(self.cards.call_args.args[1]["purchase_order"], "PO-01")
+        self.assertEqual(self.cards.call_args.args[1]["purchase_order_item"], "PO-ITEM")
+        self.assertEqual([(c.args[0].receipt, c.args[0].line, c.args[1]) for c in self.original.call_args_list],
+                         [("PR-1", "PR-ITEM-1", "vendor"), ("PR-2", "PR-ITEM-2", "vendor")])
+        self.db.set_value.assert_not_called()
+
+    def test_duplicate_serial_across_receipts_and_unexplained_order_total_are_refused(self):
+        self.original.side_effect = None
+        self.original.return_value = Row(rows=(evidence.Identity("SSD-01", None, 1),))
+        with self.assertRaises(evidence.IdentityReviewRequired):
+            evidence.read_posted_native_order_serials(self.scope, "vendor")
+        self.cards.return_value = self.cards.return_value[:1]
+        with self.assertRaises(evidence.IdentityReviewRequired):
+            evidence.read_posted_native_order_serials(self.scope, "vendor")
+
+    def test_unsupported_child_fails_before_looking_up_any_serials(self):
+        self.db.get_value.return_value = Row(qty=10, received_qty=2, conversion_factor=2)
+        with self.assertRaises(evidence.IdentityReviewRequired):
+            evidence.read_posted_native_order_serials(self.scope, "vendor")
+        self.cards.assert_not_called()

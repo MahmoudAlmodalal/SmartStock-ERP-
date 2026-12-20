@@ -11,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 import frappe
 
 from smartstock.access import AccessError
-from smartstock.receipt_rules import batch_name
+from smartstock.receipt_rules import batch_name, serial_numbers
 from smartstock.tracked_putaway_match import (
     MAX_ROWS, Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine,
     reviewed_held_serial_quantity, reviewed_quantity,
@@ -146,7 +146,7 @@ def read_current_native_receipt_serials(receipt: ReceiptIdentityEvidence) -> Rec
     return ReceiptIdentityEvidence(scope, receipt.mode, tuple(part for part in receipt.rows if part.serial in found))
 
 
-def _native_serial_scope(scope: ReceiptLine):
+def _native_serial_scope(scope):
     company = frappe.db.get_value("SmartStock Company", scope.company, "company")
     item = frappe.db.get_value("SmartStock Company Product", {"name": scope.product, "company": scope.company,
                                                             "active": 1}, "item")
@@ -241,3 +241,69 @@ def review_native_incoming_serial_scan(
     reviewed_quantity(scope, receipt, scans)
     current = read_current_native_receipt_serials(receipt)
     return reviewed_held_serial_quantity(scope, receipt, current, scans)
+
+
+@dataclass(frozen=True)
+class TrackedPurchaseOrderLine:
+    company: str
+    warehouse: str
+    source_location: str
+    purchase_order: str
+    line: str
+    product: str
+
+
+def read_posted_native_order_serials(scope: TrackedPurchaseOrderLine, native_supplier: str) -> tuple[int, tuple[str, ...]]:
+    """Read posted serials of one already-authorized PO child, not every card of its SKU.
+
+    This first rehearsal accepts whole, non-returned receipts into the original
+    incoming location. It fails closed on unsupported or conflicting evidence.
+    """
+    if type(scope) is not TrackedPurchaseOrderLine or not all(
+        isinstance(value, str) and value.strip() == value and 0 < len(value) <= 140
+        for value in (*vars(scope).values(), native_supplier)
+    ):
+        raise IdentityReviewRequired()
+    company, item, hold = _native_serial_scope(scope)
+    if not frappe.db.exists("Purchase Order", {"name": scope.purchase_order, "supplier": native_supplier,
+                                               "company": company, "docstatus": 1}):
+        raise IdentityReviewRequired()
+    order_line = frappe.db.get_value(
+        "Purchase Order Item", {"name": scope.line, "parent": scope.purchase_order, "parenttype": "Purchase Order",
+                                "parentfield": "items", "item_code": item, "warehouse": hold, "docstatus": 1},
+        ["qty", "received_qty", "conversion_factor"], as_dict=True,
+    )
+    if not order_line or order_line.conversion_factor != 1:
+        raise IdentityReviewRequired()
+    try:
+        ordered, received = Decimal(str(order_line.qty)), Decimal(str(order_line.received_qty))
+        if (not ordered.is_finite() or not received.is_finite() or not 0 <= received <= ordered
+            or not 1 <= ordered <= MAX_ROWS or any(q != q.to_integral_value() for q in (ordered, received))):
+            raise IdentityReviewRequired()
+    except (InvalidOperation, TypeError, ValueError):
+        raise IdentityReviewRequired() from None
+
+    candidates = frappe.get_all(
+        "Purchase Receipt Item", {"purchase_order": scope.purchase_order, "purchase_order_item": scope.line,
+                                  "docstatus": 1, "parenttype": "Purchase Receipt", "parentfield": "items"},
+        ["parent", "name", "item_code", "warehouse"], limit_page_length=MAX_ROWS + 1,
+    )
+    if len(candidates) > received:
+        raise IdentityReviewRequired()
+    seen_lines, posted = set(), []
+    for row in candidates:
+        if row.name in seen_lines or row.item_code != item or row.warehouse != hold:
+            raise IdentityReviewRequired()
+        evidence = read_original_native_receipt_serials(
+            ReceiptLine(scope.company, scope.warehouse, hold, row.parent, row.name, scope.product), native_supplier,
+        )
+        seen_lines.add(row.name)
+        posted.extend(part.serial for part in evidence.rows)
+        if len(posted) > received:
+            raise IdentityReviewRequired()
+    if len(posted) != received:
+        raise IdentityReviewRequired()
+    try:
+        return int(ordered), tuple(serial_numbers(posted)) if posted else ()
+    except AccessError:
+        raise IdentityReviewRequired() from None
