@@ -6012,6 +6012,50 @@ for (const interruptedBy of ["pagehide", "camera-ended"]) {
   await page.close();
 }
 {
+  await scenario({ reset: true, user: "single" });
+  const page = await browser.newPage({ locale: "en" });
+  page.setDefaultTimeout(6500);
+  await page.goto(BASE);
+  await page.locator('[data-test="nav-receiving"]').click();
+  const panel = page.locator(".delivery");
+  await panel.locator("summary").click();
+  const key = page.waitForResponse(r => r.url().includes("receiving_draft_key"));
+  await panel.locator("select").first().selectOption({ index: 1 });
+  await key;
+  await panel.locator("button").first().click();
+
+  const product = panel.locator('[data-test="delivery-product"]');
+  await product.selectOption({ label: "RAM-001 · Fixture memory module" });
+  const input = panel.locator('[data-test="scan"]');
+  const quantity = panel.locator('[data-test="delivery-quantity"]');
+  const exact = url => url.pathname.endsWith(".list_products") &&
+    url.searchParams.get("search") === "RAM-001" && url.searchParams.get("exact") === "1";
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route(exact, async route => { await delayed; await route.continue(); }, { times: 1 });
+  let writes = 0;
+  page.on("request", request => { if (isFixturePost(request, "change_delivery_line")) writes++; });
+  const enterCode = async () => { await input.fill("RAM-001"); await input.press("Enter"); };
+  const first = page.waitForRequest(request => exact(new URL(request.url())));
+  await enterCode();
+  await first;
+  await quantity.fill("4");
+  const firstRequest = await first;
+  const second = page.waitForResponse(response => exact(new URL(response.url())) && response.ok() &&
+    response.request() !== firstRequest);
+  await enterCode();
+  release();
+  await second;
+  // The explicit miss enters the same serialized scan queue, so its warning
+  // means both RAM reads have finished applying (or been discarded).
+  await input.fill("FIXTURE-CODE-NOT-IN-CATALOG");
+  await input.press("Enter");
+  await panel.getByText("Scan again or enter manually", { exact: true }).waitFor();
+  check("a delayed delivery scan cannot change a manually edited quantity and a new scan counts only once",
+    await quantity.inputValue() === "5" && writes === 0 && (await scenario({})).receipts === 0);
+  await page.close();
+}
+{
   await scenario({reset:true,user:"admin",largeCatalog:true});
   const page=await open("admin","en",false);
   page.setDefaultTimeout(6500);

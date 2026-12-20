@@ -12,6 +12,12 @@ const props = defineProps<{ company: string; delivery:string; initialShelf:strin
 const emit = defineEmits<{ posted: [] }>();
 const createId = () => crypto.randomUUID();
 let reference = createId();
+let manualEditRevision = 0;
+function invalidatePendingScans() { manualEditRevision++; }
+function changeShelf() {
+  invalidatePendingScans();
+  clearTracking();
+}
 const draft = ref(props.delivery);
 const shelf = ref(props.initialShelf);
 const product = ref("");
@@ -79,6 +85,7 @@ const editableProduct = computed<SkuSelection | null>({
       if (!next.unit_code || !next.name) return;
       extra.value.push({ ...next, name: next.name, unit_code: next.unit_code, active: true });
     }
+    invalidatePendingScans();
     product.value = next?.product_id ?? "";
     clearTracking();
     quantityEntry.value = "1";
@@ -93,6 +100,7 @@ const staleEdit = computed(() => {
   return !current || current.revision !== original.revision || current.assignee !== props.login || current.result !== null;
 });
 function cancelEdit() {
+  invalidatePendingScans();
   product.value = "";
   clearTracking();
   quantityEntry.value = "1";
@@ -421,6 +429,7 @@ async function change(body: Record<string,unknown>) {
 }
 function fill(l: DeliveryLine) {
   if (staleEdit.value) return;
+  invalidatePendingScans();
   edit.value = l;
   product.value = l.request.product_id;
   shelf.value = l.request.location_id;
@@ -455,6 +464,11 @@ async function save() {
     product.value = batch.value = serials.value = "";
     quantityEntry.value = "1";
   }
+}
+function saveByHand() {
+  if (!canSave.value) return;
+  invalidatePendingScans();
+  void save();
 }
 async function confirmMine() {
   const active = scope.value;
@@ -499,7 +513,10 @@ async function confirmMine() {
 let queue = Promise.resolve();
 function scan(code: string, stillActive?: () => boolean) {
   const active = scope.value;
-  const current = () => !!active && active === scope.value && (stillActive?.() ?? true);
+  // Ordinary scans can queue together, but a deliberate edit replaces their draft context.
+  const editRevision = manualEditRevision;
+  const current = () => !!active && active === scope.value && editRevision === manualEditRevision &&
+    (stillActive?.() ?? true);
   queue = queue.then(async () => {
     if (!active || !scopeReady.value || !current() || busy.value || readbackRequired.value || staleEdit.value) return;
     error.value = "";
@@ -533,7 +550,10 @@ function scan(code: string, stillActive?: () => boolean) {
   }).catch(e=>{if (current()) error.value=message(e);});
 }
 function undoQuantity() {
-  if (quantity.value !== null && quantity.value > 1) quantityEntry.value = String(quantity.value - 1);
+  if (quantity.value !== null && quantity.value > 1) {
+    invalidatePendingScans();
+    quantityEntry.value = String(quantity.value - 1);
+  }
 }
 </script>
 <template>
@@ -541,7 +561,7 @@ function undoQuantity() {
     <summary class="font-semibold cursor-pointer">{{ t("sharedReceiving") }}</summary>
     <p v-if="error" role="alert">{{ error }}</p>
     <label>{{ t("colShelf") }}
-      <select v-model="shelf" class="field" :disabled="busy" data-test="delivery-shelf" @change="clearTracking">
+      <select v-model="shelf" class="field" :disabled="busy" data-test="delivery-shelf" @change="changeShelf">
         <option value="">–</option><option v-for="l in locations.filter(x=>x.active && (!scope || scope.warehouse===x.warehouse_id))" :key="l.location_id" :value="l.location_id">{{ l.warehouse_name }} · {{ l.location_code }}</option>
       </select>
     </label>
@@ -609,16 +629,16 @@ function undoQuantity() {
       <div class="flex gap-2 flex-wrap">
         <button v-if="product || edit" class="action" @click="cancelEdit" :disabled="busy" data-test="delivery-cancel-edit">{{ t("cancel") }}</button>
       </div>
-      <form @submit.prevent="save" class="space-y-3">
+      <form @submit.prevent="saveByHand" class="space-y-3">
         <ActiveSkuPicker v-model="editableProduct" :company-id="company" :products="items"
           search-test="shared-delivery" select-test="delivery-product" input-class="field" button-class="action"
           required :disabled="busy || readbackRequired" />
         <label>{{ t("quantity") }}<input v-model="quantityEntry" type="text" inputmode="numeric" maxlength="16" autocomplete="off"
           required class="field" :disabled="busy || readbackRequired" :aria-invalid="!!quantityEntry && quantity === null"
-          :aria-describedby="quantityEntry && quantity === null ? 'delivery-quantity-guide' : undefined" data-test="delivery-quantity"/></label>
+          :aria-describedby="quantityEntry && quantity === null ? 'delivery-quantity-guide' : undefined" data-test="delivery-quantity" @input="invalidatePendingScans"/></label>
         <p v-if="quantityEntry && quantity === null" id="delivery-quantity-guide" role="alert">{{ t("deliveryQuantityWhole") }}</p>
-        <label v-if="batchRequired">{{ t("trackingBatchNumber") }}<input v-model="batch" class="field" required :disabled="busy || readbackRequired" data-test="delivery-batch"/></label>
-        <label v-if="serialsRequired">{{ t("pickScanSerials") }}<textarea v-model="serials" class="field" required :disabled="busy || readbackRequired" aria-describedby="delivery-serial-guide" data-test="delivery-serials"/></label>
+        <label v-if="batchRequired">{{ t("trackingBatchNumber") }}<input v-model="batch" class="field" required :disabled="busy || readbackRequired" data-test="delivery-batch" @input="invalidatePendingScans"/></label>
+        <label v-if="serialsRequired">{{ t("pickScanSerials") }}<textarea v-model="serials" class="field" required :disabled="busy || readbackRequired" aria-describedby="delivery-serial-guide" data-test="delivery-serials" @input="invalidatePendingScans"/></label>
         <p v-if="serialsRequired" id="delivery-serial-guide" class="text-sm">{{ t("deliverySerialGuide") }}</p>
         <button class="action" type="button" :disabled="quantity === null || quantity <= 1 || busy || readbackRequired" @click="undoQuantity">{{ t("undoScan") }}</button>
         <button class="action primary" :disabled="!canSave" data-test="delivery-save">{{ t(edit?'save':'addDelivery') }}</button>
