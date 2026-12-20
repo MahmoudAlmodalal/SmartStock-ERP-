@@ -252,6 +252,10 @@ The frontend regression delays an older supplier-list response until a new draft
 
 [The pending reference exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50602175064) showed the original operation reference while the confirmation was unresolved, then removed it when the actual receipt was read. It kept one stock confirmation and left the next line unposted. All 358 native browser checks, 20 synthetic PDFs and the disposable restore passed. This verifies the operator's screen on a disposable fixture, not a separate supervisor's sign-off.
 
+### Syncing queued receiving drafts after reconnect
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50603750733) queued two receiving drafts offline, then synced them on reconnect. SmartStock kept confirmation closed when a read omitted one saved line and again when both line IDs appeared but one reference was different. **Retry** loaded both original drafts without confirming stock or resending them. All 360 native browser checks, 382 Frappe tests, 20 synthetic PDFs and the disposable restore passed. See [the reconnect procedure](runbook.md#check-queued-receiving-drafts-after-reconnecting).
+
 ### Recovering a saved product draft
 
 [The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49982407169) interrupted the read of a saved product draft. **Reload saved draft** read the same company's workspace and restored the saved SKU without creating a product or writing a workspace preference during the retry. All 246 browser checks and the second-site restore passed. A separate local browser check with a mock API verified that newer form edits and a different saved draft are both preserved without a write. See [draft recovery in the runbook](runbook.md#recover-a-workspace-draft-after-a-failed-read).

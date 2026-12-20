@@ -249,6 +249,12 @@ If the result remains unclear, give the authorized supervisor this delivery ID a
 
 If the line changes while you are editing, SmartStock keeps your unsent values visible but blocks the save. Cancel the older edit and reopen the current line if it is still assigned to you. Compare with the physical receipt before re-entering any differences. If another employee now owns the line or it is already posted, do not recreate it as a replacement. See the [isolated newer-revision check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50592952750) for the verified fixture behavior.
 
+## Check queued receiving drafts after reconnecting
+
+Keep the same company, warehouse, and delivery open when the connection returns. SmartStock sends queued receiving scans as drafts; it does not confirm stock. If the list still needs checking after the draft saves are acknowledged, choose **Retry** in the saved-line notice. This retry only reads the delivery. It keeps confirmation closed until the list shows each acknowledged line with the original reference. A list that shows one of two expected drafts is not a reason to add another line.
+
+If a scan is still listed in **Queued scans**, it has not finished syncing in this browser. Check that entry separately rather than creating a replacement. After every saved line appears, compare the quantities and shelves with the physical delivery before intentionally confirming stock.
+
 ## Enter a collected quantity on an Arabic keyboard
 
 In the order's pick list, enter the quantity actually collected from each shelf. When a line asks for a quantity instead of serial labels, Arabic keypad digits such as **٣**, or **3**, both mean three units. Use **٠** or **0** for a line you did not collect. At least one line must have a positive quantity and no line can exceed its reservation. Do not round a fraction. Scan serial labels as usual for tracked lines. **Confirm collected** records the pick; it is not shipment dispatch.
