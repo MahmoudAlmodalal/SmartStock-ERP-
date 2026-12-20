@@ -6937,6 +6937,87 @@ if (results.every(([, ok]) => ok)) {
   }
 }
 
+// Post one separately scoped synthetic line at the end, so earlier fixture evidence is unchanged.
+if (results.every(([, ok]) => ok)) {
+  const receiver = await context.newPage();
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const company = receiptScope.company_id;
+    await receiver.goto(`${BASE}/smartstock/#/${company}/receiving`);
+    const shared = receiver.locator(".delivery");
+    await shared.locator("summary").click();
+    const shelf = shared.locator('[data-test="delivery-shelf"]');
+    await shelf.selectOption(receiptScope.location_id);
+    await shared.locator("button").first().click();
+    await shared.locator('[data-test="delivery-product"]').selectOption(receiptScope.product_id);
+    const draft = await fixturePostReply(receiver, "change_delivery_line",
+      () => shared.locator('[data-test="delivery-save"]').click());
+    assert.equal(draft.body.action, "add");
+    assert.equal(draft.data.result, null);
+    const confirm = shared.locator('[data-test="delivery-confirm-mine"]');
+    await receiver.waitForFunction(() => {
+      const button = document.querySelector('[data-test="delivery-confirm-mine"]');
+      return button && !button.disabled;
+    });
+    const listRead = url => url.origin === BASE && url.pathname.endsWith(".delivery_lines") &&
+      url.searchParams.get("company_id") === company && url.searchParams.get("delivery") === draft.body.delivery;
+    let sent = 0, simulated = false;
+    const countConfirm = request => {
+      if (isFixturePost(request, "change_delivery_line") && request.postDataJSON().action === "confirm") sent++;
+    };
+    const delayedPosted = async route => {
+      if (sent !== 1 || simulated) return route.continue();
+      const actual = await route.fetch();
+      assert.ok(actual.ok());
+      const body = await actual.json();
+      const line = body.message.lines.find(row => row.id === draft.data.id);
+      assert.ok(line?.result?.movement_id, "The fixture ERPNext posting must already be recorded.");
+      line.result = null;
+      line.revision = draft.data.revision;
+      simulated = true;
+      await route.fulfill({ response: actual, json: body });
+    };
+    receiver.on("request", countConfirm);
+    await receiver.route(listRead, delayedPosted);
+    try {
+      receiver.once("dialog", dialog => dialog.accept());
+      const posting = await fixturePostReply(receiver, "change_delivery_line", () => confirm.click());
+      assert.equal(posting.body.action, "confirm");
+      const postedId = posting.data.result.movement_id;
+      const operation = posting.data.request.operation_ref;
+      assert.ok(postedId && operation);
+      const notice = shared.locator('[data-test="delivery-saved-readback"]');
+      await notice.getByText(/Stock confirmation was acknowledged/).waitFor();
+      assert(await confirm.isDisabled());
+      assert.equal(sent, 1);
+
+      const [fresh] = await Promise.all([
+        receiver.waitForResponse(response => response.ok() && listRead(new URL(response.url()))),
+        notice.locator('[data-test="delivery-saved-read-retry"]').click(),
+      ]);
+      const { message } = await fresh.json();
+      await notice.waitFor({ state: "detached" });
+      const line = message.lines.find(row => row.id === draft.data.id);
+      const recorded = await receiver.evaluate(async ({ company_id, warehouse_id, operation_ref }) => {
+        const query = new URLSearchParams({ company_id, warehouse_id, operation_ref });
+        const response = await fetch("/api/method/smartstock.api.v1.receipt_result?" + query, { cache: "no-store" });
+        return { status: response.status, data: (await response.json()).message };
+      }, { company_id: company, warehouse_id: posting.data.request.warehouse_id, operation_ref: operation });
+      check("real: an acknowledged shared stock posting stays locked until the exact native receipt is read back",
+        simulated && sent === 1 && await confirm.isDisabled() && line?.result?.movement_id === postedId &&
+        recorded.status === 200 && recorded.data.status === "recorded" && recorded.data.receipt.movement_id === postedId);
+    } finally {
+      receiver.off("request", countConfirm);
+      await receiver.unroute(listRead, delayedPosted);
+    }
+  } catch (error) {
+    console.log("shared posted-readback fixture failed:", String(error).slice(0, 450));
+    check("real: an acknowledged shared stock posting stays locked until the exact native receipt is read back", false);
+  } finally {
+    await receiver.close();
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);

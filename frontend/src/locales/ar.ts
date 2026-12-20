@@ -122,6 +122,7 @@ const ar: typeof en = {
   resetLayout: "إعادة تعيين التخطيط",
   wideMetric: "عريض",
   deliveryStaleEdit: "تغيّر هالبند وإنت بتعدّله. ألغِ التعديل وافتح البند المحدّث إذا لسه مسند إلك.",
+  deliveryPostedReadback: "تم تأكيد ترحيل المخزون. أعد قراءة البنود المُرحّلة بدل ما تؤكدها مرة ثانية.",
   deliverySavedReadback: "تم حفظ تعديل البند. أعد تحميل التسليم قبل إجراء تعديل آخر.",
   deliveryQuantityWhole: "أدخل كمية صحيحة من ١ إلى ٩٩٩٬٩٩٩.",
   sharedReceiving: "استلام مشترك",

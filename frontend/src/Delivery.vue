@@ -39,6 +39,7 @@ const firstReadError = ref("");
 const readbackRequired = ref(false);
 type ReadbackWitness = { id?: string; operationRef?: string; minimumRevision: number };
 let waitingForLine: ReadbackWitness | undefined;
+const waitingForPosted = ref<ReadbackWitness[]>([]);
 
 const unverifiedRead = ref(false);
 const lines = ref<DeliveryLine[]>([]);
@@ -127,6 +128,12 @@ function observedSavedLine(lines: DeliveryLine[], witness?: ReadbackWitness): bo
     (witness.id ? line.id === witness.id : line.request.operation_ref === witness.operationRef));
 }
 
+function observedPostedLines(lines: DeliveryLine[], witnesses: ReadbackWitness[]): boolean {
+  return witnesses.every(witness => lines.some(line => line.id === witness.id &&
+    line.revision >= witness.minimumRevision && line.result?.operation_ref === line.request.operation_ref &&
+    typeof line.result?.movement_id === "string" && line.result.movement_id.length > 0));
+}
+
 function stopDeliveryWatch() {
   clearInterval(timer);
   socket?.disconnect();
@@ -159,11 +166,20 @@ async function refresh() {
     }
     // An HTTP success can still contain a list from before the saved revision.
     // Keep the read-only retry until that specific line is observable.
-    if (readback && !observedSavedLine(data.lines, waitingForLine)) return;
+    if (readback) {
+      const observed = waitingForPosted.value.length
+        ? observedPostedLines(data.lines, waitingForPosted.value)
+        : observedSavedLine(data.lines, waitingForLine);
+      if (!observed) return;
+    }
     unverifiedRead.value = false;
     lines.value = data.lines;
     supervisor.value = data.supervisor;
-    if (readback) { readbackRequired.value = false; waitingForLine = undefined; }
+    if (readback) {
+      readbackRequired.value = false;
+      waitingForLine = undefined;
+      waitingForPosted.value = [];
+    }
     if (firstRead) {
       scopeReady.value = true;
       watchDelivery(active);
@@ -188,6 +204,7 @@ function close() {
   firstReadError.value = "";
   readbackRequired.value = false;
   waitingForLine = undefined;
+  waitingForPosted.value = [];
   unverifiedRead.value = false;
   reference = createId();
   product.value = batch.value = serials.value = "";
@@ -326,18 +343,29 @@ async function confirmMine() {
   busy.value = true;
   failures.value = {};
   let attempted = false;
+  const posted: ReadbackWitness[] = [];
   try {
     for (const line of selectedLines) {
       if (scope.value !== active || !navigator.onLine || props.blocked) break;
       attempted = true;
-      try { await api.changeLine(active,{action:"confirm",id:line.id,revision:line.revision,expected_actor:props.login}); }
-      catch (e) {
+      try {
+        const command = { action: "confirm", id: line.id, revision: line.revision, expected_actor: props.login };
+        const response = await api.changeLine(active, command);
+        const witness = expectedSavedLine(command, response);
+        if (witness) posted.push(witness);
+      } catch (e) {
         if (scope.value !== active) break;
         failures.value[line.id] = message(e);
         if (!(e instanceof ApiError) || e.uncertain || [401, 403].includes(e.status)) break;
       }
     }
-    if (scope.value === active) await refresh();
+    if (scope.value === active) {
+      if (posted.length) {
+        waitingForPosted.value = posted;
+        readbackRequired.value = true;
+      }
+      await refresh();
+    }
     if (attempted) emit("posted");
   } finally { busy.value = false; }
 }
@@ -411,7 +439,7 @@ function undoQuantity() {
       <button type="button" class="action" data-test="delivery-read-retry" @click="refresh">{{ t("retry") }}</button>
     </div>
     <div v-if="scope && readbackRequired && !readBusy" role="status" data-test="delivery-saved-readback">
-      {{ t("deliverySavedReadback") }}
+      {{ t(waitingForPosted.length ? "deliveryPostedReadback" : "deliverySavedReadback") }}
       <button type="button" class="action" :disabled="!online || busy" data-test="delivery-saved-read-retry" @click="refresh">{{ t("retry") }}</button>
     </div>
     <template v-if="scope && scopeReady">

@@ -5464,6 +5464,45 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     held && await quantity.inputValue() === "3" && await stale.count() === 0 && writes === 1);
   await page.close();
 }
+// The stock POST is acknowledged once. A stale draft list must not re-enable confirmation.
+{
+  const page = await open("single");
+  const panel = page.locator(".delivery");
+  const read = url => url.pathname.endsWith(".delivery_lines");
+  const confirm = panel.locator('[data-test="delivery-confirm-mine"]');
+  let writes = 0, staleReadbackDelivered = false;
+  await panel.locator("summary").click();
+  await panel.locator('[data-test="delivery-shelf"]').selectOption({ label: "North Receiving · A-01" });
+  await panel.locator("button").first().click();
+  await panel.locator('[data-test="delivery-product"]').selectOption({ label: "RAM-001 · Fixture memory module" });
+  await panel.locator('[data-test="delivery-save"]').click();
+  await panel.locator("article").getByText(/RAM-001/).waitFor();
+  await page.route(read, async route => {
+    if (writes !== 1 || staleReadbackDelivered) return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    assert.ok(body.message.lines[0].result);
+    staleReadbackDelivered = true;
+    body.message.lines[0].result = null;
+    body.message.lines[0].revision--;
+    await route.fulfill({ response, json: body });
+  });
+  page.on("request", request => {
+    if (isFixturePost(request, "change_delivery_line") && request.postDataJSON().action === "confirm") writes++;
+  });
+  page.once("dialog", dialog => dialog.accept());
+  await confirm.click();
+  const pendingRead = panel.locator('[data-test="delivery-saved-readback"]');
+  await pendingRead.waitFor();
+  assert.match(await pendingRead.innerText(), /Stock confirmation was acknowledged/);
+  const blocked = await confirm.isDisabled() && writes === 1;
+  await pendingRead.locator('[data-test="delivery-saved-read-retry"]').click();
+  await pendingRead.waitFor({ state: "detached" });
+  check("an acknowledged shared stock posting stays locked until its receipt appears on a read-only retry",
+    blocked && staleReadbackDelivered && writes === 1 && await confirm.isDisabled() && (await scenario({})).receipts === 1);
+  await page.context().close();
+}
+
 {
   await scenario({ reset: true, largeCatalog: true });
   const page = await open("single", "en", false);

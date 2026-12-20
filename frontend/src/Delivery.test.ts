@@ -2,6 +2,7 @@ import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type DeliveryLine, type Location, type Product } from "./api";
 import Delivery from "./Delivery.vue";
+import { t } from "./i18n";
 
 vi.mock("./draftQueue", () => ({ draftQueue: async () => ({ list: async () => [] }) }));
 
@@ -233,6 +234,33 @@ describe("shared receiving draft identity", () => {
       product_id: "tracked-b", location_id: "shelf-b", expected_unit_code: "pcs",
       quantity: "1", batch_number: "BATCH-ON-B", serial_numbers: ["SERIAL-ON-B"],
     } }));
+  });
+
+  it("verifies the exact posted line before offering another confirmation", async () => {
+    const posted = { ...old, revision: old.revision + 1, result: {
+      movement_id: "receipt-entry", operation_ref: old.request.operation_ref, product_id: old.request.product_id,
+      warehouse_id: old.request.warehouse_id, location_id: old.request.location_id, quantity: old.request.quantity,
+      unit: old.request.expected_unit_code, posted_at: "2026-12-20",
+    } };
+    const read = vi.spyOn(api, "delivery")
+      .mockResolvedValueOnce({ supervisor: false, lines: [old] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [old] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [posted] });
+    const write = vi.spyOn(api, "changeLine").mockResolvedValueOnce(posted);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    app.mount(host);
+    await flush();
+    field<HTMLButtonElement>("confirm-mine").click();
+    await flush();
+    expect(field("saved-readback")?.textContent).toContain(t("deliveryPostedReadback"));
+    expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    field<HTMLButtonElement>("saved-read-retry").click();
+    await flush();
+    expect(field("saved-readback")).toBeNull();
+    expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
+    expect(read.mock.calls).toEqual([[scope], [scope], [scope]]);
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
   it("does not send other lines after the delivery panel closes during confirmation", async () => {
