@@ -562,8 +562,10 @@ class TestInvoice(IntegrationTestCase):
         import re
 
         from erpnext.accounts.doctype.sales_invoice.sales_invoice import SalesInvoice
+        from erpnext.selling.doctype.sales_order import sales_order
         from smartstock.operations_report import (
-            ORDER_COST_SCOPE_REHEARSAL_PROFILE, _split_buyer_invoice_scope, _split_buyer_posted_revenue,
+            ORDER_COST_SCOPE_REHEARSAL_PROFILE, _split_buyer_invoice_scope,
+            _split_buyer_posted_revenue, _split_order_gross_profit,
         )
         from smartstock.orders import _as_erpnext
         from smartstock.restore_fixture import FIXTURE_SITE
@@ -581,12 +583,23 @@ class TestInvoice(IntegrationTestCase):
                                                            "parent_account": ["is", "not set"]}, "name")
             tax_root = frappe.db.get_value("Account", {"company": company, "root_type": "Liability", "is_group": 1,
                                                         "parent_account": ["is", "not set"]}, "name")
-            self.assertTrue(center and income and income_root and tax_root)
+            expense = frappe.db.get_value("Account", {"company": company, "account_type": "Cost of Goods Sold",
+                                                      "account_currency": "EUR", "disabled": 0, "is_group": 0}, "name")
+            self.assertTrue(center and income and income_root and tax_root and expense)
+            mapper = sales_order.make_delivery_note
+
+            def fixture_expense(*args, **kwargs):
+                draft = mapper(*args, **kwargs)
+                for row in draft.items:
+                    row.expense_account = expense
+                return draft
+
             confirm_pick(params)
             (line,) = shipment_options(COMPANY_A, order)["lines"]
-            first = dispatch_order({**params, "operation_reference": str(uuid4()),
-                                    "lines": [{"item_code": line["item_code"], "quantity": 2}]})
-            second = dispatch_order({**params, "operation_reference": str(uuid4())})
+            with patch.object(sales_order, "make_delivery_note", side_effect=fixture_expense):
+                first = dispatch_order({**params, "operation_reference": str(uuid4()),
+                                        "lines": [{"item_code": line["item_code"], "quantity": 2}]})
+                second = dispatch_order({**params, "operation_reference": str(uuid4())})
             sale = {**params, "shipment_id": first["shipment_id"]}
             group, unit = frappe.db.get_value("Item", line["item_code"], ["item_group", "stock_uom"])
             with _as_erpnext():
@@ -666,6 +679,28 @@ class TestInvoice(IntegrationTestCase):
                                  (Decimal("20"), Decimal("20"), Decimal("40"), Decimal("4")))
                 self.assertEqual(verified["missing_vouchers"], ())
 
+                def gross():
+                    return _split_order_gross_profit(COMPANY_A, order, returned["return_id"],
+                                                     approved_freight=(freight_item, freight_account))
+
+                margin = gross()
+                self.assertEqual(tuple(Decimal(margin[key]) for key in ("net_revenue", "net_cogs", "gross_profit",
+                                                                        "gross_profit_pct")),
+                                 (Decimal("40"), Decimal("20"), Decimal("20"), Decimal("50")))
+                self.assertIsNone(margin["contribution_after_freight"])
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, gross), "permission_denied")
+
+                def missing_return_cost(kind, *args, **kwargs):
+                    if kind == "GL Entry" and args[0]["voucher_no"] == returned["delivery_return"]:
+                        return []
+                    return real(kind, *args, **kwargs)
+
+                with patch.object(frappe, "get_all", side_effect=missing_return_cost):
+                    missing_costs = gross()
+                    self.assertEqual((missing_costs["gross_profit"], missing_costs["gross_profit_pct"],
+                                      missing_costs["missing_cogs_vouchers"]), (None, None, (returned["delivery_return"],)))
+
                 [goods_income] = {row.income_account for row in frappe.get_doc("Sales Invoice", bills[0]).items
                                   if row.item_code != freight_item}
 
@@ -681,9 +716,13 @@ class TestInvoice(IntegrationTestCase):
                     missing = posted()
                     self.assertIsNone(missing["net_revenue"])
                     self.assertEqual(missing["missing_vouchers"], (bills[0],))
+                    missing_revenue = gross()
+                    self.assertEqual((missing_revenue["gross_profit"], missing_revenue["gross_profit_pct"],
+                                      missing_revenue["missing_revenue_vouchers"]), (None, None, (bills[0],)))
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
         print("PASS buyer scope matches explicitly mapped retained freight without reading money", flush=True)
         print("PASS posted buyer revenue includes 20 retained freight and excludes 4 tax; misclassified freight withholds totals", flush=True)
+        print("PASS exact split gross profit 20 at 50 percent; missing cost or revenue withholds profit", flush=True)
 
     def test_internal_native_buyer_revenue_reconciles_goods_tax_and_receivable_separately(self):
         import re

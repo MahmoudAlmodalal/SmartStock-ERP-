@@ -1243,6 +1243,32 @@ def _split_buyer_posted_revenue(company_id, order_id, return_id, *, approved_fre
     return {"company_id": scope["company_id"], "order_id": scope["order_id"], "currency": currency, **totals}
 
 
+def _split_order_gross_profit(company_id, order_id, return_id, *, approved_freight=None):
+    """Combine only the two fixture-verified ledgers for the same order."""
+    from decimal import localcontext
+
+    from smartstock.profitability import _percentage
+
+    revenue = _split_buyer_posted_revenue(company_id, order_id, return_id, approved_freight=approved_freight)
+    costs = _stocked_split_net_cogs(company_id, order_id, return_id)
+    identifiers = {key: revenue[key] for key in ("company_id", "order_id", "currency")}
+    if identifiers != {key: costs[key] for key in identifiers}:
+        raise AccessError("split_gross_profit_unverified", 409, "Review the revenue and cost sources for this order.")
+    result = {**identifiers, "net_revenue": revenue["net_revenue"], "net_cogs": costs["net_cogs"],
+              "missing_revenue_vouchers": revenue["missing_vouchers"], "missing_cogs_vouchers": costs["missing_vouchers"],
+              "gross_profit": None, "gross_profit_pct": None, "contribution_after_freight": None}
+    if (result["missing_revenue_vouchers"] or result["missing_cogs_vouchers"]
+            or result["net_revenue"] is None or result["net_cogs"] is None):
+        return result
+    with localcontext() as ctx:
+        ctx.prec = 80
+        net_revenue, net_cogs = Decimal(result["net_revenue"]), Decimal(result["net_cogs"])
+        gross_profit = net_revenue - net_cogs
+        percentage = _percentage(gross_profit, net_revenue)
+    return {**result, "gross_profit": format(gross_profit, "f"),
+            "gross_profit_pct": None if percentage is None else format(percentage, "f")}
+
+
 def audit(company_id, page=None, page_size=None):
     access = _access(company_id)
     page, size, offset = page_window(page, page_size)
