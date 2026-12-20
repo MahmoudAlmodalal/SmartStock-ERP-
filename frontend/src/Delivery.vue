@@ -38,7 +38,7 @@ const readBusy = ref(false);
 const firstReadError = ref("");
 const readbackRequired = ref(false);
 type ReadbackWitness = { id?: string; operationRef?: string; minimumRevision: number };
-let waitingForLine: ReadbackWitness | undefined;
+let waitingForDrafts: (ReadbackWitness | undefined)[] = [];
 type PostedWitness = { id: string; operationRef: string; minimumRevision: number; movementId?: string };
 const waitingForPosted = ref<PostedWitness[]>([]);
 const uncertainOperationRef = ref("");
@@ -116,19 +116,20 @@ function validDeliveryRead(data: Awaited<ReturnType<typeof api.delivery>>, activ
 }
 
 function expectedSavedLine(body: Record<string, unknown>, acknowledgement: DeliveryLine): ReadbackWitness | undefined {
-  const requestedId = typeof body.id === "string" && body.id ? body.id : undefined;
-  const returnedId = typeof acknowledgement?.id === "string" && acknowledgement.id ? acknowledgement.id : undefined;
+  const requestedId = nonBlank(body.id) ? body.id : undefined;
+  const operationRef = body.action === "add" && nonBlank(body.reference) ? body.reference : undefined;
+  // A new draft's identity comes from the reference we sent, not an unrelated reply.
+  const returnedId = nonBlank(acknowledgement?.id) && (!operationRef || acknowledgement.request?.operation_ref === operationRef)
+    ? acknowledgement.id : undefined;
   const id = requestedId ?? returnedId;
   const before = typeof body.revision === "number" && Number.isSafeInteger(body.revision) ? body.revision : 0;
   const acknowledgedRevision = id && returnedId === id && Number.isSafeInteger(acknowledgement.revision) ? acknowledgement.revision : 0;
-  const minimumRevision = Math.max(1, before + 1, acknowledgedRevision);
-  if (id) return { id, minimumRevision };
-  if (typeof body.reference === "string" && body.reference) return { operationRef: body.reference, minimumRevision };
+  if (id || operationRef) return { id, operationRef, minimumRevision: Math.max(1, before + 1, acknowledgedRevision) };
 }
 
 function observedSavedLine(lines: DeliveryLine[], witness?: ReadbackWitness): boolean {
   return !!witness && lines.some(line => line.revision >= witness.minimumRevision &&
-    (witness.id ? line.id === witness.id : line.request.operation_ref === witness.operationRef));
+    (!witness.id || line.id === witness.id) && (!witness.operationRef || line.request.operation_ref === witness.operationRef));
 }
 
 function nonBlank(value: unknown): value is string {
@@ -193,7 +194,7 @@ async function refresh() {
     if (readback) {
       const observed = waitingForPosted.value.length
         ? observedPostedLines(data.lines, waitingForPosted.value)
-        : observedSavedLine(data.lines, waitingForLine);
+        : waitingForDrafts.length > 0 && waitingForDrafts.every(witness => observedSavedLine(data.lines, witness));
       if (!observed) return;
     }
     unverifiedRead.value = false;
@@ -201,7 +202,7 @@ async function refresh() {
     supervisor.value = data.supervisor;
     if (readback) {
       readbackRequired.value = false;
-      waitingForLine = undefined;
+      waitingForDrafts = [];
       waitingForPosted.value = [];
       uncertainOperationRef.value = "";
     }
@@ -228,7 +229,7 @@ function close() {
   readBusy.value = false;
   firstReadError.value = "";
   readbackRequired.value = false;
-  waitingForLine = undefined;
+  waitingForDrafts = [];
   waitingForPosted.value = [];
   uncertainOperationRef.value = "";
   unverifiedRead.value = false;
@@ -283,16 +284,33 @@ async function syncLocal(entries:Entry[],discard=false){
   if(!db || busy.value || syncing || (!discard && (!navigator.onLine || readbackRequired.value || unverifiedRead.value))) return;
   if(discard && !window.confirm(t("discardLocal"))) return;
   syncing=busy.value=true;
-  try{
-    for(const entry of entries){
-      if(db!==vault) break;
-      if(!discard) await api.changeLine(entry.scope,{...entry.body,expected_actor:props.login});
+  const active = scope.value;
+  const acknowledged: (ReadbackWitness | undefined)[] = [];
+  let finished = false;
+  try {
+    for (const entry of entries) {
+      if (db !== vault) break;
+      if (!discard) {
+        const saved = await api.changeLine(entry.scope, {...entry.body, expected_actor:props.login});
+        if (active && scope.value === active && entry.scope.company_id === active.company_id &&
+            entry.scope.warehouse === active.warehouse && entry.scope.delivery === active.delivery) {
+          acknowledged.push(expectedSavedLine(entry.body, saved));
+        }
+      }
       await db.remove(entry.id);
-      if(db===vault) pending.value=pending.value.filter(e=>e.id!==entry.id);
+      if (db === vault) pending.value = pending.value.filter(e => e.id !== entry.id);
     }
-    if (!readbackRequired.value) await refresh();
-  }catch(e){error.value=message(e);}
-  finally{syncing=busy.value=false;}
+    finished = true;
+  } catch (e) { error.value = message(e); }
+  try {
+    if (active && scope.value === active && acknowledged.length) {
+      // Only drafts acknowledged for the currently open delivery can affect its controls.
+      // This also applies if a later queued draft, or local cleanup, did not complete.
+      waitingForDrafts = acknowledged;
+      readbackRequired.value = true;
+      await refresh();
+    } else if (finished && active === scope.value && !readbackRequired.value) await refresh();
+  } finally { syncing=busy.value=false; }
 }
 function reconnect(){online.value=true; if(pending.value.length) void syncLocal([...pending.value]);}
 function disconnect(){online.value=false;}
@@ -317,7 +335,7 @@ async function change(body: Record<string,unknown>) {
   try {
     const acknowledged = await api.changeLine(active, {...body,expected_actor:props.login});
     if (active !== scope.value) return;
-    waitingForLine = expectedSavedLine(body, acknowledged);
+    waitingForDrafts = [expectedSavedLine(body, acknowledged)];
     readbackRequired.value = true;
     await refresh();
     return true;

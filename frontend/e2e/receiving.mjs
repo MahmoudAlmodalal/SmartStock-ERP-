@@ -5866,11 +5866,55 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await panel.locator("form .primary").click();
   await panel.locator("[data-test=queued-scans]").waitFor();
   check("offline scans are queued without posting",(await scenario({})).receipts===0);
+  await input.fill("RAM-001");
+  await input.press("Enter");
+  await panel.locator("form .primary").click();
+  await panel.locator("[data-test=queued-scans]").getByText(/\(2\)/).waitFor();
+  let saves = 0, stale = false, wrongReference = false, substituteReference = false;
+  const sameDelivery = url => url.pathname.endsWith(".delivery_lines");
+  page.on("request", request => { if (isFixturePost(request, "change_delivery_line")) saves++; });
+  await page.route(sameDelivery, async route => {
+    if (saves !== 2 || (stale && !substituteReference)) return route.continue();
+    const actual = await route.fetch();
+    const payload = await actual.json();
+    assert.equal(payload.message.lines.length, 2);
+    if (substituteReference) {
+      substituteReference = false;
+      wrongReference = true;
+      payload.message.lines[1].request.operation_ref = "fixture-unrelated-draft-reference";
+    } else {
+      payload.message.lines = payload.message.lines.slice(0, 1);
+      stale = true;
+    }
+    await route.fulfill({ response: actual, json: payload });
+  });
   await page.context().setOffline(false);
   await panel.locator("[data-test=queued-scans]").waitFor({state:"hidden"});
-  await panel.locator("article").waitFor();
-  check("reconnect saves a draft without posting",(await scenario({})).receipts===0);
-  await page.close();
+  const notice = panel.locator('[data-test="delivery-saved-readback"]');
+  const confirm = panel.locator('[data-test="delivery-confirm-mine"]');
+  await notice.waitFor();
+  const locked = await confirm.isDisabled() &&
+    await panel.locator('[data-test="delivery-product"]').isDisabled() && saves === 2;
+  substituteReference = true;
+  await Promise.all([
+    page.waitForResponse(response => response.ok() && sameDelivery(new URL(response.url())) && wrongReference),
+    notice.locator('[data-test="delivery-saved-read-retry"]').click(),
+  ]);
+  await notice.waitFor();
+  check("reconnected scans reject an unrelated reference even when all acknowledged line IDs are present",
+    wrongReference && saves === 2 && await confirm.isDisabled());
+  const [readback] = await Promise.all([
+    page.waitForResponse(response => response.ok() && sameDelivery(new URL(response.url()))),
+    notice.locator('[data-test="delivery-saved-read-retry"]').click(),
+  ]);
+  const rows = (await readback.json()).message.lines;
+  await panel.locator("article").nth(1).waitFor();
+  await notice.waitFor({state:"detached"});
+  check("reconnect saves drafts without posting",(await scenario({})).receipts===0);
+  check("reconnected scans stay read-only until all acknowledged drafts appear",
+    locked && stale && rows.length === 2 && rows.every(row => row.result === null) &&
+    saves === 2 && await confirm.isEnabled());
+  await page.context().close();
 }
 {
   await scenario({ reset: true, user: "single" });

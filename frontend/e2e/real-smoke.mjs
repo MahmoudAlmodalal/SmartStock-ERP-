@@ -7151,6 +7151,110 @@ if (results.every(([, ok]) => ok)) {
   }
 }
 
+// Reconnect without writing any stock: both queued changes are still shared drafts.
+if (results.every(([, ok]) => ok)) {
+  const proof = "real: reconnecting two offline receiving drafts waits for both without confirming stock";
+  const isolated = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US",
+    viewport: { width: 900, height: 1100 }, storageState: await context.storageState() });
+  const receiver = await isolated.newPage();
+  let writes = 0, stale = false, wrongReference = false, substituteReference = false;
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const company = receiptScope.company_id;
+    await receiver.goto(`${BASE}/smartstock/#/${company}/receiving`);
+    await receiver.bringToFront();
+    await receiver.locator('[data-test="locale"]').selectOption("en");
+    const shared = receiver.locator(".delivery");
+    await shared.locator("summary").click();
+    await Promise.all([
+      receiver.waitForResponse(response => response.ok() && new URL(response.url()).pathname.endsWith(".receiving_draft_key")),
+      shared.locator('[data-test="delivery-shelf"]').selectOption(receiptScope.location_id),
+    ]);
+    const [opened] = await Promise.all([
+      receiver.waitForResponse(response => response.ok() && new URL(response.url()).pathname.endsWith(".delivery_lines")),
+      shared.locator("button").first().click(),
+    ]);
+    const destination = new URL(opened.url());
+    const sameDelivery = url => url.origin === destination.origin && url.pathname === destination.pathname &&
+      url.searchParams.get("company_id") === company && url.searchParams.get("warehouse") === destination.searchParams.get("warehouse") &&
+      url.searchParams.get("delivery") === destination.searchParams.get("delivery");
+    const queued = shared.locator('[data-test="queued-scans"]');
+    const save = shared.locator('[data-test="delivery-save"]');
+    await isolated.setOffline(true);
+    for (let count = 1; count <= 2; count++) {
+      await shared.locator('[data-test="delivery-product"]').selectOption(receiptScope.product_id);
+      await save.click();
+      await queued.locator("article").nth(count-1).waitFor();
+    }
+
+    const observedCommands = [];
+    const countWrites = request => {
+      if (isFixturePost(request, "change_delivery_line")) {
+        writes++;
+        observedCommands.push(request.postDataJSON().action);
+      }
+    };
+    const returnPartialList = async route => {
+      if (writes !== 2 || (stale && !substituteReference)) return route.continue();
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      const body = await response.json();
+      assert.equal(body.message.lines.length, 2);
+      assert(body.message.lines.every(line => line.result === null));
+      if (substituteReference) {
+        substituteReference = false;
+        wrongReference = true;
+        body.message.lines[1].request.operation_ref = "fixture-unrelated-draft-reference";
+      } else {
+        body.message.lines = body.message.lines.slice(0, 1);
+        stale = true;
+      }
+      await route.fulfill({ response, json: body });
+    };
+    receiver.on("request", countWrites);
+    await receiver.route(sameDelivery, returnPartialList);
+    try {
+      const [partial] = await Promise.all([
+        receiver.waitForResponse(response => response.ok() && sameDelivery(new URL(response.url())) && stale),
+        isolated.setOffline(false),
+      ]);
+      assert.equal((await partial.json()).message.lines.length, 1);
+      await queued.waitFor({state:"hidden"});
+      const notice = shared.locator('[data-test="delivery-saved-readback"]');
+      const confirm = shared.locator('[data-test="delivery-confirm-mine"]');
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /The line change was saved/);
+      const locked = await confirm.isDisabled() && await save.isDisabled();
+      substituteReference = true;
+      await Promise.all([
+        receiver.waitForResponse(response => response.ok() && sameDelivery(new URL(response.url())) && wrongReference),
+        notice.locator('[data-test="delivery-saved-read-retry"]').click(),
+      ]);
+      await notice.waitFor();
+      check("real: the offline draft guard rejects an unrelated reference on the otherwise matching line",
+        wrongReference && writes === 2 && await confirm.isDisabled());
+      const [fresh] = await Promise.all([
+        receiver.waitForResponse(response => response.ok() && sameDelivery(new URL(response.url()))),
+        notice.locator('[data-test="delivery-saved-read-retry"]').click(),
+      ]);
+      const { lines } = (await fresh.json()).message;
+      await shared.locator("article").nth(1).waitFor();
+      await notice.waitFor({state:"detached"});
+      check(proof, locked && await confirm.isEnabled() && writes === 2 &&
+        observedCommands.join(",") === "add,add" && lines.length === 2 &&
+        lines.every(line => line.result === null && line.request.product_id === receiptScope.product_id));
+    } finally {
+      receiver.off("request", countWrites);
+      await receiver.unroute(sameDelivery, returnPartialList);
+    }
+  } catch (error) {
+    console.log("offline shared readback fixture failed:", { writes, stale, wrongReference }, String(error).slice(0, 500));
+    check(proof, false);
+  } finally {
+    await isolated.close();
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);

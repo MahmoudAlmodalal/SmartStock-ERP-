@@ -1,10 +1,15 @@
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, type DeliveryLine, type Location, type Product } from "./api";
+import { api, ApiError, type DeliveryLine, type DeliveryScope, type Location, type Product } from "./api";
+import type { Mutation } from "./draftQueue";
 import Delivery from "./Delivery.vue";
 import { t } from "./i18n";
 
-vi.mock("./draftQueue", () => ({ draftQueue: async () => ({ list: async () => [] }) }));
+const queueMocks = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<{ id: string; scope: DeliveryScope; body: Mutation }[]>>(),
+  remove: vi.fn<(id: string) => Promise<void>>(),
+}));
+vi.mock("./draftQueue", () => ({ draftQueue: async () => queueMocks }));
 
 const scope = { company_id: "company", warehouse: "warehouse", delivery: "delivery" };
 const caller = "worker@example.invalid";
@@ -33,12 +38,85 @@ const canSave = () => !field<HTMLButtonElement>("save").disabled;
 
 describe("shared receiving draft identity", () => {
   beforeEach(() => {
+    queueMocks.list.mockReset().mockResolvedValue([]);
+    queueMocks.remove.mockReset().mockResolvedValue(undefined);
     host = document.createElement("div");
     document.body.append(host);
     app = createApp(Delivery, { company: "company", delivery: "delivery", initialShelf: "shelf-a",
       login: caller, products, locations, blocked: false });
   });
   afterEach(() => { app.unmount(); host.remove(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+  it("unlocks after all queued drafts for the open delivery appear, without waiting for another delivery", async () => {
+    const request = { product_id: "plain", location_id: "shelf-a", quantity: "1", expected_unit_code: "pcs" };
+    const otherScope = { ...scope, delivery: "other-delivery" };
+    const entries = [scope, scope, otherScope].map((entryScope, i) => ({
+      id: `local-${i}`, scope: entryScope, body: { action: "add" as const, reference: `operation-${i}`, request },
+    }));
+    const lines = entries.map(({ id, scope: entryScope, body }) => ({
+      ...old, id, revision: 1, request: { ...request, operation_ref: body.reference,
+        company_id: entryScope.company_id, warehouse_id: entryScope.warehouse },
+    }));
+    queueMocks.list.mockResolvedValue(entries);
+    const read = vi.spyOn(api, "delivery")
+      .mockResolvedValueOnce({ supervisor: false, lines: [] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [lines[0]!] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [lines[0]!, lines[1]!] });
+    const write = vi.spyOn(api, "changeLine");
+    lines.forEach(line => write.mockResolvedValueOnce(line));
+    app.mount(host);
+    await flush();
+    expect(host.querySelector('[data-test="queued-scans"]')).not.toBeNull();
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(field("saved-readback")?.textContent).toContain(t("deliverySavedReadback")));
+    expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
+    expect(host.querySelector('[data-test="queued-scans"]')).toBeNull();
+    expect(write.mock.calls.map(([entryScope, command]) => [entryScope.delivery, command.reference])).toEqual([
+      ["delivery", "operation-0"], ["delivery", "operation-1"], ["other-delivery", "operation-2"],
+    ]);
+    expect(queueMocks.remove.mock.calls).toEqual([["local-0"], ["local-1"], ["local-2"]]);
+    field<HTMLButtonElement>("saved-read-retry").click();
+    await vi.waitFor(() => expect(field("saved-readback")).toBeNull());
+    expect(field<HTMLButtonElement>("confirm-mine").textContent).toContain("(2)");
+    expect(read.mock.calls).toEqual([[scope], [scope], [scope]]);
+    expect(write).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([true, false])("requires the sent reference after a new line save, even if its acknowledgement is mismatched (valid reply: %s)", async validReply => {
+    let recorded!: DeliveryLine;
+    const wrongReference = "unrelated-operation";
+    const read = vi.spyOn(api, "delivery")
+      .mockResolvedValueOnce({ supervisor: false, lines: [] })
+      .mockImplementationOnce(async () => ({ supervisor: false, lines: [{
+        ...recorded, request: { ...recorded.request, operation_ref: wrongReference },
+      }] }))
+      .mockImplementationOnce(async () => ({ supervisor: false, lines: [recorded] }));
+    const write = vi.spyOn(api, "changeLine").mockImplementationOnce(async (_scope, command) => {
+      recorded = { ...old, id: "received-line", revision: 1,
+        request: { ...old.request, operation_ref: command.reference as string, product_id: "plain", quantity: "1" },
+      };
+      return validReply ? recorded : { ...recorded, revision: 9,
+        request: { ...recorded.request, operation_ref: wrongReference },
+      };
+    });
+
+    app.mount(host);
+    await flush();
+    change("product", "plain", "change");
+    await flush();
+    submit();
+    await flush();
+    expect(field("saved-readback")?.textContent).toContain(t("deliverySavedReadback"));
+    expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+
+    field<HTMLButtonElement>("saved-read-retry").click();
+    await flush();
+    expect(field("saved-readback")).toBeNull();
+    expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(false);
+    expect(read.mock.calls).toEqual([[scope], [scope], [scope]]);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
 
   it("keeps line editing closed until the selected delivery is read successfully", async () => {
     const load = vi.spyOn(api, "delivery")
@@ -116,10 +194,14 @@ describe("shared receiving draft identity", () => {
   });
 
   it("acknowledges a saved line and retries only reading before more changes", async () => {
+    let saved!: DeliveryLine;
     const load = vi.spyOn(api, "delivery").mockResolvedValueOnce({ supervisor: false, lines: [] })
       .mockRejectedValueOnce(new ApiError("network", 0, "Read unavailable"))
-      .mockResolvedValueOnce({ supervisor: false, lines: [old] });
-    const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);
+      .mockImplementationOnce(async () => ({ supervisor: false, lines: [saved] }));
+    const save = vi.spyOn(api, "changeLine").mockImplementationOnce(async (_scope, body) => {
+      saved = { ...old, request: { ...old.request, operation_ref: body.reference as string, product_id: "plain", quantity: "1" } };
+      return saved;
+    });
     app.mount(host);
     await flush();
     change("product", "plain", "change");
@@ -140,7 +222,7 @@ describe("shared receiving draft identity", () => {
     expect(save).toHaveBeenCalledOnce();
     expect(field("saved-readback")).toBeNull();
     expect(field<HTMLSelectElement>("product").disabled).toBe(false);
-    expect(host.querySelector("article")?.textContent).toContain("tracked-a");
+    expect(host.querySelector("article")?.textContent).toContain("plain");
   });
 
   it("waits until the acknowledged edit is visible instead of trusting an older or empty list", async () => {
