@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { execSync as runCommand, execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { runBlindCountSmoke, runBlindRecountHandoff, runBlindReviewSmoke } from "./blind-count-real.mjs";
-import { countReply, fixturePostReply, isFixturePost } from "./count-recovery.mjs";
+import { countReply, fixturePostReply, isFixturePost, fixtureReceivingSupervisor, checkSupervisorReceiptHandoff } from "./count-recovery.mjs";
 
 import { verifySupplierApprovalReadback } from "./supplier-approval-readback.mjs";
 
@@ -7139,6 +7139,43 @@ if (results.every(([, ok]) => ok)) {
         first.result.movement_id === committed.data.result.movement_id && untouched?.result === null &&
         untouched.revision === next.data.revision && sent === 1 && await reference.count() === 1 &&
         await reference.textContent() === first.result.movement_id && (await confirm.textContent()).includes("(1)"));
+
+      // A separately authenticated and explicitly assigned fixture supervisor does not reuse the receiver's session.
+      const approver = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US" });
+      const supervising = await smokeContext({ ignoreHTTPSErrors: true, locale: "ar", viewport: { width: 390, height: 844 } });
+      let revoke;
+      let handoffPassed = false;
+      const handoffProof = "real: the separate receiving supervisor matches one exact movement without posting its identical twin";
+      try {
+        const login = async (ctx, user) => {
+          const candidate = await ctx.newPage();
+          await candidate.goto(BASE + "/smartstock");
+          await candidate.fill('[data-test="usr"]', user);
+          await candidate.fill('[data-test="pwd"]', PASSWORD);
+          await candidate.click('[data-test="signin-submit"]');
+          await candidate.locator('[data-test="dashboard"]').waitFor();
+          return candidate;
+        };
+        const owner = await login(approver, "owner@smartstock.example.com");
+        const supervisorUser = USER === "single-receiver@smartstock.example.com"
+          ? "both-receiver@smartstock.example.com" : "single-receiver@smartstock.example.com";
+        revoke = await fixtureReceivingSupervisor(owner, company, supervisorUser, draft.body.warehouse);
+        const supervisorPage = await login(supervising, supervisorUser);
+        handoffPassed = await checkSupervisorReceiptHandoff(supervisorPage, {
+          base: BASE, company, warehouse: draft.body.warehouse, shelf: receiptScope.location_id,
+          delivery: draft.body.delivery, operation: committed.data.request.operation_ref,
+          movement: committed.data.result.movement_id, twin: next.data.request.operation_ref,
+        }) && sent === 1;
+      } catch (error) {
+        console.log("separate receiving supervisor fixture failed:", String(error).slice(0, 500));
+      } finally {
+        try { await revoke?.(); }
+        catch (error) {
+          handoffPassed = false;
+          console.log("receiving supervisor fixture cleanup failed:", String(error).slice(0, 500));
+        } finally { await Promise.all([supervising.close(), approver.close()]); }
+      }
+      check(handoffProof, handoffPassed);
     } finally {
       receiver.off("request", countConfirm);
       await receiver.unroute(listRead, returnStale);

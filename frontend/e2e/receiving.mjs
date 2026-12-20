@@ -3,7 +3,7 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { countReply, fixturePostReply, isCountPost, isFixturePost } from "./count-recovery.mjs";
+import { countReply, fixturePostReply, isCountPost, isFixturePost, fixtureReceivingSupervisor, checkSupervisorReceiptHandoff } from "./count-recovery.mjs";
 import { createLatencySession } from "./pilot-latency-capture.mjs";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:5173/smartstock/";
@@ -5577,6 +5577,28 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       sent === 1 && (await scenario({})).receipts === 1);
     check("shared Receiving shows the original pending operation reference in Arabic and clears it after recovery",
       handoff && await pendingRef.count() === 0 && sent === 1);
+
+    const owner = await open("owner", "en", false);
+    let supervisorPage;
+    let revoke;
+    try {
+      const company = committed.data.request.company_id;
+      revoke = await fixtureReceivingSupervisor(owner, company, "both-receiver@smartstock.example.com", draft.body.warehouse);
+      supervisorPage = await open("both", "ar", false);
+      await supervisorPage.setViewportSize({ width: 390, height: 844 });
+      check("an assigned supervisor matches the exact reported operation without posting the identical twin",
+        await checkSupervisorReceiptHandoff(supervisorPage, {
+          base: new URL(BASE).origin, company, warehouse: draft.body.warehouse,
+          shelf: committed.data.request.location_id, delivery: draft.body.delivery,
+          operation: committed.data.request.operation_ref, movement: committed.data.result.movement_id,
+          twin: next.data.request.operation_ref,
+        }) && (await scenario({})).receipts === 1);
+    } finally {
+      if (supervisorPage) await supervisorPage.context().close();
+      await scenario({ user: "owner" });
+      try { await revoke?.(); }
+      finally { await owner.context().close(); }
+    }
   } finally {
     page.off("request", counter);
     await page.unroute(listRead, returnStale);

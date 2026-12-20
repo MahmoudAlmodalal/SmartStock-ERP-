@@ -701,8 +701,8 @@ export const api = {
   logout,
   draftKey: (company_id:string,warehouse:string)=>
     call<{key:string;partition:string}>("POST","receiving_draft_key",{company_id,warehouse}).then(r=>r.data),
-  delivery: (scope: DeliveryScope) =>
-    call<{ lines: DeliveryLine[]; supervisor: boolean }>("GET", "delivery_lines", {...scope}).then(r => r.data),
+  delivery: (scope: DeliveryScope, cache?: RequestCache) =>
+    call<{ lines: DeliveryLine[]; supervisor: boolean }>("GET", "delivery_lines", {...scope}, cache).then(r => r.data),
   changeLine: (scope: DeliveryScope, change: Record<string, unknown>) =>
     call<DeliveryLine>("POST", "change_delivery_line", {...scope, ...change}).then(r => r.data),
   supervisors: (company_id: string, user: string, warehouse?: string, enabled?: number) =>

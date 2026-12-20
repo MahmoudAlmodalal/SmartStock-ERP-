@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount } from "vue";
-import { api, ApiError, isStockQuantity, type DeliveryLine, type DeliveryScope, type Product, type Location } from "./api";
+import { api, ApiError, isStockQuantity, type DeliveryLine, type DeliveryScope, type ReceiptResult, type Product, type Location } from "./api";
 import { io, type Socket } from "socket.io-client";
 import {draftQueue,type Mutation} from "./draftQueue";
 import Scanner from "./Scanner.vue";
@@ -47,6 +47,14 @@ const unverifiedRead = ref(false);
 const lines = ref<DeliveryLine[]>([]);
 const supervisor = ref(false);
 const busy = ref(false);
+const supervisorReference = ref("");
+const supervisorCheckBusy = ref(false);
+const supervisorCheck = ref<ReceiptResult | "unresolved">();
+const supervisorReceipt = computed(() => typeof supervisorCheck.value === "object" ? supervisorCheck.value : undefined);
+let supervisorCheckTicket = 0;
+const requestedSupervisorReference = computed(() => supervisorReference.value.trim().toLowerCase());
+const validSupervisorReference = computed(() =>
+  /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(requestedSupervisorReference.value));
 const error = ref("");
 const batchRequired = computed(() => chosen.value?.tracking?.includes("batch") ?? false);
 const serialsRequired = computed(() => chosen.value?.tracking?.includes("serial") ?? false);
@@ -159,6 +167,50 @@ function observedPostedLines(lines: DeliveryLine[], witnesses: PostedWitness[]):
     (!witness.movementId || line.result.movement_id === witness.movementId)));
 }
 
+function matchingSupervisorReceipt(safeLines: DeliveryLine[], operationRef: string): ReceiptResult | undefined {
+  const candidates = safeLines.filter(line => line.request.operation_ref === operationRef);
+  if (candidates.length !== 1) return;
+  const { request, result } = candidates[0]!;
+  if (result?.operation_ref === operationRef && nonBlank(result.movement_id) &&
+      result.product_id === request.product_id && result.warehouse_id === request.warehouse_id &&
+      result.location_id === request.location_id && result.quantity === request.quantity &&
+      result.unit === request.expected_unit_code) return result;
+}
+
+function resetSupervisorCheck() {
+  supervisorCheckTicket++;
+  supervisorCheck.value = undefined;
+  supervisorCheckBusy.value = false;
+}
+
+async function checkSupervisorReceipt() {
+  const active = scope.value;
+  if (!active || !supervisorCheckAvailable.value || !validSupervisorReference.value || supervisorCheckBusy.value) return;
+  const operationRef = requestedSupervisorReference.value;
+  const ticket = ++supervisorCheckTicket;
+  const current = () => ticket === supervisorCheckTicket && scope.value === active &&
+    supervisorCheckAvailable.value && requestedSupervisorReference.value === operationRef;
+  supervisorCheck.value = undefined;
+  supervisorCheckBusy.value = true;
+  try {
+    // Recheck the server-side assignment on this exact delivery before showing a receipt.
+    const data = await api.delivery(active, "no-store");
+    if (!current()) return;
+    if (!validDeliveryRead(data, active)) supervisorCheck.value = "unresolved";
+    else if (!data.supervisor) supervisor.value = false;
+    else supervisorCheck.value = matchingSupervisorReceipt(data.lines, operationRef) ?? "unresolved";
+  } catch (e) {
+    if (!current()) return;
+    if (e instanceof ApiError && [401, 403].includes(e.status)) {
+      close();
+      vault=undefined;pending.value=[];storeVersion++;
+      error.value = message(e);
+    } else supervisorCheck.value = "unresolved";
+  } finally {
+    if (ticket === supervisorCheckTicket) supervisorCheckBusy.value = false;
+  }
+}
+
 function stopDeliveryWatch() {
   clearInterval(timer);
   socket?.disconnect();
@@ -222,6 +274,8 @@ async function refresh() {
   }
 }
 function close() {
+  resetSupervisorCheck();
+  supervisorReference.value = "";
   stopDeliveryWatch();
   revision++;
   scope.value = undefined;
@@ -265,6 +319,10 @@ function canRefreshInBackground() {
 let storeVersion=0;
 let syncing=false;
 const online=ref(navigator.onLine);
+const supervisorCheckAvailable = computed(() => !!scope.value && scopeReady.value && supervisor.value &&
+  !readbackRequired.value && !busy.value && !props.blocked && online.value);
+watch(supervisorReference, resetSupervisorCheck, { flush: "sync" });
+watch(supervisorCheckAvailable, ready => { if (!ready) resetSupervisorCheck(); }, { flush: "sync" });
 watch(()=>location.value?.warehouse_id,async warehouse=>{
   const version=++storeVersion;
   vault=undefined;
@@ -477,10 +535,10 @@ function undoQuantity() {
         <button class="action" :disabled="busy" @click="syncLocal([item],true)">{{ t("cancel") }}</button>
       </article>
     </section>
-    <label>{{ t("deliveryId") }}<input v-model="draft" class="field code" :readonly="!!scope"/></label>
+    <label>{{ t("deliveryId") }}<input v-model="draft" class="field code" :readonly="!!scope" data-test="delivery-code"/></label>
     <div class="flex flex-wrap gap-2">
       <button v-if="!scope" class="action" :disabled="busy || !location" @click="draft=createId();open()">{{ t("newDelivery") }}</button>
-      <button v-if="!scope" class="action" :disabled="busy || !location || !draft" @click="open">{{ t("openDelivery") }}</button>
+      <button v-if="!scope" class="action" :disabled="busy || !location || !draft" @click="open" data-test="delivery-open">{{ t("openDelivery") }}</button>
       <button v-else class="action" :disabled="busy" @click="close">{{ t("cancel") }}</button>
     </div>
     <p v-if="scope && readBusy" role="status">{{ t("loading") }}</p>
@@ -498,6 +556,34 @@ function undoQuantity() {
       <button type="button" class="action" :disabled="!online || busy" data-test="delivery-saved-read-retry" @click="refresh">{{ t("retry") }}</button>
     </div>
     <template v-if="scope && scopeReady">
+      <details v-if="supervisor" class="border rounded p-2 mt-2" data-test="delivery-supervisor-check">
+        <summary class="cursor-pointer">{{ t("deliverySupervisorCheck") }}</summary>
+        <form class="flex flex-wrap gap-2 items-end mt-2" @submit.prevent="checkSupervisorReceipt">
+          <label class="grow min-w-0">
+            {{ t("deliverySupervisorOperation") }}
+            <input v-model="supervisorReference" class="field code w-full" dir="ltr" maxlength="48" autocomplete="off"
+              :disabled="!supervisorCheckAvailable" data-test="delivery-supervisor-reference"/>
+          </label>
+          <button type="submit" class="action" :disabled="!supervisorCheckAvailable || !validSupervisorReference || supervisorCheckBusy"
+            data-test="delivery-supervisor-submit">{{ t("deliverySupervisorFind") }}</button>
+        </form>
+        <p v-if="supervisorCheckBusy" role="status">{{ t("loading") }}</p>
+        <p v-else-if="supervisorCheck === 'unresolved'" role="status" data-test="delivery-supervisor-unresolved">
+          {{ t("deliverySupervisorUnresolved") }}
+        </p>
+        <div v-else-if="supervisorReceipt" role="status" class="space-y-1 mt-2" data-test="delivery-supervisor-result">
+          <p class="font-semibold">{{ t("deliverySupervisorVerified") }}</p>
+          <p>
+            {{ t("receiptRef") }}:
+            <bdi class="code break-all select-text" dir="ltr" data-test="delivery-supervisor-movement">{{ supervisorReceipt.movement_id }}</bdi>
+          </p>
+          <p>
+            <bdi>{{ items.find(item => item.product_id === supervisorReceipt?.product_id)?.sku ?? supervisorReceipt.product_id }}</bdi>
+            × {{ supervisorReceipt.quantity }} ·
+            {{ locations.find(shelf => shelf.location_id === supervisorReceipt?.location_id)?.location_code ?? supervisorReceipt.location_id }}
+          </p>
+        </div>
+      </details>
       <p aria-live="polite">{{ t("quantity") }} · {{ lines.reduce((n,l)=>n+Number(l.request.quantity),0) }} · {{ login }} × {{ mine.reduce((n,l)=>n+Number(l.request.quantity),0) }}</p>
       <Scanner v-if="!readbackRequired && !staleEdit" @scan="scan"/>
       <p v-if="staleEdit" role="alert" data-test="delivery-stale-edit">{{ t("deliveryStaleEdit") }}</p>

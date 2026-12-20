@@ -118,6 +118,82 @@ describe("shared receiving draft identity", () => {
     expect(write).toHaveBeenCalledTimes(1);
   });
 
+  it("lets a supervisor check the exact posted receipt without selecting its identical pending twin or sending a write", async () => {
+    const firstRef = "a0000000-0000-4000-8000-000000000001";
+    const twinRef = "a0000000-0000-4000-8000-000000000002";
+    const first = { ...old, request: { ...old.request, operation_ref: firstRef } };
+    const twin = { ...old, id: "twin", request: { ...old.request, operation_ref: twinRef } };
+    const posted = { ...first, revision: old.revision + 1, result: {
+      movement_id: "receipt-entry", operation_ref: firstRef, product_id: first.request.product_id,
+      warehouse_id: first.request.warehouse_id, location_id: first.request.location_id,
+      quantity: first.request.quantity, unit: first.request.expected_unit_code, posted_at: "2026-12-20",
+    } };
+    const mismatched = { ...posted, result: { ...posted.result, location_id: "another-shelf" } };
+    const read = vi.spyOn(api, "delivery")
+      .mockResolvedValueOnce({ supervisor: true, lines: [first, twin] })
+      .mockResolvedValueOnce({ supervisor: true, lines: [posted, twin] })
+      .mockResolvedValueOnce({ supervisor: true, lines: [posted, twin] })
+      .mockResolvedValueOnce({ supervisor: true, lines: [mismatched, twin] });
+    const write = vi.spyOn(api, "changeLine");
+    app.mount(host);
+    await flush();
+    const button = field<HTMLButtonElement>("supervisor-submit");
+    expect(button.disabled).toBe(true);
+    change("supervisor-reference", ` ${firstRef.toUpperCase()} `);
+    await flush();
+    button.click();
+    await flush();
+    expect(field("supervisor-movement")?.textContent).toBe("receipt-entry");
+    expect(field("supervisor-movement")?.dir).toBe("ltr");
+    expect(field("supervisor-unresolved")).toBeNull();
+    change("supervisor-reference", twinRef);
+    await flush();
+    expect(field("supervisor-result")).toBeNull();
+    button.click();
+    await flush();
+    expect(field("supervisor-unresolved")?.textContent).toContain(t("deliverySupervisorUnresolved"));
+    expect(field("supervisor-result")).toBeNull();
+    change("supervisor-reference", firstRef);
+    await flush();
+    button.click();
+    await flush();
+    expect(field("supervisor-unresolved")).not.toBeNull();
+    expect(field("supervisor-result")).toBeNull();
+    expect(read.mock.calls).toEqual([[scope], [scope, "no-store"], [scope, "no-store"], [scope, "no-store"]]);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("does not show a supervisor result after the reference changes or authorization is revoked", async () => {
+    const before = "a0000000-0000-4000-8000-000000000001";
+    const after = "a0000000-0000-4000-8000-000000000002";
+    const row = { ...old, request: { ...old.request, operation_ref: before }, result: {
+      movement_id: "old-receipt-entry", operation_ref: before, product_id: old.request.product_id,
+      warehouse_id: old.request.warehouse_id, location_id: old.request.location_id,
+      quantity: old.request.quantity, unit: old.request.expected_unit_code, posted_at: "2026-12-20",
+    } };
+    let finish!: (value: { supervisor: boolean; lines: DeliveryLine[] }) => void;
+    vi.spyOn(api, "delivery").mockResolvedValueOnce({ supervisor: true, lines: [row] })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ supervisor: false, lines: [row] });
+    const write = vi.spyOn(api, "changeLine");
+    app.mount(host);
+    await flush();
+    change("supervisor-reference", before);
+    await flush();
+    field<HTMLButtonElement>("supervisor-submit").click();
+    await flush();
+    change("supervisor-reference", after);
+    await flush();
+    finish({ supervisor: true, lines: [row] });
+    await flush();
+    expect(field("supervisor-result")).toBeNull();
+    field<HTMLButtonElement>("supervisor-submit").click();
+    await flush();
+    expect(field("supervisor-check")).toBeNull();
+    expect(field("supervisor-result")).toBeNull();
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("keeps line editing closed until the selected delivery is read successfully", async () => {
     const load = vi.spyOn(api, "delivery")
       .mockRejectedValueOnce(new ApiError("network", 0, "Read unavailable"))
