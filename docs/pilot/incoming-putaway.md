@@ -18,6 +18,10 @@ The [two-product receipt fixture](https://github.com/MahmoudAlmodalal/SmartStock
 
 The [private two-product preview and allocation check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50364876551) showed each receipt line's remaining units separately without posting. Before either transfer, none of the held units could be allocated to a sale. After transferring one unit of the first product, only that product had one allocatable unit. The second product became allocatable only after its own transfer. The preview remains a private fixture, not an operator endpoint.
 
+The [dedicated HTTPS rehearsal](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50612472746) checked the preview while disabled, then explicitly enabled it on a disposable ERPNext site. The assigned receiver could read the exact receipt line: two units on the bench, two left on that receipt, and two already available on shelf A-01. A viewer, an unassigned warehouse, and a mismatched receipt line were refused. The stock ledger, receipt, supplier bill count, and original registered movement were unchanged. This is proof of scoped reading on synthetic data, not an operator route or authorization to transfer stock.
+
+The [dedicated browser rehearsal](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50614502024) uses the same scope through the read-only panel. On a narrow Arabic screen the assigned receiver explicitly selected the receipt line and entered **٢**. The panel projected zero on the bench and four on A-01; clearing the selection removed the projection. These were projected values only: the two actual quantities were unchanged. The English disabled state and the viewer's refusal exposed no preview. The test panel and its requests are absent from the standard operator build.
+
 ## Before enabling the operator workflow
 
 | Scenario to validate in SmartStock | Evidence required |
