@@ -2679,9 +2679,31 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const pendingRemainder = admin.locator('[data-test="shipment-pending"]');
     await split.locator('[data-status="dispatched"]').waitFor();
     await pendingRemainder.waitFor();
-    const final = await fixturePostReply(admin, "dispatch_order",
-      () => admin.locator('[data-test="shipment-retry"]').click());
-    await pendingRemainder.waitFor({ state: "detached" });
+    await admin.evaluate(() => {
+      const original = Storage.prototype.removeItem;
+      Storage.prototype.removeItem = function (key) {
+        if (this === sessionStorage && key.startsWith("smartstock:pending-shipment:")) throw new Error("Cannot remove the fixture marker");
+        return original.call(this, key);
+      };
+      window.restoreShipmentRemoval = () => { Storage.prototype.removeItem = original; };
+    });
+    let final;
+    try {
+      final = await fixturePostReply(admin, "dispatch_order",
+        () => admin.locator('[data-test="shipment-retry"]').click());
+      await admin.locator('[data-test="shipment-storage-error"]').waitFor();
+      await admin.locator('[data-test="shipment-recorded"]').getByText(new RegExp(postedRemainder.delivery_note)).waitFor();
+      check("real: blocked marker removal keeps the verified delivery visible without another dispatch attempt",
+        await pendingRemainder.count() === 1 && await admin.locator('[data-test="shipment-retry"]').isDisabled());
+    } finally { await admin.evaluate(() => window.restoreShipmentRemoval?.()); }
+    let cleanupPosts = 0;
+    const observeCleanup = req => { if (isFixturePost(req, "dispatch_order")) cleanupPosts++; };
+    admin.on("request", observeCleanup);
+    try {
+      await admin.locator('[data-test="shipment-check"]').click();
+      await pendingRemainder.waitFor({ state: "detached" });
+      assert.equal(cleanupPosts, 0);
+    } finally { admin.off("request", observeCleanup); }
     assert.deepEqual(final.body, wrongAck.body);
     assert.equal(final.data.company_id, sent.body.company_id);
     assert.equal(final.data.order_id, sent.body.order_id);

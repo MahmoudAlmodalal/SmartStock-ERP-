@@ -2896,8 +2896,37 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await split.locator('[data-test="order-status"][data-status="partially_dispatched"]').waitFor();
   const pendingFirstShipment = admin.locator('[data-test="shipment-pending"]');
   await pendingFirstShipment.waitFor();
+  const firstShipmentMarker = await admin.evaluate(() => Object.entries(sessionStorage)
+    .find(([key]) => key.startsWith("smartstock:pending-shipment:"))?.[1]);
+  await admin.addInitScript(() => {
+    const flag = "smartstock:test-hide-dispatch-marker-once";
+    if (sessionStorage.getItem(flag) !== "yes") return;
+    sessionStorage.removeItem(flag);
+    const original = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (this === sessionStorage && key.startsWith("smartstock:pending-shipment:")) {
+        Storage.prototype.getItem = original;
+        throw new Error("Temporary marker read failure");
+      }
+      return original.call(this, key);
+    };
+  });
+  await admin.evaluate(() => sessionStorage.setItem("smartstock:test-hide-dispatch-marker-once", "yes"));
   await admin.reload();
-  await pendingFirstShipment.waitFor();
+  const prematurePosts = [];
+  const watchPrematurePost = req => { if (isFixturePost(req, "dispatch_order")) prematurePosts.push(req); };
+  admin.on("request", watchPrematurePost);
+  try {
+    const remainder = split.locator('[data-test="shipment-dispatch-remaining"]');
+    await remainder.waitFor();
+    assert.equal(await pendingFirstShipment.count(), 0);
+    await remainder.click();
+    await pendingFirstShipment.waitFor();
+    const currentMarker = await admin.evaluate(() => Object.entries(sessionStorage)
+      .find(([key]) => key.startsWith("smartstock:pending-shipment:"))?.[1]);
+    check("shipment start restores an existing reference after a transient storage read failure without a dispatch",
+      firstShipmentMarker && firstShipmentMarker === currentMarker && prematurePosts.length === 0);
+  } finally { admin.off("request", watchPrematurePost); }
   const dispatchResultRoute = url => url.pathname.endsWith(".dispatch_result");
   const verifyFirstShipment = admin.locator('[data-test="shipment-check"]');
   const dispatchReadScope = {
@@ -2924,11 +2953,25 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await verifyFirstShipment.click();
     await admin.locator('[data-test="orders-error"]').waitFor();
     assert.equal(await pendingFirstShipment.count(), 1);
+    await admin.evaluate(() => {
+      const original = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        if (this === sessionStorage && key.startsWith("smartstock:pending-shipment:")) throw new Error("Marker unavailable");
+        return original.call(this, key);
+      };
+      window.restoreShipmentKeyRead = () => { Storage.prototype.getItem = original; };
+    });
+    try {
+      await verifyFirstShipment.click();
+      await admin.locator('[data-test="shipment-recorded"]').getByText(new RegExp(splitShipment.data.delivery_note)).waitFor();
+      await admin.locator('[data-test="shipment-storage-error"]').waitFor();
+      check("the recorded shipment remains visible and retry stays disabled when its reference cannot be cleared",
+        await pendingFirstShipment.count() === 1 && await admin.locator('[data-test="shipment-retry"]').isDisabled());
+    } finally { await admin.evaluate(() => window.restoreShipmentKeyRead?.()); }
     await verifyFirstShipment.click();
-    await admin.locator('[data-test="shipment-recorded"]').getByText(new RegExp(splitShipment.data.delivery_note)).waitFor();
     await pendingFirstShipment.waitFor({ state: "detached" });
     check("checking a pending split shipment retains its reference until the exact recorded delivery is read without a POST",
-      readOps.length === 3 && readOps.every(req => req.method() === "GET" &&
+      readOps.length === 4 && readOps.every(req => req.method() === "GET" &&
         JSON.stringify(Object.fromEntries(new URL(req.url()).searchParams)) === JSON.stringify(dispatchReadScope)) &&
       (await split.locator('[data-test="order-shipment"]').count()) === 1);
   } finally { admin.off("request", observeShipmentReadback); }

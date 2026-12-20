@@ -1128,22 +1128,44 @@ function validShipmentLines(lines: unknown): lines is ShipmentLine[] {
       Number.isInteger(line.quantity) && line.quantity > 0 && line.quantity <= 999999) &&
     new Set(lines.map(line => line.item_code)).size === lines.length;
 }
+function storedShipment(): DispatchAttempt | null {
+  const raw = sessionStorage.getItem(shipmentKey);
+  if (raw === null) return null;
+  const saved = JSON.parse(raw);
+  const request = saved?.request;
+  if (request?.company_id !== props.companyId || typeof request.order_id !== "string" ||
+      !request.order_id.trim() || typeof request.operation_reference !== "string" ||
+      !request.operation_reference.trim() || !validShipmentLines(request.lines) ||
+      typeof saved.orderLabel !== "string") throw new Error("Stored shipment reference is unreadable.");
+  return saved;
+}
 function readPendingShipment(): DispatchAttempt | null {
+  try { return storedShipment(); } catch { return null; }
+}
+function canStartShipment(): boolean {
+  if (pendingShipment.value) return false;
+  shipmentStorageError.value = false;
   try {
-    const saved = JSON.parse(sessionStorage.getItem(shipmentKey) ?? "null");
-    const request = saved?.request;
-    if (request?.company_id === props.companyId && typeof request.order_id === "string" &&
-        typeof request.operation_reference === "string" && validShipmentLines(request.lines) &&
-        typeof saved.orderLabel === "string") return saved;
-  } catch { /* No usable attempt to recover. */ }
-  return null;
+    pendingShipment.value = storedShipment();
+    if (pendingShipment.value) {
+      verifiedShipmentNote.value = "";
+      shipmentStatusUnconfirmed.value = false;
+      return false;
+    }
+    return true;
+  } catch {
+    shipmentStorageError.value = true;
+    return false;
+  }
 }
 function clearShipment(attempt: DispatchAttempt): boolean {
   try {
-    if (readPendingShipment()?.request.operation_reference === attempt.request.operation_reference) {
-      sessionStorage.removeItem(shipmentKey);
-    }
-    return true;
+    const saved = storedShipment();
+    if (!saved) return true;
+    if (saved.request.operation_reference !== attempt.request.operation_reference ||
+        saved.request.order_id !== attempt.request.order_id) return false;
+    sessionStorage.removeItem(shipmentKey);
+    return sessionStorage.getItem(shipmentKey) === null;
   } catch {
     return false;
   }
@@ -1196,25 +1218,32 @@ async function requestDispatch(request: Parameters<typeof api.dispatchOrder>[0])
 }
 async function postShipment(attempt: DispatchAttempt, retry: boolean) {
   try {
-    await requestDispatch(attempt.request);
-    clearShipment(attempt);
-    pendingShipment.value = null;
-    dispatchSelection.value = null;
+    const result = await requestDispatch(attempt.request);
+    shipmentStorageError.value = !clearShipment(attempt);
+    if (shipmentStorageError.value) {
+      verifiedShipmentNote.value = result.delivery_note;
+    } else {
+      pendingShipment.value = null;
+      dispatchSelection.value = null;
+    }
   } catch (failure) {
     // The shipment-specific pending banner already explains an uncertain outcome.
     if (failure instanceof ApiError && failure.uncertain) return;
-    if (!retry && failure instanceof ApiError && failure.code !== "authentication_required" &&
-        clearShipment(attempt)) pendingShipment.value = null;
+    if (!retry && failure instanceof ApiError && failure.code !== "authentication_required") {
+      shipmentStorageError.value = !clearShipment(attempt);
+      if (!shipmentStorageError.value) pendingShipment.value = null;
+    }
     throw failure;
   }
 }
 const retryShipment = () => run(async () => {
   shipmentStorageError.value = false;
   shipmentStatusUnconfirmed.value = false;
-  if (pendingShipment.value) await postShipment(pendingShipment.value, true);
+  if (pendingShipment.value && !verifiedShipmentNote.value) await postShipment(pendingShipment.value, true);
 });
 const dispatch = (o: Order) => run(async () => {
-  if (!pendingShipment.value) await requestDispatch({ company_id: props.companyId, order_id: o.order_id });
+  if (!canStartShipment()) return READ_ONLY_ORDER_ACTION;
+  await requestDispatch({ company_id: props.companyId, order_id: o.order_id });
 });
 const chooseShipment = (o: Order) => runOrderRead(async () => {
   if (pendingShipment.value) return;
@@ -1223,7 +1252,7 @@ const chooseShipment = (o: Order) => runOrderRead(async () => {
   dispatchSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: "0" })) };
 });
 const dispatchShipment = (o: Order, lines?: ShipmentLine[]) => run(async () => {
-  if (pendingShipment.value) return;
+  if (!canStartShipment()) return READ_ONLY_ORDER_ACTION;
   // Freeze only quantities verified for this order. A failed read does not send a dispatch or reload the whole list.
   let selected = lines;
   if (!selected) {
@@ -1240,12 +1269,14 @@ const dispatchShipment = (o: Order, lines?: ShipmentLine[]) => run(async () => {
     request: { company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID(), lines: selected },
     orderLabel: o.external_order_id,
   };
-  shipmentStorageError.value = false;
+  if (!canStartShipment()) return READ_ONLY_ORDER_ACTION;
   try {
-    sessionStorage.setItem(shipmentKey, JSON.stringify(attempt));
+    const marker = JSON.stringify(attempt);
+    sessionStorage.setItem(shipmentKey, marker);
+    if (sessionStorage.getItem(shipmentKey) !== marker) throw new Error("Shipment reference was not saved.");
   } catch {
     shipmentStorageError.value = true;
-    return;
+    return READ_ONLY_ORDER_ACTION;
   }
   pendingShipment.value = attempt;
   verifiedShipmentNote.value = "";
