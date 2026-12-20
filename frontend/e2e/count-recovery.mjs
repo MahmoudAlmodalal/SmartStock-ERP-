@@ -90,6 +90,7 @@ export async function fixtureReceivingSupervisor(owner, company_id, user, wareho
 
 export async function checkSupervisorReceiptHandoff(page, { base, company, warehouse, shelf, delivery, operation, movement, twin }) {
   await page.goto(base + "/smartstock/#/" + company + "/receiving");
+  await page.bringToFront();
   await page.selectOption('[data-test="locale"]', "ar");
   const shared = page.locator(".delivery");
   await shared.locator("summary").click();
@@ -119,6 +120,26 @@ export async function checkSupervisorReceiptHandoff(page, { base, company, wareh
     assert(bounds && viewport && bounds.x >= 0 && bounds.x + bounds.width <= viewport.width,
       "The exact movement should stay readable inside the Arabic viewport.");
 
+    const scopeRead = url => url.origin === new URL(base).origin && url.pathname.endsWith(".delivery_lines") &&
+      url.searchParams.get("company_id") === company && url.searchParams.get("warehouse") === warehouse &&
+      url.searchParams.get("delivery") === delivery;
+    const wrongMovement = async route => {
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      const payload = await response.json();
+      const line = payload.message.lines.find(row => row.request.operation_ref === operation);
+      assert.equal(line?.result?.movement_id, movement);
+      line.result.movement_id = "fixture-mismatched-supervisor-movement";
+      await route.fulfill({ response, json: payload });
+    };
+    await page.route(scopeRead, wrongMovement, { times: 1 });
+    await lookup.locator('[data-test="delivery-supervisor-unresolved"]').waitFor();
+    assert.equal(await found.count(), 0, "A new inconsistent delivery read must clear the checked result.");
+    console.log("verified supervisor receipt clears when the next delivery read names a different movement");
+    assert.equal(await field.inputValue(), operation.toUpperCase());
+    await check.click();
+    await found.waitFor();
+    assert.equal(await found.textContent(), movement, "An explicit read can recover the original checked movement.");
     await field.fill(twin);
     await found.waitFor({ state: "detached" });
     await check.click();

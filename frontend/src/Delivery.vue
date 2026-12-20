@@ -52,6 +52,7 @@ const supervisorCheckBusy = ref(false);
 const supervisorCheck = ref<ReceiptResult | "unresolved">();
 const supervisorReceipt = computed(() => typeof supervisorCheck.value === "object" ? supervisorCheck.value : undefined);
 let supervisorCheckTicket = 0;
+let supervisorCheckedAfterRead = -1;
 const requestedSupervisorReference = computed(() => supervisorReference.value.trim().toLowerCase());
 const validSupervisorReference = computed(() =>
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(requestedSupervisorReference.value));
@@ -179,6 +180,7 @@ function matchingSupervisorReceipt(safeLines: DeliveryLine[], operationRef: stri
 
 function resetSupervisorCheck() {
   supervisorCheckTicket++;
+  supervisorCheckedAfterRead = -1;
   supervisorCheck.value = undefined;
   supervisorCheckBusy.value = false;
 }
@@ -198,7 +200,10 @@ async function checkSupervisorReceipt() {
     if (!current()) return;
     if (!validDeliveryRead(data, active)) supervisorCheck.value = "unresolved";
     else if (!data.supervisor) supervisor.value = false;
-    else supervisorCheck.value = matchingSupervisorReceipt(data.lines, operationRef) ?? "unresolved";
+    else {
+      supervisorCheck.value = matchingSupervisorReceipt(data.lines, operationRef) ?? "unresolved";
+      supervisorCheckedAfterRead = revision;
+    }
   } catch (e) {
     if (!current()) return;
     if (e instanceof ApiError && [401, 403].includes(e.status)) {
@@ -208,6 +213,18 @@ async function checkSupervisorReceipt() {
     } else supervisorCheck.value = "unresolved";
   } finally {
     if (ticket === supervisorCheckTicket) supervisorCheckBusy.value = false;
+  }
+}
+
+function recheckSupervisorEvidence(readId: number, latest?: DeliveryLine[]) {
+  const checked = supervisorReceipt.value;
+  // A background read already in flight before the explicit check cannot supersede it.
+  if (!checked || readId <= supervisorCheckedAfterRead) return;
+  const current = latest && matchingSupervisorReceipt(latest, checked.operation_ref);
+  if (current?.movement_id !== checked.movement_id || current.product_id !== checked.product_id ||
+      current.warehouse_id !== checked.warehouse_id || current.location_id !== checked.location_id ||
+      current.quantity !== checked.quantity || current.unit !== checked.unit) {
+    supervisorCheck.value = "unresolved";
   }
 }
 
@@ -249,6 +266,7 @@ async function refresh() {
         : waitingForDrafts.length > 0 && waitingForDrafts.every(witness => observedSavedLine(data.lines, witness));
       if (!observed) return;
     }
+    recheckSupervisorEvidence(id, data.lines);
     unverifiedRead.value = false;
     lines.value = data.lines;
     supervisor.value = data.supervisor;
@@ -264,6 +282,7 @@ async function refresh() {
     }
   } catch (e) {
     if (id !== revision) return;
+    recheckSupervisorEvidence(id);
     if (e instanceof ApiError && [401,403].includes(e.status)) {
       close();vault=undefined;pending.value=[];storeVersion++;
       error.value = message(e);
@@ -314,7 +333,7 @@ function watchDelivery(current: DeliveryScope) {
   timer = setInterval(() => { if (canRefreshInBackground() && !document.hidden) refresh(); },3000);
 }
 function canRefreshInBackground() {
-  return !busy.value && !readbackRequired.value && !unverifiedRead.value;
+  return !busy.value && !readbackRequired.value && !unverifiedRead.value && !supervisorCheckBusy.value;
 }
 let storeVersion=0;
 let syncing=false;

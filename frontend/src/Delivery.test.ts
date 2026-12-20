@@ -194,6 +194,44 @@ describe("shared receiving draft identity", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("keeps a fresh supervisor check over an older poll and clears it on a later bad read (network error: %s)", async unavailable => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const operation_ref = "a0000000-0000-4000-8000-000000000001";
+    const line = { ...old, request: { ...old.request, operation_ref } };
+    const posted = { ...line, revision: line.revision + 1, result: {
+      movement_id: "recorded-id", operation_ref, product_id: line.request.product_id,
+      warehouse_id: line.request.warehouse_id, location_id: line.request.location_id,
+      quantity: line.request.quantity, unit: line.request.expected_unit_code, posted_at: "2026-12-20",
+    } };
+    const wrong = { ...posted, result: { ...posted.result, movement_id: "wrong-id" } };
+    let finish!: (data: { supervisor: boolean; lines: DeliveryLine[] }) => void;
+    const read = vi.spyOn(api, "delivery")
+      .mockResolvedValueOnce({ supervisor: true, lines: [line] })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ supervisor: true, lines: [posted] });
+    if (unavailable) read.mockRejectedValueOnce(new ApiError("network", 0, "Read interrupted"));
+    else read.mockResolvedValueOnce({ supervisor: true, lines: [wrong] });
+    const write = vi.spyOn(api, "changeLine");
+    app.mount(host);
+    await flush();
+    await vi.advanceTimersByTimeAsync(3000);
+    change("supervisor-reference", operation_ref);
+    await flush();
+    field<HTMLButtonElement>("supervisor-submit").click();
+    await flush();
+    expect(field("supervisor-movement")?.textContent).toBe("recorded-id");
+    finish({ supervisor: true, lines: [wrong] });
+    await flush();
+    expect(field("supervisor-movement")?.textContent).toBe("recorded-id");
+    await vi.advanceTimersByTimeAsync(3000);
+    await flush();
+    expect(field("supervisor-unresolved")).not.toBeNull();
+    expect(field("supervisor-result")).toBeNull();
+    expect(read.mock.calls).toEqual([[scope], [scope], [scope, "no-store"], [scope]]);
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("keeps line editing closed until the selected delivery is read successfully", async () => {
     const load = vi.spyOn(api, "delivery")
       .mockRejectedValueOnce(new ApiError("network", 0, "Read unavailable"))
