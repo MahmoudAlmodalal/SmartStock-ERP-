@@ -565,7 +565,8 @@ class TestInvoice(IntegrationTestCase):
         from erpnext.accounts.doctype.sales_invoice.sales_invoice import SalesInvoice
         from erpnext.selling.doctype.sales_order import sales_order
         from smartstock.operations_report import (
-            ORDER_COST_SCOPE_REHEARSAL_PROFILE, _split_buyer_invoice_scope,
+            ORDER_COST_SCOPE_REHEARSAL_PROFILE, ORDER_PROFITABILITY_REHEARSAL_PROFILE,
+            _order_profitability_rehearsal_snapshot, _split_buyer_invoice_scope,
             _split_buyer_posted_revenue, _split_order_contribution, _split_order_gross_profit,
         )
         from smartstock.orders import _as_erpnext
@@ -791,7 +792,36 @@ class TestInvoice(IntegrationTestCase):
                     self.assertEqual(Decimal(result["gross_profit"]), Decimal("20"))
                     self.assertEqual((result["net_carrier_cost"], result["contribution_after_freight"],
                                       result["missing_carrier_vouchers"]), (None, None, (debit.name,)))
+            config = {"order_id": order, "return_id": returned["return_id"], "buyer_freight": [freight_item, freight_account],
+                      "carrier": [carrier, carrier_item, carrier_expense, payable],
+                      "bills": {movement: list(claim) for movement, claim in claims.items()},
+                      "credits": {voucher: [list(credit_line) for credit_line in lines] for voucher, lines in linked.items()}}
+            def snapshot(chosen=order):
+                return _order_profitability_rehearsal_snapshot(COMPANY_A, chosen)
+
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True},
+                                         ORDER_PROFITABILITY_REHEARSAL_PROFILE: {COMPANY_A: config}}):
+                read = snapshot()
+                self.assertTrue(read["rehearsal_only"])
+                self.assertEqual(set(read), {"company_id", "order_id", "currency", "net_revenue", "net_cogs",
+                                             "gross_profit", "gross_profit_pct", "net_carrier_cost",
+                                             "contribution_after_freight", "contribution_pct",
+                                             "missing_sources", "rehearsal_only"})
+                self.assertEqual(Decimal(read["contribution_after_freight"]), Decimal("6"))
+                self.assertEqual(read["missing_sources"], ())
+                block = "profitability_rehearsal_unavailable"
+                self.assertEqual(code(self, lambda: snapshot(str(uuid4()))), block)
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, snapshot), "permission_denied")
+                with patch.object(frappe, "get_all", side_effect=missing_expense):
+                    read = snapshot()
+                    self.assertEqual(read["missing_sources"], ("carrier",))
+                    self.assertEqual(Decimal(read["gross_profit"]), Decimal("20"))
+                    self.assertIsNone(read["contribution_after_freight"])
+                with patch.object(frappe.local, "site", "production.smartstock.localhost"):
+                    self.assertEqual(code(self, snapshot), "order_cost_rehearsal_unavailable")
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), counts)
+        print("PASS read-only profitability snapshot exposes no native voucher or account identifiers", flush=True)
         print("PASS verified same-order contribution is 6 at 15 percent; missing carrier-credit GL withholds contribution", flush=True)
         print("PASS buyer scope matches explicitly mapped retained freight without reading money", flush=True)
         print("PASS posted buyer revenue includes 20 retained freight and excludes 4 tax; misclassified freight withholds totals", flush=True)

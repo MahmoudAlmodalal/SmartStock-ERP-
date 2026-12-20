@@ -1407,6 +1407,59 @@ def _split_order_contribution(company_id, order_id, return_id, *, approved_carri
             "contribution_pct": None if percent is None else format(percent, "f")}
 
 
+ORDER_PROFITABILITY_REHEARSAL_PROFILE = "smartstock_order_profitability_rehearsal"
+
+
+def _order_profitability_rehearsal_snapshot(company_id, order_id):
+    """Private fixture projection; caller selects an approved order, never ledger references."""
+    access = _order_cost_rehearsal_access(company_id)
+    order = public_uuid(order_id, "order_id")
+
+    def unavailable():
+        return AccessError("profitability_rehearsal_unavailable", 404, "No approved profitability rehearsal for this order.")
+
+    profiles = frappe.conf.get(ORDER_PROFITABILITY_REHEARSAL_PROFILE)
+    profile = profiles.get(access.company_id) if isinstance(profiles, dict) else None
+    if not isinstance(profile, dict) or profile.get("order_id") != order:
+        raise unavailable()
+    if set(profile) != {"order_id", "return_id", "buyer_freight", "carrier", "bills", "credits"}:
+        raise unavailable()
+
+    def fields(value, length):
+        if (not isinstance(value, (tuple, list)) or len(value) != length
+                or any(not isinstance(v, str) or not v or len(v) > 140 or v.strip() != v for v in value)):
+            raise unavailable()
+        return tuple(value)
+
+    bills, credits = profile["bills"], profile["credits"]
+    if not isinstance(bills, dict) or not 1 <= len(bills) <= 40 or not isinstance(credits, dict) or len(credits) > 40:
+        raise unavailable()
+    # Copy only bounded approved profiles. Do not return native voucher, line,
+    # supplier, account or credit identifiers in the projected snapshot.
+    reviewed_bills = {fields([movement], 1)[0]: fields(claim, 3) for movement, claim in bills.items()}
+    reviewed_credits = {}
+    for bill, claims in credits.items():
+        if not isinstance(claims, (tuple, list)) or not 1 <= len(claims) <= 20:
+            raise unavailable()
+        reviewed_credits[fields([bill], 1)[0]] = tuple(fields(claim, 2) for claim in claims)
+    return_ref = fields([profile["return_id"]], 1)[0]
+    freight = fields(profile["buyer_freight"], 2) if profile["buyer_freight"] is not None else None
+    result = _split_order_contribution(access.company_id, order, return_ref,
+                                       approved_freight=freight, approved_carrier=fields(profile["carrier"], 4),
+                                       bills_by_movement=reviewed_bills, credits_by_original=reviewed_credits)
+    if (result["company_id"], result["order_id"]) != (access.company_id, order):
+        raise unavailable()
+    money = ("net_revenue", "net_cogs", "gross_profit", "gross_profit_pct", "net_carrier_cost",
+             "contribution_after_freight", "contribution_pct")
+    missing = tuple(label for label, key, value in (
+        ("revenue", "missing_revenue_vouchers", "net_revenue"),
+        ("cost", "missing_cogs_vouchers", "net_cogs"),
+        ("carrier", "missing_carrier_vouchers", "net_carrier_cost"),
+    ) if result[key] or result[value] is None)
+    return {"company_id": access.company_id, "order_id": order, "currency": result["currency"],
+            **{key: result[key] for key in money}, "missing_sources": missing, "rehearsal_only": True}
+
+
 def audit(company_id, page=None, page_size=None):
     access = _access(company_id)
     page, size, offset = page_window(page, page_size)
