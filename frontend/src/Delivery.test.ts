@@ -260,6 +260,7 @@ describe("shared receiving draft identity", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     app.mount(host);
     await flush();
+    expect(field("receipt-reference")).toBeNull();
     field<HTMLButtonElement>("confirm-mine").click();
     await flush();
     expect(field("saved-readback")?.textContent).toContain(t("deliveryPostedReadback"));
@@ -271,10 +272,13 @@ describe("shared receiving draft identity", () => {
       expect(field("saved-readback")?.textContent).toContain(t("deliveryPostedReadback"));
       expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
       expect(field<HTMLButtonElement>("save").disabled).toBe(true);
+      expect(field("receipt-reference")).toBeNull();
     }
     field<HTMLButtonElement>("saved-read-retry").click();
     await flush();
     expect(field("saved-readback")).toBeNull();
+    expect(field("receipt-reference")?.textContent).toBe(posted.result.movement_id);
+    expect(field("receipt-reference")?.dir).toBe("ltr");
     expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
     expect(read.mock.calls).toEqual([[scope], [scope], [scope], [scope], [scope]]);
     expect(write).toHaveBeenCalledTimes(1);

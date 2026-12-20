@@ -7008,6 +7008,8 @@ if (results.every(([, ok]) => ok)) {
       assert.equal(stale?.result, null, "The first read after confirmation must actually carry the fixture's stale draft.");
       assert.equal(stale?.revision, draft.data.revision);
       const notice = shared.locator('[data-test="delivery-saved-readback"]');
+      const reference = shared.locator('[data-test="delivery-receipt-reference"]');
+      assert.equal(await reference.count(), 0);
       await notice.waitFor();
       assert.match(await notice.innerText(), /Stock confirmation was acknowledged/);
       assert(await shared.locator('[data-test="delivery-save"]').isDisabled());
@@ -7026,7 +7028,7 @@ if (results.every(([, ok]) => ok)) {
       assert(await confirm.isDisabled());
       assert(await shared.locator('[data-test="delivery-save"]').isDisabled());
       check("real: shared Receiving does not unlock for a different stock movement on the exact line",
-        wrongMovementDelivered && sent === 1);
+        wrongMovementDelivered && sent === 1 && await reference.count() === 0);
 
       const [fresh] = await Promise.all([
         receiver.waitForResponse(response => response.ok() && listRead(new URL(response.url()))),
@@ -7040,6 +7042,9 @@ if (results.every(([, ok]) => ok)) {
         const response = await fetch("/api/method/smartstock.api.v1.receipt_result?" + query, { cache: "no-store" });
         return { status: response.status, data: (await response.json()).message };
       }, { company_id: company, warehouse_id: posting.data.request.warehouse_id, operation_ref: operation });
+      check("real: shared Receiving shows the actual ERPNext receipt reference after readback",
+        await reference.count() === 1 && await reference.textContent() === postedId &&
+        await reference.getAttribute("dir") === "ltr" && sent === 1);
       check("real: an acknowledged shared stock posting stays locked until the exact native receipt is read back",
         simulated && sent === 1 && await confirm.isDisabled() && line?.result?.movement_id === postedId &&
         recorded.status === 200 && recorded.data.status === "recorded" && recorded.data.receipt.movement_id === postedId);

@@ -134,6 +134,12 @@ function nonBlank(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function postedMovement(line: DeliveryLine): string | undefined {
+  const result = line.result;
+  return result?.operation_ref === line.request.operation_ref && nonBlank(result?.movement_id)
+    ? result.movement_id : undefined;
+}
+
 function expectedPostedLine(line: DeliveryLine, acknowledgement: DeliveryLine): PostedWitness {
   const { id, revision, request: { operation_ref: operationRef } } = line;
   const sameLine = acknowledgement?.id === id && acknowledgement.request?.operation_ref === operationRef;
@@ -483,6 +489,9 @@ function undoQuantity() {
         <b>{{ items.find(p=>p.product_id===l.request.product_id)?.sku ?? l.request.product_id }} × {{ l.request.quantity }}</b>
         · {{ locations.find(s=>s.location_id===l.request.location_id)?.location_code }} · {{ l.assignee }}
         <span class="stage">{{ t(l.result?'postedLine':'waitingLine') }}</span>
+        <p v-if="postedMovement(l)" class="text-sm">
+          {{ t("receiptRef") }}: <bdi class="code break-all" dir="ltr" data-test="delivery-receipt-reference">{{ postedMovement(l) }}</bdi>
+        </p>
         <p v-if="failures[l.id]" role="alert">{{ failures[l.id] }}</p>
         <div v-if="!l.result" class="flex gap-2">
           <button v-if="l.assignee === login" class="action" :disabled="busy || readbackRequired || staleEdit" @click="fill(l)">{{ t('edit') }}</button>

@@ -5470,7 +5470,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const panel = page.locator(".delivery");
   const read = url => url.pathname.endsWith(".delivery_lines");
   const confirm = panel.locator('[data-test="delivery-confirm-mine"]');
-  let writes = 0, wrongMovementDelivered = false;
+  let writes = 0, wrongMovementDelivered = false, acknowledgedMovement;
   await panel.locator("summary").click();
   await panel.locator('[data-test="delivery-shelf"]').selectOption({ label: "North Receiving · A-01" });
   await panel.locator("button").first().click();
@@ -5483,6 +5483,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const body = await response.json();
     assert.ok(body.message.lines[0].result);
     wrongMovementDelivered = true;
+    acknowledgedMovement = body.message.lines[0].result.movement_id;
     body.message.lines[0].result.movement_id = "fixture-unrelated-movement";
     await route.fulfill({ response, json: body });
   });
@@ -5494,11 +5495,17 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const pendingRead = panel.locator('[data-test="delivery-saved-readback"]');
   await pendingRead.waitFor();
   assert.match(await pendingRead.innerText(), /Stock confirmation was acknowledged/);
-  const blocked = await confirm.isDisabled() && writes === 1;
+  const reference = panel.locator('[data-test="delivery-receipt-reference"]');
+  const blocked = await confirm.isDisabled() && writes === 1 && await reference.count() === 0;
   await pendingRead.locator('[data-test="delivery-saved-read-retry"]').click();
   await pendingRead.waitFor({ state: "detached" });
   check("shared Receiving stays locked when the readback names the wrong stock movement",
     blocked && wrongMovementDelivered && writes === 1 && await confirm.isDisabled() && (await scenario({})).receipts === 1);
+  await page.selectOption('[data-test="locale"]', "ar");
+  check("shared Receiving shows the exact readback receipt reference in Arabic without another posting",
+    !!acknowledgedMovement && await reference.getAttribute("dir") === "ltr" &&
+    await reference.textContent() === acknowledgedMovement && (await reference.locator("..").innerText()).includes("مرجع الاستلام") &&
+    writes === 1 && (await scenario({})).receipts === 1);
   await page.context().close();
 }
 
