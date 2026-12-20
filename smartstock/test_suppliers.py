@@ -1309,6 +1309,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.catalog import create_product
         from smartstock.fixture_data import WAREHOUSE_A1
         from smartstock.orders import _allocate, _shelves
+        from smartstock.receipt_rules import SerialReceivingCounts, review_serial_receiving_counts
         from smartstock.receipts import RECEIPT, _tracking_fields, post_receipt
         from smartstock.restore_fixture import FIXTURE_SITE
 
@@ -1332,11 +1333,6 @@ class TestSupplierInvoice(IntegrationTestCase):
         scans = [f"SSD-{nonce}-{i:02d}" for i in range(1, 8)]
         verified_before = tuple(scans)
         reference = str(uuid4())
-
-        def separate_counts(posted):
-            # These are physical rehearsal observations, not native posted
-            # stock or a persisted SmartStock supervisor exception.
-            return (ordered - posted, physical - posted, ordered - physical)
 
         def cards():
             return frappe.get_all("Serial No", {"item_code": item, "company": company},
@@ -1403,9 +1399,15 @@ class TestSupplierInvoice(IntegrationTestCase):
                 pr.submit()
             return pr.name, pr.items[0].name
 
+        def review(known):
+            posted = tuple(card.name for card in cards())
+            self.assertEqual(posted_quantity(), len(posted))
+            return review_serial_receiving_counts(ordered, physical, known, posted)
+
+        self.assertEqual(review(verified_before), SerialReceivingCounts(10, 2, 1, 7))
         first = native_receipt(scans)
         self.assertEqual(posted_quantity(), 7)
-        self.assertEqual(separate_counts(posted_quantity()), (3, 1, 2))
+        self.assertEqual(review(verified_before), SerialReceivingCounts(3, 2, 1, 0))
         self.assertCountEqual([(card.name, card.warehouse, card.status) for card in cards()],
                               [(serial, hold, "Active") for serial in scans])
         self.assertEqual(documents(), (before[0] + 1, before[1], before[2]))
@@ -1418,10 +1420,12 @@ class TestSupplierInvoice(IntegrationTestCase):
         # The supervisor has now established the actual eighth identity
         # in the exercise. The original seven stay on their original receipt.
         verified_eighth = f"SSD-{nonce}-08"
+        verified_after = (*verified_before, verified_eighth)
+        self.assertEqual(review(verified_after), SerialReceivingCounts(3, 2, 0, 1))
         second = native_receipt([verified_eighth])
         self.assertNotEqual(first[0], second[0])
         self.assertEqual(posted_quantity(), 8)
-        self.assertEqual(separate_counts(posted_quantity()), (2, 0, 2))
+        self.assertEqual(review(verified_after), SerialReceivingCounts(2, 2, 0, 0))
         self.assertEqual(documents(), (before[0] + 2, before[1], before[2]))
         ledger = frappe.get_all("Stock Ledger Entry", {"company": company, "item_code": item, "is_cancelled": 0},
                                 ["voucher_type", "voucher_no", "voucher_detail_no", "warehouse", "actual_qty"])

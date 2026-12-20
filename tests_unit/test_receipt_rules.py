@@ -118,3 +118,29 @@ class ReceiptRules(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SerialReceivingReview(unittest.TestCase):
+    def test_unreadable_physical_unit_is_not_a_supplier_shortage(self):
+        known = tuple(f"SSD-{i:02d}" for i in range(1, 8))
+        self.assertEqual(rules.review_serial_receiving_counts(10, 8, known, ()),
+                         rules.SerialReceivingCounts(10, 2, 1, 7))
+        self.assertEqual(rules.review_serial_receiving_counts(10, 8, known, known),
+                         rules.SerialReceivingCounts(3, 2, 1, 0))
+        resolved = (*known, "SSD-08")
+        self.assertEqual(rules.review_serial_receiving_counts(10, 8, resolved, known),
+                         rules.SerialReceivingCounts(3, 2, 0, 1))
+        self.assertEqual(rules.review_serial_receiving_counts(10, 8, resolved, resolved),
+                         rules.SerialReceivingCounts(2, 2, 0, 0))
+
+    def test_wrong_posted_identity_and_ambiguous_case_are_refused(self):
+        for known, posted in ((("SSD-01",), ("SSD-02",)), (("SSD-01",), ("ssd-01",)),
+                              (("SSD-01", "ssd-01"), ()), ((" SSD-01",), ())):
+            with self.subTest(known=known, posted=posted), self.assertRaises(AccessError):
+                rules.review_serial_receiving_counts(2, 2, known, posted)
+
+    def test_invalid_counts_are_not_silently_clamped(self):
+        for ordered, seen, known, posted in ((10, 11, (), ()), (True, 0, (), ()), (10, -1, (), ()),
+                                             (10, 0, ("SSD-01",), ()), (10, 1, (), ("SSD-01",))):
+            with self.subTest(ordered=ordered, seen=seen, known=known, posted=posted), self.assertRaises(AccessError):
+                rules.review_serial_receiving_counts(ordered, seen, known, posted)

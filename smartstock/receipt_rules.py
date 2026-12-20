@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from re import fullmatch
 
@@ -138,3 +139,46 @@ def _int(value: object, field: str, default: int) -> int:
         return int(str(value))
     except ValueError:
         raise _invalid(field, "Expected an integer.") from None
+
+
+@dataclass(frozen=True)
+class SerialReceivingCounts:
+    remaining_on_order: int
+    physically_missing: int
+    unidentified_on_hold: int
+    identified_unposted: int
+
+
+def review_serial_receiving_counts(
+    ordered: int, physically_seen: int, verified: tuple[str, ...], posted: tuple[str, ...],
+) -> SerialReceivingCounts:
+    """Separate physical observation and posted receipts for one trusted order line.
+
+    The caller supplies verified identities and already-posted native evidence in
+    the same scope. This does not save a supervisor exception, infer an identity,
+    authorize stocking or change any purchase order.
+    """
+    if (type(ordered) is not int or type(physically_seen) is not int
+        or not 0 <= physically_seen <= ordered <= MAX_QUANTITY):
+        raise _invalid("physically_seen", "Review the received quantity against the order.")
+    if type(verified) is not tuple or type(posted) is not tuple or not 0 <= len(posted) <= len(verified) <= physically_seen:
+        raise _invalid("serial_numbers", "Review the identified and posted serial counts.")
+
+    def exact_serials(values: tuple[str, ...]) -> set[str]:
+        if not values:
+            return set()
+        validated = serial_numbers(list(values))
+        if set(validated) != set(values):
+            raise _invalid("serial_numbers", "Use the verified serial exactly as recorded.")
+        return set(validated)
+
+    verified_set = exact_serials(verified)
+    posted_set = exact_serials(posted)
+    if not posted_set <= verified_set:
+        raise _invalid("serial_numbers", "A posted serial does not match this receiving review.")
+    return SerialReceivingCounts(
+        remaining_on_order=ordered - len(posted_set),
+        physically_missing=ordered - physically_seen,
+        unidentified_on_hold=physically_seen - len(verified_set),
+        identified_unposted=len(verified_set - posted_set),
+    )
