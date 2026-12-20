@@ -237,6 +237,12 @@ If SmartStock says a line change was saved but the list cannot be refreshed, do 
 
 This message confirms a draft-line change, not a stock posting. If the save itself was not acknowledged, or a stock confirmation is uncertain, stop and reconcile the delivery with the authorized supervisor before sending anything again.
 
+## Check a shared receipt after stock confirmation
+
+If Shared Receiving says **Stock confirmation was acknowledged**, keep that delivery open and select **Retry**. Retry only checks the posted lines in that delivery. It does not confirm stock again, even if the previous list still showed a line as unposted. Wait for the notice to clear, then check the posted status, SKU, shelf and quantity. The **Receipt reference** appears next to the posted line. Use that reference to identify the stock movement when checking the receipt with your supervisor.
+
+If the notice stays or the original stock confirmation never received a reply, ask the authorized supervisor to reconcile this delivery against the stock movements before anyone confirms again. Do not recreate the line or retry stock confirmation in another tab.
+
 ## Reopen a shared receiving line that changed during editing
 
 If the line changes while you are editing, SmartStock keeps your unsent values visible but blocks the save. Cancel the older edit and reopen the current line if it is still assigned to you. Compare with the physical receipt before re-entering any differences. If another employee now owns the line or it is already posted, do not recreate it as a replacement. See the [isolated newer-revision check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50592952750) for the verified fixture behavior.
