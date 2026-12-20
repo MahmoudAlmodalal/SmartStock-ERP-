@@ -1300,7 +1300,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 2, before[3]))
         self.assertEqual((balance(hold), balance(quarantine), balance(shelf)), (1, 1, shelf_before + 1))
 
-    def test_tracked_ssd_shortages_exclude_other_orders_and_packaging_units(self):
+    def test_tracked_ssd_evidence_preserves_order_units_and_rechecks_current_assignment(self):
         import re
         from uuid import uuid4
 
@@ -1489,6 +1489,27 @@ class TestSupplierInvoice(IntegrationTestCase):
                 review_assigned_tracked_purchase_line(unassigned, supplier,
                                                      TrackedDeliveryObservation(unassigned, physical, verified_after))
             self.assertEqual(warehouse_denied.exception.code, "permission_denied")
+
+            # The receiver stays signed in and retains the exact observation;
+            # a removed assignment must still block the *next* evidence read.
+            membership = frappe.db.get_value("SmartStock Company Membership",
+                                             {"company": COMPANY_A, "user": SINGLE_RECEIVER}, "name")
+            assignment = {"membership": membership, "warehouse": WAREHOUSE_A1}
+            self.assertTrue(membership and frappe.db.exists("SmartStock Warehouse Assignment", assignment))
+            frappe.db.savepoint("tracked_receiving_assignment")
+            try:
+                frappe.db.delete("SmartStock Warehouse Assignment", assignment)
+                with patch("smartstock.supplier_purchase_receipt_evidence.read_posted_native_order_serials") as read:
+                    with self.assertRaises(AccessError) as revoked:
+                        review_assigned_tracked_purchase_line(scope, supplier, observation)
+                    self.assertEqual(revoked.exception.code, "permission_denied")
+                    read.assert_not_called()
+                self.assertEqual(posted_quantity(), 8)
+                self.assertEqual(documents(), (before[0] + 3, before[1], before[2]))
+            finally:
+                frappe.db.rollback(save_point="tracked_receiving_assignment")
+            self.assertEqual(review_assigned_tracked_purchase_line(scope, supplier, observation),
+                             SerialReceivingCounts(2, 2, 0, 0))
         with acting_as(VIEWER):
             with self.assertRaises(AccessError) as view_denied:
                 review_assigned_tracked_purchase_line(scope, supplier, observation)
