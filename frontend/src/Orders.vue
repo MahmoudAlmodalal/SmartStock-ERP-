@@ -389,11 +389,24 @@ function resolveReview(r: ImportReview) {
     }
   });
 }
+async function runOrderRead(action: () => Promise<void>) {
+  if (actionsBlocked.value) return;
+  busy.value = true;
+  error.value = null;
+  try {
+    await action();
+  } catch (failure) {
+    error.value = failure as ApiError;
+  } finally {
+    // A lookup or a panel toggle has not changed the order list.
+    busy.value = false;
+  }
+}
 async function loadPortalReturns(order: Order) {
   const { returns } = await api.portalStaffReturns(props.companyId, order.order_id);
   portalReturns.value = { orderId: order.order_id, rows: returns };
 }
-const showPortalReturns = (order: Order) => run(async () => {
+const showPortalReturns = (order: Order) => runOrderRead(async () => {
   if (portalReturns.value?.orderId === order.order_id) portalReturns.value = null;
   else await loadPortalReturns(order);
 });
@@ -626,11 +639,11 @@ async function refreshReturnHistory(o: Order, shipment?: OrderShipment) {
   const { returns } = await api.returnHistory(props.companyId, o.order_id, shipment?.shipment_id);
   returnHistory.value = { orderId: o.order_id, shipment, rows: returns };
 }
-const showReturnHistory = (o: Order, shipment?: OrderShipment) => run(async () => {
+const showReturnHistory = (o: Order, shipment?: OrderShipment) => runOrderRead(async () => {
   if (historyIsOpen(o, shipment)) returnHistory.value = null;
   else await refreshReturnHistory(o, shipment);
 });
-const showReturnSelection = (o: Order, shipment?: OrderShipment) => run(async () => {
+const showReturnSelection = (o: Order, shipment?: OrderShipment) => runOrderRead(async () => {
   const { lines } = await api.returnableItems(props.companyId, o.order_id, shipment?.shipment_id);
   returnSelection.value = { orderId: o.order_id, shipment, lines: lines.map((line) => ({ ...line, selected: "0", selectedSerials: [], lotQuantities: {} })) };
 });

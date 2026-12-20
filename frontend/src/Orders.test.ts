@@ -100,6 +100,55 @@ describe("order pick list selection", () => {
     expect(api.orders).not.toHaveBeenCalled();
   });
 
+  it("retries return lines without an unrelated order refresh or sending a return", async () => {
+    const dispatched = { ...order("SOLD"), status: "dispatched", sales_invoice: "SI-SOLD", delivery_note: "DN-SOLD" };
+    const list = vi.spyOn(api, "orders").mockResolvedValueOnce({ orders: [dispatched], total: 1 })
+      .mockRejectedValue(new ApiError("server", 503, "The separate list read should not run."));
+    const lookup = vi.spyOn(api, "returnableItems").mockRejectedValueOnce(new ApiError("server", 503, "Temporary return lookup"))
+      .mockResolvedValueOnce({ lines: [] });
+    const post = vi.spyOn(api, "returnShipment");
+    await mount();
+
+    const select = row("SOLD").querySelector<HTMLButtonElement>('[data-test="return-select-lines"]')!;
+    select.click();
+    await flush();
+    expect(select.disabled).toBe(false);
+    expect(root.querySelector('[data-test="return-quantities"]')).toBeNull();
+    expect(root.querySelector('[data-test="orders-refresh-error"]')).toBeNull();
+    select.click();
+    await flush();
+
+    expect(root.querySelector('[data-test="return-quantities"]')).not.toBeNull();
+    expect(list).toHaveBeenCalledOnce();
+    expect(lookup.mock.calls).toEqual([["fixture-company", "SOLD", undefined], ["fixture-company", "SOLD", undefined]]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("opens and closes return history and customer requests without reloading the list", async () => {
+    const dispatched = { ...order("SOLD"), status: "partially_returned", channel: "direct" as const, delivery_return: "RET-SOLD" };
+    const list = vi.spyOn(api, "orders").mockResolvedValueOnce({ orders: [dispatched], total: 1 })
+      .mockRejectedValue(new ApiError("server", 503, "The separate list read should not run."));
+    const history = vi.spyOn(api, "returnHistory").mockResolvedValue({ returns: [] });
+    const requests = vi.spyOn(api, "portalStaffReturns").mockResolvedValue({ returns: [] });
+    await mount();
+
+    const readButton = (name: string) => [...row("SOLD").querySelectorAll("button")]
+      .find(button => button.textContent === t(name))!;
+    for (const name of ["returnHistory", "portalCustomerReturns"]) {
+      const toggle = readButton(name);
+      expect(toggle).toBeDefined();
+      toggle.click();
+      await flush();
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      toggle.click();
+      await flush();
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    }
+    expect(list).toHaveBeenCalledOnce();
+    expect(history).toHaveBeenCalledExactlyOnceWith("fixture-company", "SOLD", undefined);
+    expect(requests).toHaveBeenCalledExactlyOnceWith("fixture-company", "SOLD");
+  });
+
   it("keeps the newer order with its entered quantity when the older reply arrives last", async () => {
     const waiting = delayed();
     vi.spyOn(api, "pickList").mockReturnValueOnce(waiting.reply).mockResolvedValueOnce(pick("B"));

@@ -2691,7 +2691,32 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await reconcile.click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="invoice-external"]')].some((e) => e.textContent.includes("EXT-OLD")));
   check("a posted earlier attempt is confirmed with its own reference", true);
-  await unclear.locator('[data-test="return-select-lines"]').click();
+  const selectReturn = unclear.locator('[data-test="return-select-lines"]');
+  await unclear.locator('[data-test="return-select-lines"]:enabled').waitFor();
+  const returnReads = [];
+  const observeReturnReads = request => {
+    const method = new URL(request.url()).pathname.split(".").at(-1);
+    if (["returnable_items", "list_orders", "return_shipment"].includes(method)) {
+      returnReads.push([request.method(), method]);
+    }
+  };
+  admin.on("request", observeReturnReads);
+  try {
+    const returnItems = url => url.pathname.endsWith(".returnable_items");
+    await admin.route(returnItems, route => route.fulfill({
+      status: 503, json: { error: { code: "server", message: "Temporary fixture return lookup interruption." } },
+    }), { times: 1 });
+    const failure = admin.waitForResponse(response => returnItems(new URL(response.url())) && response.status() === 503);
+    await selectReturn.click();
+    await failure;
+    await admin.locator('[data-test="orders-error"]').waitFor();
+    assert.equal(await unclear.locator('[data-test="return-quantities"]').count(), 0);
+    await selectReturn.click();
+    await unclear.locator('[data-test="return-quantities"]').waitFor();
+    check("a failed return item read retries only that lookup without reloading orders or posting a return",
+      JSON.stringify(returnReads) === JSON.stringify([["GET", "returnable_items"], ["GET", "returnable_items"]]) &&
+      await admin.locator('[data-test="orders-refresh-error"]').count() === 0);
+  } finally { admin.off("request", observeReturnReads); }
   const keypadReturn = unclear.locator('[data-test="return-line-quantity"]');
   const submitKeypadReturn = unclear.locator('[data-test="return-selected-submit"]');
   await keypadReturn.fill("١٫٥");

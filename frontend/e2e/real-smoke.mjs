@@ -2438,7 +2438,38 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await bill.getByRole("heading", { name: "Invoice", exact: true }).waitFor();
     check("real: the invoice printout opens from the backend in the selected language", await bill.locator("html").getAttribute("lang") === "en");
     await bill.close();
-    await ord.locator('[data-test="return-select-lines"]').click();
+    const openReturn = ord.locator('[data-test="return-select-lines"]');
+    await ord.locator('[data-test="return-select-lines"]:enabled').waitFor();
+    const returnLookup = url => url.pathname.endsWith(".returnable_items") &&
+      url.searchParams.get("company_id") === recordedInvoice.body.company_id &&
+      url.searchParams.get("order_id") === recordedInvoice.body.order_id;
+    const returnReads = [];
+    const observeReturnReads = request => {
+      const method = new URL(request.url()).pathname.split(".").at(-1);
+      if (["returnable_items", "list_orders", "return_shipment"].includes(method)) {
+        returnReads.push([request.method(), method]);
+      }
+    };
+    admin.on("request", observeReturnReads);
+    try {
+      await admin.route(returnLookup, route => route.fulfill({
+        status: 503, json: { error: { code: "server", message: "Temporary synthetic return lookup interruption." } },
+      }), { times: 1 });
+      const interrupted = admin.waitForResponse(response => returnLookup(new URL(response.url())) && response.status() === 503);
+      await openReturn.click();
+      await interrupted;
+      await admin.locator('[data-test="orders-error"]').waitFor();
+      assert.equal(await ord.locator('[data-test="return-quantities"]').count(), 0);
+      const readAgain = admin.waitForResponse(response => returnLookup(new URL(response.url())) &&
+        response.request().method() === "GET" && response.ok());
+      await openReturn.click();
+      const nativeOptions = (await (await readAgain).json()).message.lines;
+      await ord.locator('[data-test="return-quantities"]').waitFor();
+      check("real: retrying a temporary return lookup failure reads only the same invoiced order without posting",
+        Array.isArray(nativeOptions) && nativeOptions.length === 1 && nativeOptions[0].quantity === 1 &&
+        JSON.stringify(returnReads) === JSON.stringify([["GET", "returnable_items"], ["GET", "returnable_items"]]) &&
+        await admin.locator('[data-test="orders-refresh-error"]').count() === 0);
+    } finally { admin.off("request", observeReturnReads); }
     const keypadReturn = ord.locator('[data-test="return-line-quantity"]');
     const submitKeypadReturn = ord.locator('[data-test="return-selected-submit"]');
     for (const invalid of ["١٫٥", "٢"]) {
