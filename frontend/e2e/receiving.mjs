@@ -3024,7 +3024,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.evaluate(() => window.restoreInvoiceMarkerStorage?.());
   }
   const recordedSplitInvoice = await fixturePostReply(admin, "issue_invoice",
-    () => firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).click(), { loseReply: true });
+    () => firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).click(), { replaceReplyStatus: 503 });
   const checkSplitInvoice = admin.locator('[data-test="invoice-issue-check"]');
   await checkSplitInvoice.waitFor();
   assert(await firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).isDisabled());
@@ -3051,7 +3051,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const splitReadQuery = new URL((await splitInvoiceRead).url()).searchParams;
   const invoicePanel = split.locator('[data-test="invoice-panel"]');
   await invoicePanel.getByText(recordedSplitInvoice.data.invoice, { exact: true }).waitFor();
-  check("after reload an interrupted split invoice reads the exact shipment and restores its recorded invoice",
+  check("after a temporary server error an invoice for a split shipment is recovered by exact read-back",
     splitReadQuery.get("order_id") === recordedSplitInvoice.body.order_id
     && splitReadQuery.get("shipment_id") === recordedSplitInvoice.body.shipment_id
     && (await invoicePanel.innerText()).includes(recordedSplitInvoice.data.delivery_note)

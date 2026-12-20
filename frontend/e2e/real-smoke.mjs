@@ -2344,7 +2344,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     siteConf("set-config smartstock_accounting_destination smartstock.test_invoice.synthetic");
     setAccountingMode("lose_ack");
     const recordedInvoice = await fixturePostReply(admin, "issue_invoice",
-      () => ord.locator('[data-test="invoice-issue"]').click(), { loseReply: true });
+      () => ord.locator('[data-test="invoice-issue"]').click(), { replaceReplyStatus: 503 });
     const invoiceCheck = admin.locator('[data-test="invoice-issue-check"]');
     await invoiceCheck.waitFor();
     assert(await ord.locator('[data-test="invoice-issue"]').isDisabled());
@@ -2358,11 +2358,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await invoiceCheck.waitFor();
     const invoiceRead = admin.waitForRequest(request => request.method() === "GET"
       && new URL(request.url()).pathname.endsWith(".get_invoice"));
-    await invoiceCheck.click();
-    const readOrder = new URL((await invoiceRead).url()).searchParams.get("order_id");
-    await ord.getByText(recordedInvoice.data.invoice, { exact: true }).waitFor();
-    check("real: after reload the opaque order reference reads the recorded invoice without another issue",
-      readOrder === recordedInvoice.body.order_id && await invoiceCheck.count() === 0);
+    let repeatedIssuePosts = 0;
+    const observeInvoiceRecovery = request => { if (isFixturePost(request, "issue_invoice")) repeatedIssuePosts++; };
+    admin.on("request", observeInvoiceRecovery);
+    try {
+      await invoiceCheck.click();
+      const readOrder = new URL((await invoiceRead).url()).searchParams.get("order_id");
+      await ord.getByText(recordedInvoice.data.invoice, { exact: true }).waitFor();
+      check("real: an invoice with a temporary server error is recovered by exact read-back without another issue",
+        readOrder === recordedInvoice.body.order_id && await invoiceCheck.count() === 0 && repeatedIssuePosts === 0);
+    } finally { admin.off("request", observeInvoiceRecovery); }
     await ord.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
     check("real: an invoice is issued and shows its number and transfer state", (await ord.locator('[data-test="invoice-number"]').innerText()).trim().length > 0 && (await ord.locator('[data-test="invoice-sync"]').innerText()).trim().length > 0);
     await stage("real-orders-invoiced");

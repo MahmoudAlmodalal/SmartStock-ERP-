@@ -500,7 +500,8 @@ const issueInvoice = (o: Order, billing?: BillingDetails, shipment?: OrderShipme
       recordIssuedInvoice(scope, exactInvoice(data, scope));
       releaseInvoiceMarker(scope);
     } catch (e) {
-      if (e instanceof ApiError && !e.uncertain) {
+      // A gateway or server error may arrive after the invoice was recorded.
+      if (e instanceof ApiError && !e.uncertain && e.status < 500) {
         releaseInvoiceMarker(scope);
         throw e;
       }
