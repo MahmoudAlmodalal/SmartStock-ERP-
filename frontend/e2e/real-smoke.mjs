@@ -5278,6 +5278,39 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     draftRecoveryPassed = true;
     check(draftProof, true);
     check("real: changing shared receiving SKU or shelf requires a fresh serial and saves only a draft", true);
+
+    // Model another operator's newer revision using a genuine fixture read.
+    // Do not submit a second line or change the fixture's stock.
+    const edit = shared.locator("article").getByRole("button", { name: "Edit", exact: true });
+    await edit.click();
+    await localizedQuantity.fill("2");
+    await serials.fill([observedSerial, fixtureSerial()].join("\n"));
+    assert(await save.isEnabled());
+    const newerRead = url => deliveryRead(url) && url.search === new URL(opened.url()).search;
+    let staleWrites = 0;
+    const countStaleWrite = request => { if (isFixturePost(request, "change_delivery_line")) staleWrites++; };
+    const reflectNewerRevision = async route => {
+      const reply = await route.fetch();
+      assert.ok(reply.ok());
+      const payload = await reply.json();
+      assert.equal(payload.message.lines.length, 1);
+      payload.message.lines[0].revision++;
+      await route.fulfill({ response: reply, json: payload });
+    };
+    await page.bringToFront();
+    page.on("request", countStaleWrite);
+    await page.route(newerRead, reflectNewerRevision);
+    try {
+      await shared.locator('[data-test="delivery-stale-edit"]').waitFor();
+      assert(await save.isDisabled());
+      assert(await edit.isDisabled());
+      check("real: a newer receiving line revision blocks the earlier unsent edit",
+        await localizedQuantity.inputValue() === "2" && staleWrites === 0);
+      await shared.locator('[data-test="delivery-cancel-edit"]').click();
+    } finally {
+      page.off("request", countStaleWrite);
+      await page.unroute(newerRead, reflectNewerRevision);
+    }
   } catch (error) {
     console.log("real shared receiving tracking failed:", String(error).slice(0, 450));
     if (!recoveryPassed) check(proof, false);

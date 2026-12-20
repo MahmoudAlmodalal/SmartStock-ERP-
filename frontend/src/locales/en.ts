@@ -119,6 +119,7 @@ export default {
   publishLayout: "Publish company template",
   resetLayout: "Reset layout",
   wideMetric: "Wide",
+  deliveryStaleEdit: "This line changed while you were editing. Cancel this edit, then reopen the updated line if it is still assigned to you.",
   deliverySavedReadback: "The line change was saved. Retry to reload the delivery before making another change.",
   deliveryQuantityWhole: "Enter a whole quantity from 1 to 999,999.",
   sharedReceiving: "Shared receiving",

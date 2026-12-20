@@ -48,7 +48,7 @@ const scannedSerials = computed(() => serials.value.split(/[\n,]+/).map(value =>
 const serialCountMatches = computed(() => scannedSerials.value.length === quantity.value
   && new Set(scannedSerials.value.map(value => value.toLowerCase())).size === quantity.value);
 const canSave = computed(() => !!chosen.value && !!scope.value && scopeReady.value && !readbackRequired.value && !!location.value?.active
-  && location.value.warehouse_id === scope.value.warehouse && !busy.value
+  && location.value.warehouse_id === scope.value.warehouse && !busy.value && !staleEdit.value
   && quantity.value !== null
   && (!batchRequired.value || !!batch.value.trim())
   && (!serialsRequired.value || serialCountMatches.value));
@@ -71,6 +71,19 @@ const editableProduct = computed<SkuSelection | null>({
 });
 const failures = ref<Record<string,string>>({});
 const edit = ref<DeliveryLine>();
+const staleEdit = computed(() => {
+  const original = edit.value;
+  if (!original) return false;
+  const current = lines.value.find(line => line.id === original.id);
+  return !current || current.revision !== original.revision || current.assignee !== props.login || current.result !== null;
+});
+function cancelEdit() {
+  product.value = "";
+  clearTracking();
+  quantityEntry.value = "1";
+  edit.value = undefined;
+  reference = createId();
+}
 const transfer = ref<DeliveryLine>();
 const target = ref("");
 const reason = ref("");
@@ -245,6 +258,7 @@ async function change(body: Record<string,unknown>) {
   finally { busy.value = false; }
 }
 function fill(l: DeliveryLine) {
+  if (staleEdit.value) return;
   edit.value = l;
   product.value = l.request.product_id;
   shelf.value = l.request.location_id;
@@ -308,11 +322,11 @@ function scan(code: string, stillActive?: () => boolean) {
   const active = scope.value;
   const current = () => !!active && active === scope.value && (stillActive?.() ?? true);
   queue = queue.then(async () => {
-    if (!active || !scopeReady.value || !current() || busy.value || readbackRequired.value) return;
+    if (!active || !scopeReady.value || !current() || busy.value || readbackRequired.value || staleEdit.value) return;
     error.value = "";
     const local=items.value.filter(p=>p.sku===code.toUpperCase() || p.barcode===code);
     const matches = navigator.onLine ? await api.products(props.company,code,true) : {total:local.length,products:local};
-    if (!current()) return;
+    if (!current() || staleEdit.value) return;
     const shelves = props.locations.filter(l=>l.active && l.warehouse_id===active.warehouse && l.location_code===code);
     if (matches.total + shelves.length !== 1) {
       for(const hit of matches.products) if(!items.value.some(p=>p.product_id===hit.product_id)) extra.value.push(hit);
@@ -378,9 +392,10 @@ function undoQuantity() {
     </div>
     <template v-if="scope && scopeReady">
       <p aria-live="polite">{{ t("quantity") }} · {{ lines.reduce((n,l)=>n+Number(l.request.quantity),0) }} · {{ login }} × {{ mine.reduce((n,l)=>n+Number(l.request.quantity),0) }}</p>
-      <Scanner v-if="!readbackRequired" @scan="scan"/>
+      <Scanner v-if="!readbackRequired && !staleEdit" @scan="scan"/>
+      <p v-if="staleEdit" role="alert" data-test="delivery-stale-edit">{{ t("deliveryStaleEdit") }}</p>
       <div class="flex gap-2 flex-wrap">
-        <button v-if="product" class="action" @click="product=batch=serials='';quantityEntry='1';edit=undefined;reference=createId()" :disabled="busy">{{ t("cancel") }}</button>
+        <button v-if="product || edit" class="action" @click="cancelEdit" :disabled="busy" data-test="delivery-cancel-edit">{{ t("cancel") }}</button>
       </div>
       <form @submit.prevent="save" class="space-y-3">
         <ActiveSkuPicker v-model="editableProduct" :company-id="company" :products="items"
@@ -402,8 +417,8 @@ function undoQuantity() {
         <span class="stage">{{ t(l.result?'postedLine':'waitingLine') }}</span>
         <p v-if="failures[l.id]" role="alert">{{ failures[l.id] }}</p>
         <div v-if="!l.result" class="flex gap-2">
-          <button v-if="l.assignee === login" class="action" :disabled="busy || readbackRequired" @click="fill(l)">{{ t('edit') }}</button>
-          <button v-if="l.assignee === login || supervisor" class="action" :disabled="busy || readbackRequired" @click="transfer=l;target=reason=''">{{ t("handOver") }}</button>
+          <button v-if="l.assignee === login" class="action" :disabled="busy || readbackRequired || staleEdit" @click="fill(l)">{{ t('edit') }}</button>
+          <button v-if="l.assignee === login || supervisor" class="action" :disabled="busy || readbackRequired || staleEdit" @click="transfer=l;target=reason=''">{{ t("handOver") }}</button>
         </div>
         <details v-if="l.history.length"><summary>{{ t("reportAudit") }}</summary>
           <p v-for="h in l.history" :key="h.time">{{ h.time }} · {{ h.actor }} → {{ h.target }} · {{ h.reason }}</p>
@@ -412,7 +427,7 @@ function undoQuantity() {
       <form v-if="transfer" class="space-y-3" @submit.prevent="change({action:'transfer',id:transfer.id,revision:transfer.revision,target,reason}).then(ok=>{if(ok) transfer=undefined})">
         <label>{{ t("memberUser") }}<input class="field" v-model.trim="target" required/></label>
         <label>{{ t("handReason") }}<input class="field" v-model.trim="reason" required/></label>
-        <button class="action" :disabled="busy || readbackRequired">{{ t("handOver") }}</button>
+        <button class="action" :disabled="busy || readbackRequired || staleEdit">{{ t("handOver") }}</button>
       </form>
       <button class="action primary" :disabled="busy || !online || blocked || readbackRequired || pending.length>0 || !mine.length || !!product || !!edit" data-test="delivery-confirm-mine" @click="confirmMine">{{ t("confirmMine") }} ({{ mine.length }})</button>
     </template>

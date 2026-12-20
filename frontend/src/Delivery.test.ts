@@ -37,7 +37,7 @@ describe("shared receiving draft identity", () => {
     app = createApp(Delivery, { company: "company", delivery: "delivery", initialShelf: "shelf-a",
       login: caller, products, locations, blocked: false });
   });
-  afterEach(() => { app.unmount(); host.remove(); vi.restoreAllMocks(); });
+  afterEach(() => { app.unmount(); host.remove(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
   it("keeps line editing closed until the selected delivery is read successfully", async () => {
     const load = vi.spyOn(api, "delivery")
@@ -79,6 +79,37 @@ describe("shared receiving draft identity", () => {
     expect(field("product")).not.toBeNull();
     expect(host.querySelector("article")?.textContent).toContain("tracked-a");
     expect(changeLine).not.toHaveBeenCalled();
+  });
+
+  it("keeps unsent edits visible but blocks saving after the same line is updated by a fresh list", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const updated = { ...old, revision: old.revision + 1, request: { ...old.request, quantity: "3" } };
+    const load = vi.spyOn(api, "delivery").mockResolvedValueOnce({ supervisor: false, lines: [old] })
+      .mockResolvedValue({ supervisor: false, lines: [updated] });
+    const save = vi.spyOn(api, "changeLine");
+    app.mount(host);
+    await flush();
+    host.querySelector<HTMLButtonElement>("article button")!.click();
+    await flush();
+    change("quantity", "4");
+    change("serials", "ONE\nTWO\nTHREE\nFOUR");
+    await flush();
+    expect(canSave()).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(field("stale-edit")).not.toBeNull();
+    expect(field("quantity").value).toBe("4");
+    expect(canSave()).toBe(false);
+    submit();
+    await flush();
+    expect(save).not.toHaveBeenCalled();
+    field<HTMLButtonElement>("cancel-edit").click();
+    await flush();
+    host.querySelector<HTMLButtonElement>("article button")!.click();
+    await flush();
+    expect(field("stale-edit")).toBeNull();
+    expect(field("quantity").value).toBe("3");
   });
 
   it("acknowledges a saved line and retries only reading before more changes", async () => {

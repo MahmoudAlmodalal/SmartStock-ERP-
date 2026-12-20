@@ -5425,6 +5425,28 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("shared receiving shows a saved draft after a failed refresh and retries reading without repeating the write",
     dropped && reads.length === 4 && reads.every(value => value === reads[0]) && writes === 1 &&
     (await saved.count()) === 0 && (await row.count()) === 1 && await product.isEnabled());
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  const quantity = panel.locator('[data-test="delivery-quantity"]');
+  await quantity.fill("4");
+  const save = panel.locator('[data-test="delivery-save"]');
+  assert.equal(await save.isEnabled(), true);
+  await page.route(readRoute, async route => {
+    const reply = await route.fetch();
+    const payload = await reply.json();
+    assert.equal(payload.message.lines.length, 1);
+    const current = payload.message.lines[0];
+    current.revision++;
+    current.request.quantity = "3";
+    await route.fulfill({ response: reply, json: payload });
+  });
+  const stale = panel.locator('[data-test="delivery-stale-edit"]');
+  await stale.waitFor();
+  const held = await quantity.inputValue() === "4" && await save.isDisabled() && writes === 1 &&
+    await row.getByRole("button", { name: "Edit", exact: true }).isDisabled();
+  await panel.locator('[data-test="delivery-cancel-edit"]').click();
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  check("shared Receiving does not overwrite a newer line while an older edit is open",
+    held && await quantity.inputValue() === "3" && await stale.count() === 0 && writes === 1);
   await page.close();
 }
 {

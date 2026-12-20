@@ -121,6 +121,7 @@ const de: typeof en = {
   publishLayout: "Firmenvorlage veröffentlichen",
   resetLayout: "Layout zurücksetzen",
   wideMetric: "Breit",
+  deliveryStaleEdit: "Diese Zeile wurde während der Bearbeitung geändert. Brechen Sie die Bearbeitung ab und öffnen Sie die aktuelle Zeile erneut, sofern sie Ihnen noch zugewiesen ist.",
   deliverySavedReadback: "Die Zeilenänderung wurde gespeichert. Laden Sie die Lieferung erneut, bevor Sie etwas ändern.",
   deliveryQuantityWhole: "Geben Sie eine ganze Menge von 1 bis 999.999 ein.",
   sharedReceiving: "Gemeinsamer Wareneingang",

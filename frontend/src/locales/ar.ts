@@ -121,6 +121,7 @@ const ar: typeof en = {
   publishLayout: "نشر قالب الشركة",
   resetLayout: "إعادة تعيين التخطيط",
   wideMetric: "عريض",
+  deliveryStaleEdit: "تغيّر هالبند وإنت بتعدّله. ألغِ التعديل وافتح البند المحدّث إذا لسه مسند إلك.",
   deliverySavedReadback: "تم حفظ تعديل البند. أعد تحميل التسليم قبل إجراء تعديل آخر.",
   deliveryQuantityWhole: "أدخل كمية صحيحة من ١ إلى ٩٩٩٬٩٩٩.",
   sharedReceiving: "استلام مشترك",
