@@ -123,6 +123,46 @@ class TestPutAwayPreview(unittest.TestCase):
         preview.resolve_putaway_route.assert_not_called()
         preview.verified_native_receipt_lines.assert_not_called()
 
+    def test_operator_reads_require_explicit_disposable_site_opt_in_before_resolving_any_scope(self):
+        cases = [
+            ("production.example.com", COMPANY, 1, 1),
+            ("fixture-ci-b.smartstock.localhost", COMPANY, 1, 1),
+            ("fixture-ci-a.smartstock.localhost", REVIEW, 1, 1),
+            ("fixture-ci-a.smartstock.localhost", COMPANY, 0, 1),
+            ("fixture-ci-a.smartstock.localhost", COMPANY, 1, "1"),
+            ("fixture-ci-a.smartstock.localhost", COMPANY, 1, None),
+        ]
+        for site, company, allow_tests, enabled in cases:
+            self.local.site = site
+            preview.frappe.conf.update({"allow_tests": allow_tests, preview.READ_API_FLAG: enabled})
+            for read in (
+                lambda: preview.list_putaway_operator_fixture_sources(company, "warehouse", "product", "location"),
+                lambda: preview.putaway_operator_fixture_preview(company, "warehouse", "product", "location",
+                                                                 source_key=KEY, review_key=REVIEW),
+            ):
+                with self.subTest(site=site, company=company, allowed=allow_tests, enabled=enabled), self.assertRaises(AccessError) as failure:
+                    read()
+                self.assertEqual(failure.exception.code, "permission_denied")
+        preview.resolve_putaway_route.assert_not_called()
+        self.db.get_value.assert_not_called()
+
+    def test_opted_in_operator_reads_share_exact_scope_without_requiring_process_test_mode(self):
+        preview.frappe.conf.update({"allow_tests": 1, preview.READ_API_FLAG: True})
+        with patch.object(preview.frappe, "in_test", False):
+            with self.assertRaises(AccessError):
+                self.resolve()
+            choices = preview.list_putaway_operator_fixture_sources(COMPANY, "warehouse", "product", "location")
+            result = preview.putaway_operator_fixture_preview(COMPANY, "warehouse", "product", "location",
+                                                               source_key=KEY, review_key=REVIEW)
+        self.assertEqual(choices["choices"], [{"receiptLineKey": KEY, "productId": "product", "sku": "SKU-1"}])
+        self.assertEqual((result["receiptLineKey"], result["receiptRemaining"], result["shelfAvailable"]), (KEY, 2, 2))
+        # Source listing, current preview, then the previously recorded move's route.
+        self.assertEqual(preview.resolve_putaway_route.call_count, 3)
+        self.assertTrue(all(args == (COMPANY, "warehouse", "product", "location")
+                            for args, _kwargs in preview.resolve_putaway_route.call_args_list))
+        self.db.set_value.assert_not_called()
+        self.db.commit.assert_not_called()
+
     def test_multi_product_preview_uses_only_the_selected_native_child_and_public_fields(self):
         self.source["manifest"] = [
             {"product": "other", "accepted_quantity": 3, "unit_rate": "18"},

@@ -1,7 +1,8 @@
 """Private read-only bridge for the SmartStock put-away fixture preview.
 
-Only a server-owned synthetic receipt mapping can select native evidence. This
-module is not whitelisted and does not authorize or create a transfer.
+Only a server-owned synthetic receipt mapping can select native evidence.
+The native test entry and explicitly enabled disposable HTTP entry are
+separately guarded. Neither authorizes or creates a transfer.
 """
 
 from decimal import Decimal, InvalidOperation
@@ -10,12 +11,14 @@ import re
 import frappe
 
 from smartstock.access import AccessError, public_uuid
+from smartstock.fixture_data import COMPANY_A
 from smartstock.putaway_register import DOCTYPE, recover_registered_putaway
 from smartstock.putaway_route import resolve_putaway_route
 from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, verified_native_receipt_lines
 
 
 SOURCE_PROFILE = "smartstock_putaway_preview_sources"
+READ_API_FLAG = "smartstock_putaway_fixture_read_api"
 MAX_SAFE_UNITS = 9_007_199_254_740_991
 MAX_FIXTURE_SOURCES = 32
 
@@ -27,6 +30,13 @@ def _unavailable():
 def _fixture_only():
     if not frappe.in_test or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", frappe.local.site):
         raise AccessError("permission_denied", 403, "This preview requires a disposable test site.")
+
+
+def _operator_fixture_only(company_id):
+    settings = (frappe.conf.get("allow_tests"), frappe.conf.get(READ_API_FLAG))
+    if (not re.fullmatch(r"fixture-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-a\.smartstock\.localhost", frappe.local.site or "")
+        or company_id != COMPANY_A or any(type(value) not in (bool, int) or value != 1 for value in settings)):
+        raise AccessError("permission_denied", 403, "The receiving bench preview is not enabled.")
 
 
 def _units(value):
@@ -102,6 +112,15 @@ def list_putaway_fixture_sources(company_id, warehouse_id, product_id, location_
     exact source, current native quantities, and destination when it is selected.
     """
     _fixture_only()
+    return _read_source_choices(company_id, warehouse_id, product_id, location_id)
+
+
+def list_putaway_operator_fixture_sources(company_id, warehouse_id, product_id, location_id):
+    _operator_fixture_only(company_id)
+    return _read_source_choices(company_id, warehouse_id, product_id, location_id)
+
+
+def _read_source_choices(company_id, warehouse_id, product_id, location_id):
     route = resolve_putaway_route(company_id, warehouse_id, product_id, location_id)
     access = route.access
     config = _source_profile(access)
@@ -127,6 +146,15 @@ def list_putaway_fixture_sources(company_id, warehouse_id, product_id, location_
 
 def putaway_fixture_preview(company_id, warehouse_id, product_id, location_id, *, source_key, review_key):
     _fixture_only()
+    return _read_preview(company_id, warehouse_id, product_id, location_id, source_key=source_key, review_key=review_key)
+
+
+def putaway_operator_fixture_preview(company_id, warehouse_id, product_id, location_id, *, source_key, review_key):
+    _operator_fixture_only(company_id)
+    return _read_preview(company_id, warehouse_id, product_id, location_id, source_key=source_key, review_key=review_key)
+
+
+def _read_preview(company_id, warehouse_id, product_id, location_id, *, source_key, review_key):
     route = resolve_putaway_route(company_id, warehouse_id, product_id, location_id)
     access = route.access
     source_key = public_uuid(source_key, "source_key")

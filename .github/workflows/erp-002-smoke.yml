@@ -345,6 +345,33 @@ jobs:
         run: |
           runtime/compose exec -T backend bench --site fixture-putaway-race-ci-a.smartstock.localhost \
             execute smartstock.putaway_concurrency_fixture.verify_split | tee /tmp/verify-putaway-split.log
+      - name: Verify read-only put-away over HTTPS on a dedicated fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[putaway-preview-http-ci]') }}
+        timeout-minutes: 8
+        run: |
+          run=putaway-preview-ci
+          export PUTAWAY_FIXTURE_SITE="fixture-${run}-a.smartstock.localhost"
+          export PUTAWAY_FIXTURE_PASSWORD_FILE="$PWD/runtime/.local/tenant-fixtures/$run/password"
+          runtime/setup-tenant-fixtures "$run"
+          export PUTAWAY_FIXTURE_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p smartstock_putaway_fixture_read_api 0
+          PUTAWAY_PREVIEW_MODE=off node frontend/e2e/putaway-fixture-read-probe.mjs
+          before="$RUNNER_TEMP/putaway-preview-before.json"
+          after="$RUNNER_TEMP/putaway-preview-after.json"
+          settings="$RUNNER_TEMP/putaway-preview-settings.json"
+          trap 'runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p smartstock_putaway_fixture_read_api 0; rm -f "$settings"' EXIT
+          umask 077
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.prepare_operator_preview > "$settings"
+          for name in smartstock_incoming_hold_rehearsal smartstock_putaway_preview_sources; do
+            value=$(python3 -c 'import json,pathlib,sys; print(json.dumps(json.loads(pathlib.Path(sys.argv[1]).read_text().strip().splitlines()[-1])[sys.argv[2]]))' "$settings" "$name")
+            runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$name" "$value"
+          done
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p smartstock_putaway_fixture_read_api 1
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.operator_preview_snapshot > "$before"
+          PUTAWAY_PREVIEW_MODE=on node frontend/e2e/putaway-fixture-read-probe.mjs
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.operator_preview_snapshot > "$after"
+          cmp "$before" "$after"
+          echo "PASS read-only put-away left native stock, receipts, bills and registered transfer unchanged"
       - name: Check read-only partial supplier bills in native Catalog
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-catalog-ci]') }}
         timeout-minutes: 8

@@ -136,3 +136,45 @@ def putaway_race_snapshot():
     if not move or move.voucher != winner.stock_entry or move.child != winner.stock_entry_detail:
         raise ValueError("The restored race winner does not match its native movement.")
     return {"seed": original, "winner": fingerprint_rows(winners)}
+
+
+OPERATOR_PREVIEW_SITE = "fixture-putaway-preview-ci-a.smartstock.localhost"
+OPERATOR_SOURCE_KEY = "49d5763c-4c48-428e-ac84-b0e319e55d80"
+
+
+def _operator_preview_scope():
+    if frappe.local.site != OPERATOR_PREVIEW_SITE or frappe.conf.get("allow_tests") is not True:
+        raise ValueError("This read-only HTTP rehearsal requires its dedicated disposable site.")
+    return _fixture_scope()
+
+
+def prepare_operator_preview():
+    """Seed one synthetic receipt/move and return only server-side site settings for CI."""
+    from smartstock.putaway_preview import SOURCE_PROFILE
+    from smartstock.putaway_route import ROUTE_PROFILE
+
+    access, _, _ = _operator_preview_scope()
+    seed_putaway()
+    row = frappe.db.get_value(DOCTYPE, {"company": COMPANY_A, "operation_key": operation_key(COMPANY_A, REF)},
+                             ["incoming_hold", "source_receipt", "source_detail"], as_dict=True)
+    supplier = frappe.db.get_value("Supplier", {"supplier_name": SUPPLIER}, "name")
+    if not row or not supplier:
+        raise ValueError("The test receipt source cannot be verified.")
+    return {ROUTE_PROFILE: {access.company_id: {access.warehouse_id: row.incoming_hold}},
+            SOURCE_PROFILE: {access.company_id: {access.warehouse_id: {OPERATOR_SOURCE_KEY: {
+                "product": PRODUCT_A, "receipt": row.source_receipt, "detail": row.source_detail,
+                "supplier": supplier, "accepted_quantity": 4, "unit_rate": "10",
+            }}}}}
+
+
+def operator_preview_snapshot():
+    """Compare fixture native counts and exact transfer evidence before and after HTTP reads."""
+    access, shelf, _ = _operator_preview_scope()
+    scope = {"company": access.erpnext_company}
+    return {"registered_transfer": putaway_snapshot(),
+            "stock_entries": frappe.db.count("Stock Entry", scope),
+            "purchase_receipts": frappe.db.count("Purchase Receipt", scope),
+            "purchase_invoices": frappe.db.count("Purchase Invoice", scope),
+            "ledger_entries": frappe.db.count("Stock Ledger Entry", scope),
+            "shelf_balance": str(frappe.db.get_value("Bin", {"item_code": access.product.erpnext_item,
+                                                           "warehouse": shelf}, "actual_qty") or 0)}

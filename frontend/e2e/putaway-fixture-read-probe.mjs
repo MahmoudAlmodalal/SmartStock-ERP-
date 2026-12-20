@@ -1,0 +1,117 @@
+// Dedicated synthetic HTTPS probe: credentials and raw company data stay out of logs.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { chromium } from "playwright-core";
+
+const SITE = "fixture-putaway-preview-ci-a.smartstock.localhost";
+const company_id = "a0000000-0000-4000-8000-000000000001";
+const warehouse_id = "a0000000-0000-4000-8001-000000000001";
+const location_id = "a0000000-0000-4000-8003-000000000001";
+const product_id = "a0000000-0000-4000-8002-000000000001";
+const source_key = "49d5763c-4c48-428e-ac84-b0e319e55d80";
+const review_key = "11ebb023-5e10-4da3-bd67-f82ff682e040";
+const employee = "single-receiver@smartstock.example.com";
+const viewer = "viewer@smartstock.example.com";
+const scope = { company_id, warehouse_id, location_id, product_id };
+const method = "putaway_fixture_source_choices";
+
+export async function probe() {
+  const mode = process.env.PUTAWAY_PREVIEW_MODE;
+  const port = Number(process.env.PUTAWAY_FIXTURE_PORT);
+  if (!["off", "on"].includes(mode) || process.env.PUTAWAY_FIXTURE_SITE !== SITE ||
+      !Number.isSafeInteger(port) || port < 1 || port > 65535 || !process.env.PUTAWAY_FIXTURE_PASSWORD_FILE) {
+    throw new Error("Dedicated fixture settings are required.");
+  }
+  const password = readFileSync(process.env.PUTAWAY_FIXTURE_PASSWORD_FILE, "utf8").trim();
+  if (!/^[0-9a-f]{64}$/.test(password)) throw new Error("Expected generated fixture credentials.");
+  const home = new URL(`https://${SITE}:${port}/smartstock`);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
+    args: ["--no-sandbox", `--host-resolver-rules=MAP ${SITE} 127.0.0.1`],
+  });
+  async function withSession(actor, run) {
+    const session = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block", locale: "en-US" });
+    session.setDefaultTimeout(15000);
+    let logins = 0, blockedWrites = 0;
+    try {
+      await session.route("**/*", route => {
+        const target = new URL(route.request().url());
+        const verb = route.request().method();
+        if (target.origin !== home.origin) return route.abort("blockedbyclient");
+        if (verb === "GET" || verb === "HEAD") return route.continue();
+        if (verb === "POST" && target.pathname === "/api/method/login" && logins === 0) {
+          logins++;
+          return route.continue();
+        }
+        blockedWrites++;
+        return route.abort("blockedbyclient");
+      });
+      const page = await session.newPage();
+      await page.goto(home.href);
+      await page.locator('[data-test="usr"]').fill(actor);
+      await page.locator('[data-test="pwd"]').fill(password);
+      await page.locator('[data-test="signin-submit"]').click();
+      await page.locator('[data-test="dashboard"]').waitFor();
+      const read = (name, args) => page.evaluate(async ({ name, args }) => {
+        const response = await fetch(`/api/method/smartstock.api.v1.${name}?` + new URLSearchParams(args),
+          { cache: "no-store", headers: { Accept: "application/json" } });
+        const body = await response.json();
+        return { status: response.status, data: body.message, error: body.error?.code };
+      }, { name, args });
+      await run(read);
+      assert.equal(logins, 1);
+      assert.equal(blockedWrites, 0, "The browser must request no write after login.");
+    } finally { await session.close(); }
+  }
+  try {
+    if (mode === "off") {
+      await withSession(employee, async read => {
+        for (const denied of [await read(method, scope),
+          await read("putaway_fixture_quantity_preview", { ...scope, source_key, review_key })]) {
+          assert.equal(denied.status, 403);
+          assert.equal(denied.error, "permission_denied");
+          assert(denied.data == null, "A disabled fixture read must not return evidence.");
+        }
+      });
+      console.log("PASS put-away HTTPS rehearsal is off before explicit fixture opt-in");
+      return;
+    }
+    await withSession(employee, async read => {
+      const listed = await read(method, scope);
+      assert.equal(listed.status, 200);
+      assert.equal(listed.data.viewerKey, employee);
+      assert.deepEqual(Object.keys(listed.data).sort(), ["choices", "companyId", "locationId", "viewerKey", "warehouseId"]);
+      const choices = listed.data.choices;
+      assert.equal(choices.length, 1);
+      assert.deepEqual(Object.keys(choices[0]).sort(), ["productId", "receiptLineKey", "sku"]);
+      assert.equal(choices[0].productId, product_id);
+      assert.equal(choices[0].receiptLineKey, source_key);
+      const preview = await read("putaway_fixture_quantity_preview", { ...scope, source_key, review_key });
+      assert.equal(preview.status, 200);
+      assert.equal(preview.data.viewerKey, employee);
+      assert.equal(preview.data.receiptLineKey, source_key);
+      assert.equal(preview.data.reviewKey, review_key);
+      assert.equal(preview.data.heldQuantity, 2);
+      assert.equal(preview.data.receiptRemaining, 2);
+      assert.equal(preview.data.shelfAvailable, 2);
+      assert.equal(preview.data.shelfCode, "A-01");
+      const unassigned = await read(method, { ...scope, warehouse_id: "a0000000-0000-4000-8001-000000000002" });
+      assert.equal(unassigned.status, 403);
+      assert(unassigned.data == null, "A refused preview must not return evidence.");
+      const crossed = await read("putaway_fixture_quantity_preview", { ...scope, source_key: review_key, review_key });
+      assert.equal(crossed.status, 409);
+      assert(crossed.data == null, "A refused preview must not return evidence.");
+    });
+    await withSession(viewer, async read => {
+      const denied = await read(method, scope);
+      assert.equal(denied.status, 403);
+      assert(denied.data == null, "A refused preview must not return evidence.");
+    });
+    console.log("PASS put-away HTTPS fixture: exact receipt line and counts, assigned receiver only, no business writes");
+  } finally { await browser.close(); }
+}
+
+probe().catch(() => {
+  console.error("Dedicated put-away fixture HTTPS proof failed.");
+  process.exitCode = 1;
+});

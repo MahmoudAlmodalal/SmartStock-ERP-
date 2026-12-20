@@ -896,6 +896,23 @@ def record_supplier_payment():
 
 
 @frappe.whitelist(methods=["GET"])
+def putaway_fixture_source_choices(company_id: str, warehouse_id: str, product_id: str, location_id: str):
+    from smartstock.putaway_preview import list_putaway_operator_fixture_sources
+
+    return _guard(lambda: list_putaway_operator_fixture_sources(company_id, warehouse_id, product_id, location_id))
+
+
+@frappe.whitelist(methods=["GET"])
+def putaway_fixture_quantity_preview(company_id: str, warehouse_id: str, product_id: str, location_id: str,
+                                    source_key: str, review_key: str):
+    from smartstock.putaway_preview import putaway_operator_fixture_preview
+
+    return _guard(lambda: putaway_operator_fixture_preview(
+        company_id, warehouse_id, product_id, location_id, source_key=source_key, review_key=review_key,
+    ))
+
+
+@frappe.whitelist(methods=["GET"])
 def delivery_lines(company_id: str, warehouse: str, delivery: str):
     from smartstock.delivery import read
     return _guard(lambda: read(company_id, warehouse, delivery))

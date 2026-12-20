@@ -1012,11 +1012,15 @@ class TestSupplierInvoice(IntegrationTestCase):
         from uuid import uuid4
 
         from smartstock.access import require_company_access
+        from smartstock.api.v1 import putaway_fixture_quantity_preview, putaway_fixture_source_choices
         from smartstock.catalog import create_product
         from smartstock.fixture_data import WAREHOUSE_A1
         from smartstock.orders import _allocate, _shelves
         from smartstock.putaway_rehearsal import post_putaway_rehearsal
-        from smartstock.putaway_preview import SOURCE_PROFILE, list_putaway_fixture_sources, putaway_fixture_preview
+        from smartstock.putaway_preview import (
+            READ_API_FLAG, SOURCE_PROFILE, list_putaway_fixture_sources, list_putaway_operator_fixture_sources,
+            putaway_fixture_preview,
+        )
         from smartstock.putaway_register import DOCTYPE
         from smartstock.putaway_route import ROUTE_PROFILE
         from smartstock.restore_fixture import FIXTURE_SITE
@@ -1113,6 +1117,13 @@ class TestSupplierInvoice(IntegrationTestCase):
                 self.assertTrue(all(row["viewerKey"] == SINGLE_RECEIVER for row in available))
                 self.assertTrue(all(set(row["choices"][0]) == {"receiptLineKey", "productId", "sku"} for row in available))
                 self.assertTrue(all(receipt.name not in repr(row) and supplier.name not in repr(row) for row in available))
+                args = (COMPANY_A, WAREHOUSE_A1, products[0], LOCATION_A1_A01)
+                with patch.dict(frappe.conf, {"allow_tests": 1, READ_API_FLAG: 1}):
+                    self.assertEqual(putaway_fixture_source_choices(*args), available[0])
+                    self.assertEqual(putaway_fixture_quantity_preview(*args, keys[0], review), forecast(0))
+                    with acting_as(VIEWER):
+                        self.assertEqual(code(self, lambda: list_putaway_operator_fixture_sources(*args)), "permission_denied")
+                self.assertEqual(code(self, lambda: list_putaway_operator_fixture_sources(*args)), "permission_denied")
             self.assertEqual(counts(), before)
             previews = (forecast(0), forecast(1))
             self.assertEqual(tuple(map(observed, previews)), ((2, 2, 0), (3, 3, 0)))
