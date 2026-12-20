@@ -211,6 +211,12 @@ Enter the quantity in whole units, using either Arabic keypad digits, such as **
 
 For a direct shelf receipt, enter a positive whole quantity with Arabic keypad digits such as **٣**, or **3**. Do not use a leading zero, a fraction or grouping separators. For a serialized item, enter one distinct label per unit. Check the shelf, SKU and quantity in **Review**. Unlike saving a Shared Receiving draft, **Confirm** posts the stock movement. If the reply is lost and a pending receipt appears, retry the saved reference rather than starting another receipt.
 
+## Recover a balance read while preparing a direct receipt
+
+**Receiving** waits for its own stock balances. It does not reuse a previous filtered Stock search. If the current read is unavailable, do not infer that a missing balance is zero. If a temporary balance warning appears while the verified product and shelf fields are still available, your entered product, shelf and quantity remain in the form. Use **Retry** beside the balances to read them again without posting a movement or starting a new receipt. The [isolated ERPNext notice check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50589393825) confirmed that the warning appears beside the unavailable balances.
+
+If the app asks you to sign in or denies access, resolve your session or warehouse assignment instead of retrying. If you already chose **Confirm** and did not receive a result, use the pending receipt's original reference; retrying the balance read does not resolve an uncertain posting. See the [temporary-outage fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50588086939) for the read-only retry and retained inputs.
+
 ## Enter a replenishment rule on an Arabic keyboard
 
 In **Stock replenishment**, select the supplier and exact SKU. Use whole numbers for minimum stock, target stock and supplier lead days, such as **١١**, **٢٣** and **٤**. Zero is allowed for the minimum or lead time, but the stock target must be higher than the minimum. **Save** records the rule; it does not place a supplier order. Review the suggested quantity before choosing **Draft order**.

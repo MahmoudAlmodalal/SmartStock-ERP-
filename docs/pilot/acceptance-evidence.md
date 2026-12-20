@@ -216,6 +216,14 @@ The frontend regression delays an older supplier-list response until a new draft
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50066855464) posted exactly one selected unit to quarantine from Arabic keypad input. An invalid quantity blocked the whole submission; replay returned the original quarantine voucher. All 351 Frappe tests, 258 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [how to enter a selected return quantity](runbook.md#enter-selected-return-quantities-on-an-arabic-keyboard).
 
+### Direct receiving balances after a filtered search
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50586812361) held the unfiltered Receiving response after a filtered Stock search. The previous figures stayed hidden while the request was pending; the correct quantity appeared only after the fresh read. The run passed all 346 native browser checks and the isolated restore. This is engineering evidence, not a retailer's operator sign-off.
+
+[The follow-up temporary-outage check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50588086939) kept the already verified product and shelf selectable and preserved the operator's entered quantity on retry. No receipt was submitted. All 347 native browser checks and the disposable restore passed.
+
+[The Receiving balance notice check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50589393825) displayed the temporary warning and Retry beside the balances, not beside the receipt form. The checked product, shelf and unsent quantity were unchanged. The same run passed all 348 native browser checks, 20 synthetic PDFs, and the isolated restore.
+
 ### Opening shared receiving after an interrupted read
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49994061527) interrupted the first read of a shared delivery. The line editor and confirmation stayed closed. **Retry** loaded the same company, warehouse and delivery without writing a line. The later, separate draft exercise saved a serialized draft without posting stock. All 247 browser checks and the second-site restore passed. See [the first-read retry in the runbook](runbook.md#retry-the-first-read-of-a-shared-delivery).
