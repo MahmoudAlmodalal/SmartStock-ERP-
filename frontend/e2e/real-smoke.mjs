@@ -5962,6 +5962,19 @@ if (results.every(([, ok]) => ok)) {
     await finance.locator('[data-test="finance"]').waitFor();
     check("real: the supplier payables preview is absent before fixture opt-in",
       await finance.locator('[data-test="supplier-payables-rehearsal"]').count() === 0);
+    const profitabilityDisabled = await finance.evaluate(async ({ company, order }) => {
+      const query = new URLSearchParams({ company_id: company, order_id: order });
+      const response = await fetch(`/api/method/smartstock.api.v1.order_profitability_rehearsal?${query}`, {
+        credentials: "same-origin", cache: "no-store",
+      });
+      const payload = await response.json();
+      return { status: response.status, code: payload.error?.code, hasProjection: payload.message != null,
+        cache: response.headers.get("cache-control") ?? "" };
+    }, { company: fixtureCompany, order: "a0000000-0000-4000-8000-000000000091" });
+    check("real: profitability rehearsal is absent and the signed-in HTTPS route returns no data without opt-in",
+      profitabilityDisabled.status === 404 && profitabilityDisabled.code === "order_cost_rehearsal_unavailable" &&
+      !profitabilityDisabled.hasProjection && /no-store/i.test(profitabilityDisabled.cache) &&
+      await finance.locator('[data-test="finance-profitability"]').count() === 0);
     const optInRequired = await receivablesRehearsalHttp(finance, fixtureCompany);
     check("real: receivables rehearsal HTTPS stays disabled by default for signed-in Finance",
       optInRequired.status === 404 && optInRequired.code === "receivables_rehearsal_unavailable"
