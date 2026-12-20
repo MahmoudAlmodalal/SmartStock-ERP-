@@ -869,7 +869,15 @@ export const api = {
   retryTransfer: (body: { company_id: string; invoice: string; operation_reference: string; earlier_posting?: "posted" | "not_posted"; external_reference?: string }) =>
     call<{ invoice: string; status: string; destination: string; external_reference: string | null }>("POST", "retry_transfer", body).then((r) => r.data),
   returnableItems: (company_id: string, order_id: string, shipment_id?: string) =>
-    call<{ lines: ReturnOption[] }>("GET", "returnable_items", { company_id, order_id, shipment_id }).then((r) => r.data),
+    call<{ company_id: string; order_id: string; shipment_id: string | null; lines: ReturnOption[] }>(
+      "GET", "returnable_items", { company_id, order_id, shipment_id }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.order_id !== order_id ||
+        data.shipment_id !== (shipment_id ?? null) || !Array.isArray(data.lines)) {
+        throw new ApiError("server", 502, "Could not verify the return items for this order and shipment.");
+      }
+      return { lines: data.lines };
+    }),
   returnHistory: (company_id: string, order_id: string, shipment_id?: string) =>
     call<{ returns: ShipmentReturn[] }>("GET", "return_history", { company_id, order_id, shipment_id }, "no-store").then((r) => r.data),
   returnShipment: (body: { company_id: string; order_id: string; operation_reference: string; shipment_id?: string; lines?: ReturnLine[] }) =>

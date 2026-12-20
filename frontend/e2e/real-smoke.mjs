@@ -2463,9 +2463,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       const readAgain = admin.waitForResponse(response => returnLookup(new URL(response.url())) &&
         response.request().method() === "GET" && response.ok());
       await openReturn.click();
-      const nativeOptions = (await (await readAgain).json()).message.lines;
+      const returnedScope = (await (await readAgain).json()).message;
+      const nativeOptions = returnedScope.lines;
       await ord.locator('[data-test="return-quantities"]').waitFor();
       check("real: retrying a temporary return lookup failure reads only the same invoiced order without posting",
+        returnedScope.company_id === recordedInvoice.body.company_id &&
+        returnedScope.order_id === recordedInvoice.body.order_id && returnedScope.shipment_id === null &&
         Array.isArray(nativeOptions) && nativeOptions.length === 1 && nativeOptions[0].quantity === 1 &&
         JSON.stringify(returnReads) === JSON.stringify([["GET", "returnable_items"], ["GET", "returnable_items"]]) &&
         await admin.locator('[data-test="orders-refresh-error"]').count() === 0);

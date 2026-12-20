@@ -2893,6 +2893,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await returnPickerB.click();
     await admin.locator('[data-test="orders-error"]').waitFor();
     assert.equal(await splitReturn.count(), 0);
+    const wrongShipment = recordedSplitInvoice.body.shipment_id;
+    await admin.route(url => url.pathname.endsWith(".returnable_items"), async route => {
+      const result = await route.fetch();
+      const body = await result.json();
+      body.message.shipment_id = wrongShipment;
+      await route.fulfill({ response: result, json: body });
+    }, { times: 1 });
+    const mismatched = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(".returnable_items") && response.ok());
+    await returnPickerB.click();
+    await mismatched;
+    await admin.locator('[data-test="orders-error"]').waitFor();
+    check("a successful return response naming a different shipment cannot open an editable form",
+      await splitReturn.count() === 0 && splitReturnWrites === 0);
     const readSecondReturn = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(".returnable_items") && response.ok());
     await returnPickerB.click();

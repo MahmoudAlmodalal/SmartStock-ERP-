@@ -66,6 +66,45 @@ describe("blind count workspace API", () => {
   });
 });
 
+describe("returnable item scope", () => {
+  it("requires the current company, order and exact shipment in an uncached return read", async () => {
+    const lines = [{ item_code: "RAM", sku: "RAM-001", quantity: 1 }];
+    const exact = { company_id: "company", order_id: "order", shipment_id: "shipment", lines };
+    const reply = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const fetchItems = vi.fn()
+      .mockResolvedValueOnce(reply({ ...exact, company_id: "other-company" }))
+      .mockResolvedValueOnce(reply({ ...exact, order_id: "other-order" }))
+      .mockResolvedValueOnce(reply({ ...exact, shipment_id: "other-shipment" }))
+      .mockResolvedValueOnce(reply({ ...exact, lines: null }))
+      .mockResolvedValueOnce(reply(exact));
+    vi.stubGlobal("fetch", fetchItems);
+    try {
+      for (let i = 0; i < 4; i++) {
+        await expect(api.returnableItems("company", "order", "shipment")).rejects.toMatchObject({ code: "server", status: 502 });
+      }
+      await expect(api.returnableItems("company", "order", "shipment")).resolves.toEqual({ lines });
+      expect(fetchItems).toHaveBeenLastCalledWith(
+        "/api/method/smartstock.api.v1.returnable_items?company_id=company&order_id=order&shipment_id=shipment",
+        expect.objectContaining({ method: "GET", cache: "no-store", body: undefined }),
+      );
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("distinguishes a whole-order return from a shipment and requires an explicit null shipment scope", async () => {
+    const base = { company_id: "company", order_id: "order", lines: [] };
+    const reply = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const fetchItems = vi.fn().mockResolvedValueOnce(reply(base))
+      .mockResolvedValueOnce(reply({ ...base, shipment_id: "shipment" }))
+      .mockResolvedValueOnce(reply({ ...base, shipment_id: null }));
+    vi.stubGlobal("fetch", fetchItems);
+    try {
+      await expect(api.returnableItems("company", "order")).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(api.returnableItems("company", "order")).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(api.returnableItems("company", "order")).resolves.toEqual({ lines: [] });
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
 describe("cancellable product reads", () => {
   it("forwards the receiving signal only with the exact, read-only product lookup", async () => {
     const controller = new AbortController();

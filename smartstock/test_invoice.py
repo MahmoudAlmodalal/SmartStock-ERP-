@@ -1799,6 +1799,12 @@ class TestReturn(IntegrationTestCase):
             self.assertEqual(len(list_orders(COMPANY_A)["orders"][0]["shipments"]), 2)
             self.assertEqual(return_history(COMPANY_A, order, dispatched["shipment_id"])["returns"][0]["credit_note"], inspected["credit_note"])
             self.assertEqual(return_history(COMPANY_A, order, final_dispatch["shipment_id"])["returns"], [])
+            stock_before_lookup = ledger()
+            options = returnable_items(COMPANY_A, order, final_dispatch["shipment_id"])
+            self.assertEqual((options["company_id"], options["order_id"], options["shipment_id"]),
+                             (COMPANY_A, order, final_dispatch["shipment_id"]))
+            self.assertEqual([(line["sku"], line["quantity"]) for line in options["lines"]], [("RAM-001", 1)])
+            self.assertEqual(ledger(), stock_before_lookup)
             docs = [initial["invoice"], final_invoice["invoice"], inspected["credit_note"]]
             profile, period = self.datev_fixture(docs)
             self.assertEqual(float(summary(**period)["sales"][0]["total"]), 20.0)
@@ -1813,7 +1819,10 @@ class TestReturn(IntegrationTestCase):
             order, invoice = self.shipped("T-PARTIAL", 3)
             item = invoice["lines"][0]["item_code"]
             options = lambda: returnable_items(COMPANY_A, order)["lines"]
-            self.assertEqual(options(), [{"item_code": item, "sku": "RAM-001", "quantity": 3}])
+            self.assertEqual(returnable_items(COMPANY_A, order), {
+                "company_id": COMPANY_A, "order_id": order, "shipment_id": None,
+                "lines": [{"item_code": item, "sku": "RAM-001", "quantity": 3}],
+            })
             request = {"company_id": COMPANY_A, "order_id": order, "operation_reference": "first",
                        "lines": [{"item_code": item, "quantity": 1}]}
             first = return_shipment(request)

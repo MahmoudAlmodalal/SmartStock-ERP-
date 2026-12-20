@@ -1054,7 +1054,9 @@ createServer(async (req, res) => {
         return send(res, 200, { message: inv() });
       }
       if (m[1] === "return_history") return send(res, 200, { message: { returns: [...returns].reverse() } });
-      if (m[1] === "returnable_items") return send(res, 200, { message: { lines: returnable } });
+      if (m[1] === "returnable_items") return send(res, 200, { message: {
+        company_id: companyId, order_id: order.order_id, shipment_id: o.shipment_id ?? null, lines: returnable,
+      } });
       if (m[1] === "return_shipment") {
         const earlier = returns.find(entry => entry.reference === body.operation_reference);
         const receipt = entry => ({ order_id: order.order_id, delivery_note: o.delivery_note, delivery_return: entry?.delivery_return,
