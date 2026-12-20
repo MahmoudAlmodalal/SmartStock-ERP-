@@ -5346,7 +5346,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     if (req.method() === "POST" && url.pathname.endsWith(".change_delivery_line")) savedLines++;
     if (req.method() === "GET" && readRoute(url)) reads.push(url.search);
   });
-  await page.route(readRoute, route => route.fulfill({ status: 503, json: { message: {} } }), { times: 1 });
+  let readAttempts = 0;
+  await page.route(readRoute, route => {
+    if (++readAttempts === 1) return route.fulfill({ status: 503, json: { message: {} } });
+    if (readAttempts === 2) return route.fulfill({ status: 200, json: { message: { supervisor: false, lines: null } } });
+    return route.continue();
+  });
   await panel.locator("summary").click();
   await panel.locator('[data-test="delivery-shelf"]').selectOption({ label: "North Receiving · A-01" });
   await panel.locator("button").first().click();
@@ -5355,11 +5360,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await retry.waitFor();
   assert.equal(await product.count(), 0);
   assert.equal(await panel.locator('[data-test="delivery-confirm-mine"]').count(), 0);
+  await Promise.all([
+    page.waitForResponse(response => readRoute(new URL(response.url())) && response.ok()),
+    retry.click(),
+  ]);
+  await retry.waitFor();
+  check("shared receiving refuses an incomplete delivery list without enabling edits or confirmation",
+    await product.count() === 0 && await panel.locator('[data-test="delivery-confirm-mine"]').count() === 0 &&
+    savedLines === 0);
   await retry.click();
   await product.waitFor();
   assert.equal(await retry.count(), 0);
   check("shared receiving retries the exact delivery read before enabling editing and sends no write",
-    reads.length === 2 && reads[0] === reads[1] && savedLines === 0);
+    reads.length === 3 && reads.every(value => value === reads[0]) && savedLines === 0);
   await page.close();
 }
 {
@@ -5391,11 +5404,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await saved.getByText("The line change was saved.", { exact: false }).waitFor();
   assert(await product.isDisabled());
   assert(await panel.locator('[data-test="delivery-confirm-mine"]').isDisabled());
+  await page.route(readRoute, async route => {
+    const reply = await route.fetch();
+    const payload = await reply.json();
+    assert.equal(payload.message.lines.length, 1);
+    payload.message.lines[0].request.quantity = "";
+    await route.fulfill({ response: reply, json: payload });
+  }, { times: 1 });
+  await Promise.all([
+    page.waitForResponse(reply => readRoute(new URL(reply.url())) && reply.ok()),
+    saved.locator('[data-test="delivery-saved-read-retry"]').click(),
+  ]);
+  await saved.waitFor();
+  check("an incomplete shared receipt readback cannot reopen a saved draft or resend it",
+    await product.count() === 0 && await panel.locator('[data-test="delivery-confirm-mine"]').count() === 0 &&
+    await panel.locator("article").count() === 0 && writes === 1);
   await saved.locator('[data-test="delivery-saved-read-retry"]').click();
   const row = panel.locator("article");
   await row.getByText(/RAM-001/).waitFor();
   check("shared receiving shows a saved draft after a failed refresh and retries reading without repeating the write",
-    dropped && reads.length === 3 && reads.every(value => value === reads[0]) && writes === 1 &&
+    dropped && reads.length === 4 && reads.every(value => value === reads[0]) && writes === 1 &&
     (await saved.count()) === 0 && (await row.count()) === 1 && await product.isEnabled());
   await page.close();
 }

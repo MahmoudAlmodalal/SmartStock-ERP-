@@ -58,6 +58,29 @@ describe("shared receiving draft identity", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it("keeps a delivery closed when the reply has an invalid quantity or does not match the requested shelf scope", async () => {
+    const wrong = { ...old, request: { ...old.request, warehouse_id: "different" } };
+    const incomplete = { ...old, request: { ...old.request, quantity: "" } };
+    const read = vi.spyOn(api, "delivery").mockResolvedValueOnce({ supervisor: true, lines: [wrong] })
+      .mockResolvedValueOnce({ supervisor: true, lines: [incomplete] })
+      .mockResolvedValueOnce({ supervisor: false, lines: [old] });
+    const changeLine = vi.spyOn(api, "changeLine");
+    app.mount(host);
+    await flush();
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(field("product")).toBeNull();
+      expect(field("confirm-mine")).toBeNull();
+      expect(host.querySelector("article")).toBeNull();
+      field<HTMLButtonElement>("read-retry").click();
+      await flush();
+    }
+    expect(read.mock.calls).toEqual([[scope], [scope], [scope]]);
+    expect(field("product")).not.toBeNull();
+    expect(host.querySelector("article")?.textContent).toContain("tracked-a");
+    expect(changeLine).not.toHaveBeenCalled();
+  });
+
   it("acknowledges a saved line and retries only reading before more changes", async () => {
     const load = vi.spyOn(api, "delivery").mockResolvedValueOnce({ supervisor: false, lines: [] })
       .mockRejectedValueOnce(new ApiError("network", 0, "Read unavailable"))

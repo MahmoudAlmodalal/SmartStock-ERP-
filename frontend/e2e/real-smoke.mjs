@@ -5144,6 +5144,20 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await retry.waitFor();
     assert.equal(await shared.locator('[data-test="delivery-product"]').count(), 0);
     assert.equal(await shared.locator('[data-test="delivery-confirm-mine"]').count(), 0);
+    await page.route(deliveryRead, async route => {
+      const real = await route.fetch();
+      assert.ok(real.ok());
+      const payload = await real.json();
+      await route.fulfill({ response: real, json: { ...payload, message: { ...payload.message, lines: null } } });
+    }, { times: 1 });
+    await Promise.all([
+      page.waitForResponse(response => response.ok() && deliveryRead(new URL(response.url()))),
+      retry.click(),
+    ]);
+    await retry.waitFor();
+    assert.equal(await shared.locator('[data-test="delivery-product"]').count(), 0);
+    assert.equal(await shared.locator('[data-test="delivery-confirm-mine"]').count(), 0);
+    check("real: an incomplete shared receiving reply keeps the editor closed without a write", recoveryWrites === 0);
     const [opened] = await Promise.all([
       page.waitForResponse(response => response.ok() && deliveryRead(new URL(response.url()))),
       retry.click(),
@@ -5155,7 +5169,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(url.searchParams.get("warehouse"), "a0000000-0000-4000-8001-000000000001");
     assert.match(url.searchParams.get("delivery") ?? "", /^[0-9a-f-]{36}$/);
     assert.equal(url.search, new URL(unavailable.url()).search);
-    assert.deepEqual(scopedReads, [url.search, url.search]);
+    assert.deepEqual(scopedReads, [url.search, url.search, url.search]);
     assert.equal(recoveryWrites, 0);
     page.off("request", captureRecovery);
     recoveryPassed = true;
@@ -5220,6 +5234,21 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert(await product.isDisabled());
       assert(await save.isDisabled());
       assert(await shared.locator('[data-test="delivery-confirm-mine"]').isDisabled());
+      await page.route(deliveryRead, async route => {
+        const reply = await route.fetch();
+        assert.ok(reply.ok());
+        const payload = await reply.json();
+        assert.equal(payload.message.lines.length, 1);
+        payload.message.lines[0].request.quantity = "";
+        await route.fulfill({ response: reply, json: payload });
+      }, { times: 1 });
+      await Promise.all([
+        page.waitForResponse(response => response.ok() && deliveryRead(new URL(response.url()))),
+        acknowledged.locator('[data-test="delivery-saved-read-retry"]').click(),
+      ]);
+      await acknowledged.waitFor();
+      check("real: an incomplete saved receiving readback cannot reopen the editor or repeat the draft write",
+        await product.count() === 0 && await shared.locator("article").count() === 0 && sentDrafts === 1);
       const [refreshed] = await Promise.all([
         page.waitForResponse(response => response.ok() && deliveryRead(new URL(response.url()))),
         acknowledged.locator('[data-test="delivery-saved-read-retry"]').click(),
@@ -5230,7 +5259,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(await acknowledged.count(), 0);
       assert(await product.isEnabled());
       assert.equal(sentDrafts, 1);
-      assert.deepEqual(postSaveReads, [url.search, url.search]);
+      assert.deepEqual(postSaveReads, [url.search, url.search, url.search]);
       assert(interruptedRead);
     } finally {
       page.off("request", countAfterWrite);

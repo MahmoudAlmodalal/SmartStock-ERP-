@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount } from "vue";
-import { api, ApiError, type DeliveryLine, type DeliveryScope, type Product, type Location } from "./api";
+import { api, ApiError, isStockQuantity, type DeliveryLine, type DeliveryScope, type Product, type Location } from "./api";
 import { io, type Socket } from "socket.io-client";
 import {draftQueue,type Mutation} from "./draftQueue";
 import Scanner from "./Scanner.vue";
@@ -37,6 +37,7 @@ const scopeReady = ref(false);
 const readBusy = ref(false);
 const firstReadError = ref("");
 const readbackRequired = ref(false);
+const unverifiedRead = ref(false);
 const lines = ref<DeliveryLine[]>([]);
 const supervisor = ref(false);
 const busy = ref(false);
@@ -78,6 +79,28 @@ const message = (e: unknown) => t(e instanceof ApiError ? "errors."+e.code : "lo
 let timer: ReturnType<typeof setInterval>;
 let socket:Socket|undefined;
 let revision = 0;
+function validDeliveryRead(data: Awaited<ReturnType<typeof api.delivery>>, active: DeliveryScope): boolean {
+  if (!data || typeof data.supervisor !== "boolean" || !Array.isArray(data.lines)) return false;
+  const seen = new Set<string>();
+  return data.lines.every(line => {
+    if (!line || typeof line.id !== "string" || !line.id || seen.has(line.id) ||
+        !Number.isSafeInteger(line.revision) || line.revision < 1 || typeof line.assignee !== "string" ||
+        !Array.isArray(line.history) || !line.request || line.request.company_id !== active.company_id ||
+        line.request.warehouse_id !== active.warehouse || typeof line.request.product_id !== "string" ||
+        typeof line.request.location_id !== "string" || !isStockQuantity(line.request.quantity) ||
+        Number(line.request.quantity) <= 0 ||
+        (line.result !== null && (!line.result || typeof line.result !== "object" || Array.isArray(line.result)))) return false;
+    seen.add(line.id);
+    return true;
+  });
+}
+
+function stopDeliveryWatch() {
+  clearInterval(timer);
+  socket?.disconnect();
+  socket=undefined;
+}
+
 async function refresh() {
   const active = scope.value;
   if (!active) return;
@@ -91,6 +114,18 @@ async function refresh() {
   try {
     const data = await api.delivery(active);
     if (id !== revision) return;
+    if (!validDeliveryRead(data, active)) {
+      // A partial reply cannot authorize editing or confirming stale rows.
+      // Leave the unsent editor values alone until the same delivery is read.
+      unverifiedRead.value = true;
+      scopeReady.value = false;
+      lines.value = [];
+      supervisor.value = false;
+      stopDeliveryWatch();
+      if (!readback) firstReadError.value = t("loadFailed");
+      return;
+    }
+    unverifiedRead.value = false;
     lines.value = data.lines;
     supervisor.value = data.supervisor;
     if (readback) readbackRequired.value = false;
@@ -103,22 +138,21 @@ async function refresh() {
     if (e instanceof ApiError && [401,403].includes(e.status)) {
       close();vault=undefined;pending.value=[];storeVersion++;
       error.value = message(e);
-    } else if (firstRead) firstReadError.value = message(e);
+    } else if (firstRead && !readback) firstReadError.value = message(e);
     else if (!readback) error.value = message(e);
   } finally {
     if (trackedRead && id === revision) readBusy.value = false;
   }
 }
 function close() {
-  clearInterval(timer);
-  socket?.disconnect();
-  socket=undefined;
+  stopDeliveryWatch();
   revision++;
   scope.value = undefined;
   scopeReady.value = false;
   readBusy.value = false;
   firstReadError.value = "";
   readbackRequired.value = false;
+  unverifiedRead.value = false;
   reference = createId();
   product.value = batch.value = serials.value = "";
   quantityEntry.value = "1";
@@ -146,7 +180,7 @@ function watchDelivery(current: DeliveryScope) {
   timer = setInterval(() => { if (canRefreshInBackground() && !document.hidden) refresh(); },3000);
 }
 function canRefreshInBackground() {
-  return !busy.value && !readbackRequired.value;
+  return !busy.value && !readbackRequired.value && !unverifiedRead.value;
 }
 let storeVersion=0;
 let syncing=false;
@@ -167,7 +201,7 @@ watch(()=>location.value?.warehouse_id,async warehouse=>{
 },{immediate:true});
 async function syncLocal(entries:Entry[],discard=false){
   const db=vault;
-  if(!db || busy.value || syncing || (!discard && (!navigator.onLine || readbackRequired.value))) return;
+  if(!db || busy.value || syncing || (!discard && (!navigator.onLine || readbackRequired.value || unverifiedRead.value))) return;
   if(discard && !window.confirm(t("discardLocal"))) return;
   syncing=busy.value=true;
   try{
@@ -323,7 +357,7 @@ function undoQuantity() {
       <h3>{{ t("queuedScans") }} ({{ pending.length }})</h3>
       <article v-for="item in pending" :key="item.id" class="py-2 break-all">
         <p>{{ item.scope.delivery }} · {{ items.find(p=>p.product_id===item.body.request.product_id)?.sku ?? item.body.request.product_id }} × {{ item.body.request.quantity }}</p>
-        <button class="action" :disabled="busy || !online || readbackRequired" @click="syncLocal([item])">{{ t("retryDraft") }}</button>
+        <button class="action" :disabled="busy || !online || readbackRequired || unverifiedRead" @click="syncLocal([item])">{{ t("retryDraft") }}</button>
         <button class="action" :disabled="busy" @click="syncLocal([item],true)">{{ t("cancel") }}</button>
       </article>
     </section>
