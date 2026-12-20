@@ -245,6 +245,14 @@ If SmartStock could not verify the confirmation, keep the original delivery open
 
 If the result remains unclear, give the authorized supervisor this delivery ID and the **Pending operation reference** from the notice. The pending operation reference identifies the attempt; it is not the **Receipt reference** and does not prove a stock movement exists. Keep the original delivery and let the supervisor reconcile it with the stock movements before anyone confirms again. When the receipt appears and the notice clears, review the next unposted line separately before choosing whether to confirm it.
 
+## Match a reported receipt as the receiving supervisor
+
+Use your own assigned supervisor account. Open the same company, warehouse and **Delivery ID** the employee reported. In Shared Receiving, open **Check a reported receipt**, paste the employee's **Pending operation reference**, and choose **Check reference**. This checks the selected delivery without posting stock.
+
+The **Receipt reference** identifies the recorded movement, not the employee's original operation. Check the listed SKU, shelf and quantity. If the check cannot match a receipt, hold the original line for reconciliation. If a later read no longer agrees with a checked result, SmartStock clears the receipt reference. Use **Check reference** with the same operation reference again. An unresolved result is not approval to confirm again, and an identical-looking line is not a substitute for the one reported.
+
+On the disposable practice site, use two draft lines with the same SKU, shelf and quantity. After the fixture withholds the first confirmation reply, have the worker give the original operation reference to a different assigned supervisor. Confirm that the supervisor finds the single recorded movement and leaves the other line unposted. Record redacted evidence and the candidate version separately from live pilot sign-off.
+
 ## Reopen a shared receiving line that changed during editing
 
 If the line changes while you are editing, SmartStock keeps your unsent values visible but blocks the save. Cancel the older edit and reopen the current line if it is still assigned to you. Compare with the physical receipt before re-entering any differences. If another employee now owns the line or it is already posted, do not recreate it as a replacement. See the [isolated newer-revision check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50592952750) for the verified fixture behavior.

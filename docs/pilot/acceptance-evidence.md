@@ -256,6 +256,12 @@ The frontend regression delays an older supplier-list response until a new draft
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50603750733) queued two receiving drafts offline, then synced them on reconnect. SmartStock kept confirmation closed when a read omitted one saved line and again when both line IDs appeared but one reference was different. **Retry** loaded both original drafts without confirming stock or resending them. All 360 native browser checks, 382 Frappe tests, 20 synthetic PDFs and the disposable restore passed. See [the reconnect procedure](runbook.md#check-queued-receiving-drafts-after-reconnecting).
 
+### Matching a reported operation in a separate supervisor session
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50605063766) used two lines with identical SKU, shelf and quantity. A separately signed-in supervisor matched the original operation reference to the one recorded receipt and found no verified receipt for the other line. The supervisor check made no writes, and the original actor's standalone lookup stayed restricted. All 361 native browser checks, 382 Frappe tests, 20 synthetic PDFs and the isolated restore passed. This verifies the synthetic handoff, not operator or Finance sign-off. See [the supervisor procedure](runbook.md#match-a-reported-receipt-as-the-receiving-supervisor).
+
+[The recheck exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50606660435) then showed the supervisor a newer list naming a different movement. The previously checked receipt reference disappeared. An explicit read recovered the original verified movement without a second confirmation. All 361 native browser checks, 382 Frappe tests, 20 synthetic PDFs and the isolated restore passed.
+
 ### Recovering a saved product draft
 
 [The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49982407169) interrupted the read of a saved product draft. **Reload saved draft** read the same company's workspace and restored the saved SKU without creating a product or writing a workspace preference during the retry. All 246 browser checks and the second-site restore passed. A separate local browser check with a mock API verified that newer form edits and a different saved draft are both preserved without a write. See [draft recovery in the runbook](runbook.md#recover-a-workspace-draft-after-a-failed-read).
