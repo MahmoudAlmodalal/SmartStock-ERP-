@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import frappe
 
-from smartstock.fixture_data import COMPANY_A, LOCATION_A1_A01, PRODUCT_A, SINGLE_RECEIVER, WAREHOUSE_A1
+from smartstock.fixture_data import COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A, SINGLE_RECEIVER, WAREHOUSE_A1
 from smartstock.putaway_movement import verified_putaway_movement
 from smartstock.putaway_register import DOCTYPE, FIELDS, operation_key, recover_registered_putaway
 from smartstock.putaway_route import PutAwayRoute
@@ -171,13 +171,19 @@ def operator_preview_snapshot():
     """Compare fixture native counts and exact transfer evidence before and after HTTP reads."""
     access, shelf, _ = _operator_preview_scope()
     scope = {"company": access.erpnext_company}
+    alternate = frappe.db.get_value("SmartStock Location", {"name": LOCATION_A1_B03, "warehouse": WAREHOUSE_A1,
+                                                            "location_code": "B-03", "active": 1}, "erpnext_warehouse")
+    if not alternate or alternate == shelf:
+        raise ValueError("Expected the fixture's separate B-03 shelf.")
     return {"registered_transfer": putaway_snapshot(),
             "stock_entries": frappe.db.count("Stock Entry", scope),
             "purchase_receipts": frappe.db.count("Purchase Receipt", scope),
             "purchase_invoices": frappe.db.count("Purchase Invoice", scope),
             "ledger_entries": frappe.db.count("Stock Ledger Entry", scope),
             "shelf_balance": str(frappe.db.get_value("Bin", {"item_code": access.product.erpnext_item,
-                                                           "warehouse": shelf}, "actual_qty") or 0)}
+                                                           "warehouse": shelf}, "actual_qty") or 0),
+            "alternate_shelf_balance": str(frappe.db.get_value("Bin", {"item_code": access.product.erpnext_item,
+                                                                     "warehouse": alternate}, "actual_qty") or 0)}
 
 
 

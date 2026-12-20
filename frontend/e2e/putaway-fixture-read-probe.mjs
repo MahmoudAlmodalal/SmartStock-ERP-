@@ -105,6 +105,25 @@ export async function probe() {
       assert.equal(preview.data.receiptRemaining, 2);
       assert.equal(preview.data.shelfAvailable, 2);
       assert.equal(preview.data.shelfCode, "A-01");
+      // One exact receipt keeps its own remaining quantity when a different
+      // allowed destination is requested. Each shelf has its own available stock.
+      const sameWarehouseShelf = "a0000000-0000-4000-8003-000000000002";
+      const alternate = await read("putaway_fixture_quantity_preview",
+        { ...scope, location_id: sameWarehouseShelf, source_key, review_key });
+      expectedStatus(alternate, 200, "alternate shelf in assigned warehouse");
+      assert.equal(alternate.data.locationId, sameWarehouseShelf);
+      assert.equal(alternate.data.receiptLineKey, source_key);
+      assert.equal(alternate.data.shelfCode, "B-03");
+      assert.equal(alternate.data.heldQuantity, 2);
+      assert.equal(alternate.data.receiptRemaining, 2);
+      assert.equal(alternate.data.shelfAvailable, 0);
+      // Keep the authorized warehouse in the request but supply a real shelf
+      // belonging to a different warehouse. No preview may survive the mismatch.
+      const crossedShelf = await read("putaway_fixture_quantity_preview",
+        { ...scope, location_id: "a0000000-0000-4000-8003-000000000003", source_key, review_key });
+      expectedStatus(crossedShelf, 409, "shelf outside selected warehouse");
+      assert.equal(crossedShelf.error, "putaway_route_unavailable");
+      assert(crossedShelf.data == null, "A refused preview must not return evidence.");
       const unassigned = await read(method, { ...scope, warehouse_id: "a0000000-0000-4000-8001-000000000002" });
       expectedStatus(unassigned, 403, "unassigned warehouse refusal");
       assert(unassigned.data == null, "A refused preview must not return evidence.");
