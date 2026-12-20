@@ -1300,6 +1300,141 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 2, before[3]))
         self.assertEqual((balance(hold), balance(quarantine), balance(shelf)), (1, 1, shelf_before + 1))
 
+    def test_unreadable_ssd_stays_physical_exception_not_posted_stock_or_supplier_shortage(self):
+        import re
+        from uuid import uuid4
+
+        from frappe.utils import nowdate
+
+        from smartstock.catalog import create_product
+        from smartstock.fixture_data import WAREHOUSE_A1
+        from smartstock.orders import _allocate, _shelves
+        from smartstock.receipts import RECEIPT, _tracking_fields, post_receipt
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Unreadable serial rehearsal requires a disposable site.")
+
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        self.assertEqual(company, "Fixture Company A")
+        currency = frappe.db.get_value("Company", company, "default_currency")
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        group = frappe.db.get_value("Warehouse", {"name": shelf, "company": company}, "parent_warehouse")
+        label = frappe.db.get_value("Warehouse", group, "warehouse_name")
+        nonce = uuid4().hex[:8]
+        frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+        product = create_product({"company_id": COMPANY_A, "sku": f"UNREADABLE-SSD-{nonce}",
+                                  "name": "Synthetic SSD with an unreadable label", "unit_code": "pcs",
+                                  "tracking": "serial", "approved_rate": "10.00"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", {"name": product, "company": COMPANY_A}, "item")
+        unit = frappe.db.get_value("Item", item, "stock_uom")
+        ordered, physical = 10, 8
+        scans = [f"SSD-{nonce}-{i:02d}" for i in range(1, 8)]
+        verified_before = tuple(scans)
+        reference = str(uuid4())
+
+        def separate_counts(posted):
+            # These are physical rehearsal observations, not native posted
+            # stock or a persisted SmartStock supervisor exception.
+            return (ordered - posted, physical - posted, ordered - physical)
+
+        def cards():
+            return frappe.get_all("Serial No", {"item_code": item, "company": company},
+                                  ["name", "warehouse", "status"])
+
+        def documents():
+            return tuple(frappe.db.count(dt, {"company": company})
+                         for dt in ("Purchase Receipt", "Purchase Invoice", "Stock Entry"))
+
+        before = documents()
+        with acting_as(SINGLE_RECEIVER):
+            request = {"company_id": COMPANY_A, "warehouse_id": WAREHOUSE_A1, "location_id": LOCATION_A1_A01,
+                       "product_id": product, "operation_ref": reference, "quantity": str(physical),
+                       "expected_unit_code": "pcs", "serial_numbers": scans}
+            with self.assertRaises(AccessError) as invalid:
+                post_receipt(request)
+            self.assertEqual(invalid.exception.code, "validation_error")
+            self.assertEqual(invalid.exception.fields, {"serial_numbers": "invalid"})
+        self.assertEqual(tuple(scans), verified_before)
+        self.assertEqual(cards(), [])
+        self.assertFalse(frappe.db.exists(RECEIPT, {"operation_ref": reference}))
+        self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"company": company, "item_code": item}))
+        self.assertEqual(documents(), before)
+
+        with _as_erpnext():
+            hold = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"{label} SSD Receiving Bench",
+                                   "parent_warehouse": group, "is_group": 0, "company": company
+                                   }).insert(ignore_permissions=True).name
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"Synthetic SSD vendor {nonce}",
+                                       "supplier_type": "Company",
+                                       "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True).name
+            day = nowdate()
+            po = frappe.get_doc({
+                "doctype": "Purchase Order", "company": company, "supplier": supplier, "currency": currency,
+                "conversion_rate": 1, "schedule_date": day, "items": [
+                    {"item_code": item, "qty": ordered, "rate": 10, "warehouse": hold,
+                     "schedule_date": day, "uom": unit, "stock_uom": unit, "conversion_factor": 1},
+                ],
+            })
+            po.flags.ignore_permissions = True
+            po.insert()
+            po.submit()
+
+        def posted_quantity():
+            return frappe.db.get_value("Purchase Order Item", {"name": po.items[0].name, "parent": po.name},
+                                       "received_qty")
+
+        def native_receipt(identified):
+            # Test-only fixture action, not a new tracked purchase receipt API
+            # or a workflow that grants permission to clear an exception.
+            tracking = _tracking_fields(item, {"quantity": str(len(identified)), "serial_numbers": identified})
+            with _as_erpnext():
+                pr = frappe.get_doc({
+                    "doctype": "Purchase Receipt", "company": company, "supplier": supplier,
+                    "currency": currency, "conversion_rate": 1, "items": [
+                        {"item_code": item, "qty": len(identified), "received_qty": len(identified), "rate": 10,
+                         "warehouse": hold, "uom": unit, "stock_uom": unit, "conversion_factor": 1,
+                         "purchase_order": po.name, "purchase_order_item": po.items[0].name, **tracking},
+                    ],
+                })
+                pr.flags.ignore_permissions = True
+                pr.insert()
+                pr.submit()
+            return pr.name, pr.items[0].name
+
+        first = native_receipt(scans)
+        self.assertEqual(posted_quantity(), 7)
+        self.assertEqual(separate_counts(posted_quantity()), (3, 1, 2))
+        self.assertCountEqual([(card.name, card.warehouse, card.status) for card in cards()],
+                              [(serial, hold, "Active") for serial in scans])
+        self.assertEqual(documents(), (before[0] + 1, before[1], before[2]))
+        with self.assertRaises(AccessError) as duplicate:
+            native_receipt([scans[0]])
+        self.assertEqual(duplicate.exception.fields, {"serial_numbers": "already_registered"})
+        self.assertEqual(posted_quantity(), 7)
+        self.assertEqual(documents(), (before[0] + 1, before[1], before[2]))
+
+        # The supervisor has now established the actual eighth identity
+        # in the exercise. The original seven stay on their original receipt.
+        verified_eighth = f"SSD-{nonce}-08"
+        second = native_receipt([verified_eighth])
+        self.assertNotEqual(first[0], second[0])
+        self.assertEqual(posted_quantity(), 8)
+        self.assertEqual(separate_counts(posted_quantity()), (2, 0, 2))
+        self.assertEqual(documents(), (before[0] + 2, before[1], before[2]))
+        ledger = frappe.get_all("Stock Ledger Entry", {"company": company, "item_code": item, "is_cancelled": 0},
+                                ["voucher_type", "voucher_no", "voucher_detail_no", "warehouse", "actual_qty"])
+        self.assertCountEqual([(row.voucher_type, row.voucher_no, row.voucher_detail_no, row.warehouse, row.actual_qty)
+                               for row in ledger],
+                              [("Purchase Receipt", *first, hold, 7), ("Purchase Receipt", *second, hold, 1)])
+        self.assertCountEqual([(card.name, card.warehouse, card.status) for card in cards()],
+                              [(serial, hold, "Active") for serial in (*scans, verified_eighth)])
+        shelves = _shelves(COMPANY_A)
+        self.assertIn(shelf, shelves)
+        self.assertNotIn(hold, shelves)
+        self.assertEqual(_allocate(item, 8, shelves, {}), ([], 8))
+
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
         import re
         from uuid import uuid4
