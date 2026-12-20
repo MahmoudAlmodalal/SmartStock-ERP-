@@ -267,3 +267,51 @@ class TestPutAwayPreview(unittest.TestCase):
             self.resolve()
         self.assertEqual(blocked.exception.code, "permission_denied")
         preview.resolve_putaway_route.assert_not_called()
+
+
+class TestTrackedReceivingFixtureCounts(unittest.TestCase):
+    def setUp(self):
+        self.company = Row(company_id=COMPANY, erpnext_company="Fixture Company A")
+        self.source = {"hold": "private-hold", "order": "private-order", "line": "private-line",
+                       "product": "private-product", "supplier": "private-supplier",
+                       "physically_seen": 8, "verified": ["PRIVATE-SERIAL"]}
+        self.reviews = {KEY: self.source}
+        conf = {preview.TRACKED_COUNT_PROFILE: {COMPANY: {"warehouse-a": self.reviews}}}
+        self.enterContext(patch.object(preview.frappe, "in_test", True, create=True))
+        self.enterContext(patch.object(preview.frappe, "local", Row(site="fixture-ci-a.smartstock.localhost"), create=True))
+        self.enterContext(patch.object(preview.frappe, "conf", conf, create=True))
+        self.access = self.enterContext(patch.object(preview, "receiving_warehouse_scope",
+                                                     return_value=(self.company, "warehouse-a", Row(active=1))))
+        from smartstock.receipt_rules import SerialReceivingCounts
+
+        self.read = self.enterContext(patch.object(preview, "review_native_tracked_purchase_line",
+                                                   return_value=SerialReceivingCounts(3, 2, 1, 0)))
+
+    def test_exact_server_observation_only_returns_counts(self):
+        result = preview.tracked_receiving_fixture_counts(COMPANY, "warehouse-a", review_key=KEY)
+        self.assertEqual(result, {"remaining_on_order": 3, "physically_missing": 2,
+                                  "unidentified_on_hold": 1, "identified_unposted": 0})
+        self.access.assert_called_once_with(COMPANY, "warehouse-a")
+        scope, supplier, seen = self.read.call_args.args
+        self.assertEqual((scope.purchase_order, scope.line, supplier), ("private-order", "private-line", "private-supplier"))
+        self.assertEqual(seen, preview.TrackedDeliveryObservation(scope, 8, ("PRIVATE-SERIAL",)))
+
+    def test_unknown_key_or_other_warehouse_never_reads_native_records(self):
+        with self.assertRaises(AccessError) as unknown:
+            preview.tracked_receiving_fixture_counts(COMPANY, "warehouse-a", review_key=REVIEW)
+        self.assertEqual(unknown.exception.code, "putaway_preview_unavailable")
+        self.access.return_value = self.company, "warehouse-b", Row(active=1)
+        with self.assertRaises(AccessError):
+            preview.tracked_receiving_fixture_counts(COMPANY, "warehouse-b", review_key=KEY)
+        self.read.assert_not_called()
+
+    def test_non_fixture_and_unassigned_actor_never_read_counts(self):
+        with patch.object(preview.frappe, "in_test", False):
+            with self.assertRaises(AccessError):
+                preview.tracked_receiving_fixture_counts(COMPANY, "warehouse-a", review_key=KEY)
+            self.access.assert_not_called()
+        self.access.side_effect = AccessError("permission_denied", 403, "Not assigned")
+        with self.assertRaises(AccessError) as denied:
+            preview.tracked_receiving_fixture_counts(COMPANY, "warehouse-a", review_key=KEY)
+        self.assertEqual(denied.exception.code, "permission_denied")
+        self.read.assert_not_called()

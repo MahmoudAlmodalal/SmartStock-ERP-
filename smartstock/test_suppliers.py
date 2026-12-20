@@ -1309,6 +1309,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.catalog import create_product
         from smartstock.fixture_data import WAREHOUSE_A1, WAREHOUSE_A2
         from smartstock.orders import _allocate, _shelves
+        from smartstock.putaway_preview import TRACKED_COUNT_PROFILE, tracked_receiving_fixture_counts
         from smartstock.receipt_rules import SerialReceivingCounts, review_serial_receiving_counts
         from smartstock.receipts import RECEIPT, _tracking_fields, post_receipt
         from smartstock.restore_fixture import FIXTURE_SITE
@@ -1418,6 +1419,15 @@ class TestSupplierInvoice(IntegrationTestCase):
         first = native_receipt(scans)
         self.assertEqual(posted_quantity(), 7)
         self.assertEqual(review(verified_before), SerialReceivingCounts(3, 2, 1, 0))
+        first_key = str(uuid4())
+        first_review = {COMPANY_A: {WAREHOUSE_A1: {first_key: {
+            "hold": hold, "order": po.name, "line": po.items[0].name, "product": product,
+            "supplier": supplier, "physically_seen": physical, "verified": list(verified_before),
+        }}}}
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, {TRACKED_COUNT_PROFILE: first_review}):
+            self.assertEqual(tracked_receiving_fixture_counts(COMPANY_A, WAREHOUSE_A1, review_key=first_key),
+                             {"remaining_on_order": 3, "physically_missing": 2,
+                              "unidentified_on_hold": 1, "identified_unposted": 0})
         self.assertCountEqual([(card.name, card.warehouse, card.status) for card in cards()],
                               [(serial, hold, "Active") for serial in scans])
         self.assertEqual(documents(), (before[0] + 1, before[1], before[2]))
@@ -1510,7 +1520,22 @@ class TestSupplierInvoice(IntegrationTestCase):
                 frappe.db.rollback(save_point="tracked_receiving_assignment")
             self.assertEqual(review_assigned_tracked_purchase_line(scope, supplier, observation),
                              SerialReceivingCounts(2, 2, 0, 0))
-        with acting_as(VIEWER):
+        review_key = str(uuid4())
+        reviews = {COMPANY_A: {WAREHOUSE_A1: {review_key: {
+            "hold": hold, "order": po.name, "line": po.items[0].name, "product": product,
+            "supplier": supplier, "physically_seen": physical, "verified": list(verified_after),
+        }}}}
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, {TRACKED_COUNT_PROFILE: reviews}):
+            self.assertEqual(tracked_receiving_fixture_counts(COMPANY_A, WAREHOUSE_A1, review_key=review_key),
+                             {"remaining_on_order": 2, "physically_missing": 2,
+                              "unidentified_on_hold": 0, "identified_unposted": 0})
+            with self.assertRaises(AccessError) as unknown:
+                tracked_receiving_fixture_counts(COMPANY_A, WAREHOUSE_A1, review_key=str(uuid4()))
+            self.assertEqual(unknown.exception.code, "putaway_preview_unavailable")
+        with acting_as(VIEWER), patch.dict(frappe.conf, {TRACKED_COUNT_PROFILE: reviews}):
+            with self.assertRaises(AccessError) as refused_counts:
+                tracked_receiving_fixture_counts(COMPANY_A, WAREHOUSE_A1, review_key=review_key)
+            self.assertEqual(refused_counts.exception.code, "permission_denied")
             with self.assertRaises(AccessError) as view_denied:
                 review_assigned_tracked_purchase_line(scope, supplier, observation)
             self.assertEqual(view_denied.exception.code, "permission_denied")

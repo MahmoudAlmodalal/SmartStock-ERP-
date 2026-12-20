@@ -5,6 +5,7 @@ The native test entry and explicitly enabled disposable HTTP entry are
 separately guarded. Neither authorizes or creates a transfer.
 """
 
+from dataclasses import asdict
 from decimal import Decimal, InvalidOperation
 import re
 
@@ -14,10 +15,16 @@ from smartstock.access import AccessError, public_uuid
 from smartstock.fixture_data import COMPANY_A
 from smartstock.putaway_register import DOCTYPE, recover_registered_putaway
 from smartstock.putaway_route import resolve_putaway_route
-from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, verified_native_receipt_lines
+from smartstock.receiving import receiving_warehouse_scope
+from smartstock.supplier_purchase_receipt_evidence import (
+    ExpectedReceiptLine, TrackedDeliveryObservation, TrackedPurchaseOrderLine, review_native_tracked_purchase_line,
+    verified_native_receipt_lines,
+)
+from smartstock.tracked_putaway_match import IdentityReviewRequired
 
 
 SOURCE_PROFILE = "smartstock_putaway_preview_sources"
+TRACKED_COUNT_PROFILE = "smartstock_tracked_receiving_fixture_counts"
 READ_API_FLAG = "smartstock_putaway_fixture_read_api"
 MAX_SAFE_UNITS = 9_007_199_254_740_991
 MAX_FIXTURE_SOURCES = 32
@@ -209,3 +216,34 @@ def _read_preview(company_id, warehouse_id, product_id, location_id, *, source_k
             "reviewKey": review_key, "heldQuantity": held, "receiptRemaining": received - moved,
             "shelfAvailable": shelf - shelf_reservations, "sku": access.product.sku, "shelfCode": code,
             "warehouseName": warehouse_name}
+
+
+def tracked_receiving_fixture_counts(company_id, warehouse_id, *, review_key):
+    """Return only counts from a server-owned observation on a disposable Frappe test.
+
+    The caller chooses an opaque key, not a native order, hold or serial. This
+    function has no HTTP route and cannot open or resolve a supervisor exception.
+    """
+    _fixture_only()
+    company, warehouse_id, warehouse = receiving_warehouse_scope(company_id, warehouse_id)
+    if not warehouse.active or company.company_id != COMPANY_A or company.erpnext_company != "Fixture Company A":
+        raise _unavailable()
+    key = public_uuid(review_key, "review_key")
+    profile = frappe.conf.get(TRACKED_COUNT_PROFILE)
+    company_profile = profile.get(company.company_id) if isinstance(profile, dict) else None
+    reviews = company_profile.get(warehouse_id) if isinstance(company_profile, dict) else None
+    configured = reviews.get(key) if isinstance(reviews, dict) and len(reviews) <= MAX_FIXTURE_SOURCES else None
+    fields = ("hold", "order", "line", "product", "supplier")
+    if (not isinstance(configured, dict) or not isinstance(configured.get("verified"), list)
+        or not all(isinstance(configured.get(field), str) and configured[field] for field in fields)):
+        raise _unavailable()
+    scope = TrackedPurchaseOrderLine(company.company_id, warehouse_id, configured["hold"], configured["order"],
+                                     configured["line"], configured["product"])
+    try:
+        counts = review_native_tracked_purchase_line(
+            scope, configured["supplier"],
+            TrackedDeliveryObservation(scope, configured.get("physically_seen"), tuple(configured["verified"])),
+        )
+    except (IdentityReviewRequired, AccessError):
+        raise _unavailable() from None
+    return asdict(counts)
