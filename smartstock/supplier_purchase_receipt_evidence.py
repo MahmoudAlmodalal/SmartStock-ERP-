@@ -163,10 +163,15 @@ def _native_serial_scope(scope):
 
 def _native_serial_tracking(item):
     tracking = frappe.db.get_value("Item", {"name": item, "is_stock_item": 1},
-                                  ["has_serial_no", "has_batch_no"], as_dict=True)
-    if not tracking or tracking.has_serial_no != 1 or tracking.has_batch_no not in (0, 1):
+                                  ["has_serial_no", "has_batch_no", "stock_uom"], as_dict=True)
+    if (not tracking or tracking.has_serial_no != 1 or tracking.has_batch_no not in (0, 1)
+        or not tracking.stock_uom):
         raise IdentityReviewRequired()
     return tracking
+
+
+def _uses_exact_native_stock_unit(line, tracking):
+    return (line and line.conversion_factor == 1 and line.uom == line.stock_uom == tracking.stock_uom)
 
 
 def read_original_native_receipt_serials(scope: ReceiptLine, native_supplier: str) -> ReceiptIdentityEvidence:
@@ -188,10 +193,11 @@ def read_original_native_receipt_serials(scope: ReceiptLine, native_supplier: st
     line = frappe.db.get_value(
         "Purchase Receipt Item", {"name": scope.line, "parent": scope.receipt, "parenttype": "Purchase Receipt",
                                   "parentfield": "items", "item_code": item, "warehouse": hold, "docstatus": 1},
-        ["qty", "received_qty", "stock_qty", "rejected_qty", "conversion_factor", "serial_and_batch_bundle"],
+        ["qty", "received_qty", "stock_qty", "rejected_qty", "conversion_factor", "serial_and_batch_bundle",
+         "uom", "stock_uom"],
         as_dict=True,
     )
-    if not line or not line.serial_and_batch_bundle or line.conversion_factor != 1 or line.rejected_qty != 0:
+    if not _uses_exact_native_stock_unit(line, tracking) or not line.serial_and_batch_bundle or line.rejected_qty != 0:
         raise IdentityReviewRequired()
     try:
         qty = Decimal(str(line.stock_qty))
@@ -263,8 +269,9 @@ class TrackedPurchaseOrderLine:
 def read_posted_native_order_serials(scope: TrackedPurchaseOrderLine, native_supplier: str) -> tuple[int, tuple[str, ...]]:
     """Read posted serials of one already-authorized PO child, not every card of its SKU.
 
-    This first rehearsal accepts whole, non-returned receipts into the original
-    incoming location. It fails closed on unsupported or conflicting evidence.
+    This rehearsal accepts whole, non-returned receipts in the exact native
+    stock unit at the original incoming location. A packaging alias is not a
+    supported unit just because its numeric conversion factor is one.
     """
     if type(scope) is not TrackedPurchaseOrderLine or not all(
         isinstance(value, str) and value.strip() == value and 0 < len(value) <= 140
@@ -275,13 +282,13 @@ def read_posted_native_order_serials(scope: TrackedPurchaseOrderLine, native_sup
     if not frappe.db.exists("Purchase Order", {"name": scope.purchase_order, "supplier": native_supplier,
                                                "company": company, "docstatus": 1}):
         raise IdentityReviewRequired()
-    _native_serial_tracking(item)
+    tracking = _native_serial_tracking(item)
     order_line = frappe.db.get_value(
         "Purchase Order Item", {"name": scope.line, "parent": scope.purchase_order, "parenttype": "Purchase Order",
                                 "parentfield": "items", "item_code": item, "warehouse": hold, "docstatus": 1},
-        ["qty", "received_qty", "conversion_factor"], as_dict=True,
+        ["qty", "received_qty", "conversion_factor", "uom", "stock_uom"], as_dict=True,
     )
-    if not order_line or order_line.conversion_factor != 1:
+    if not _uses_exact_native_stock_unit(order_line, tracking):
         raise IdentityReviewRequired()
     try:
         ordered, received = Decimal(str(order_line.qty)), Decimal(str(order_line.received_qty))

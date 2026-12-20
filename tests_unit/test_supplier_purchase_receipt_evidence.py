@@ -145,9 +145,9 @@ class TestOriginalNativeTrackedReceipt(unittest.TestCase):
         TestTrackedHeldSerialCardRead.setUp(self)
         lookup = self.db.get_value.side_effect
         self.line = Row(qty=1, received_qty=1, stock_qty=1, rejected_qty=0, conversion_factor=1,
-                        serial_and_batch_bundle="correct-bundle")
+                        serial_and_batch_bundle="correct-bundle", uom="Nos", stock_uom="Nos")
         self.db.get_value.side_effect = lambda kind, *a, **kw: {
-            "Item": lambda: Row(has_serial_no=1, has_batch_no=1),
+            "Item": lambda: Row(has_serial_no=1, has_batch_no=1, stock_uom="Nos"),
             "Purchase Receipt Item": lambda: self.line,
         }.get(kind, lambda: lookup(kind, *a, **kw))()
         self.reciprocal = True
@@ -177,7 +177,7 @@ class TestOriginalNativeTrackedReceipt(unittest.TestCase):
 
     def test_unaccepted_or_ambiguous_receipt_item_does_not_supply_proof(self):
         for field, value in (("conversion_factor", 2), ("rejected_qty", 1), ("stock_qty", "NaN"),
-                             ("qty", 2), ("serial_and_batch_bundle", None)):
+                             ("qty", 2), ("serial_and_batch_bundle", None), ("uom", "Carton"), ("stock_uom", "Pack")):
             with self.subTest(field=field):
                 with patch.object(self.line, field, value), self.assertRaises(evidence.IdentityReviewRequired):
                     evidence.read_original_native_receipt_serials(self.scope, "vendor")
@@ -201,8 +201,8 @@ class TestPostedOrderSerialEvidence(unittest.TestCase):
         self.scope = evidence.TrackedPurchaseOrderLine("company", "warehouse", "bench", "PO-01", "PO-ITEM", "product")
         self.db = Mock()
         self.db.exists.return_value = True
-        self.order = Row(qty=10, received_qty=2, conversion_factor=1)
-        self.tracking = Row(has_serial_no=1, has_batch_no=0)
+        self.order = Row(qty=10, received_qty=2, conversion_factor=1, uom="Nos", stock_uom="Nos")
+        self.tracking = Row(has_serial_no=1, has_batch_no=0, stock_uom="Nos")
         self.db.get_value.side_effect = lambda kind, *_a, **_kw: {
             "Item": self.tracking,
             "Purchase Order Item": self.order,
@@ -234,11 +234,11 @@ class TestPostedOrderSerialEvidence(unittest.TestCase):
             evidence.read_posted_native_order_serials(self.scope, "vendor")
 
     def test_unsupported_child_fails_before_looking_up_any_serials(self):
-        self.order.conversion_factor = 2
-        with self.assertRaises(evidence.IdentityReviewRequired):
-            evidence.read_posted_native_order_serials(self.scope, "vendor")
+        for field, value in (("conversion_factor", 20), ("uom", "Carton"), ("stock_uom", "Pack")):
+            with self.subTest(field=field), patch.object(self.order, field, value):
+                with self.assertRaises(evidence.IdentityReviewRequired):
+                    evidence.read_posted_native_order_serials(self.scope, "vendor")
         self.cards.assert_not_called()
-
 
     def test_an_empty_order_line_still_requires_actual_serial_tracking(self):
         self.order.received_qty = 0
