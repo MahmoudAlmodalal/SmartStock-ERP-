@@ -699,7 +699,8 @@ async function postReturnReceipt(attempt: ReturnAttempt, retry: boolean) {
       throw new ApiError("server", 502, "Missing acknowledgement for the selected return.");
     }
   } catch (failure) {
-    if (failure instanceof ApiError && failure.uncertain) return;
+    // A temporary HTTP server error can arrive after the quarantine receipt committed.
+    if (failure instanceof ApiError && (failure.uncertain || failure.status >= 500)) return;
     if (!retry && failure instanceof ApiError && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
       returnSettled.value = true;
       clearReturnAttempt(attempt);

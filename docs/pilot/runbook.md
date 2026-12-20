@@ -131,7 +131,7 @@ The [isolated ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-E
 
 ## Recover an unconfirmed customer return receipt
 
-Use the same signed-in company and browser tab. If the receipt response is lost, keep the tab open and choose **Retry this return receipt**, even after refreshing the page. Do not start another return or change the serials, lots or quantities. The retry keeps the original reference and selection. Record the exact quarantine voucher shown under **Return received into quarantine** and compare it with the shipment's return history.
+Use the same signed-in company and browser tab. If the receipt response is lost or you see a temporary server error, keep the tab open and choose **Retry this return receipt**, even after refreshing the page. Do not start another return or change the serials, lots or quantities. The retry keeps the original reference and selection. Record the exact quarantine voucher shown under **Return received into quarantine** and compare it with the shipment's return history.
 
 In rehearsal, interrupt the receipt response on a disposable site, reload the tab, and check that inspection remains unavailable until the receipt is recovered. After retry, verify one quarantine receipt, the original tracked identifiers where applicable, and no restock, scrap or credit at this step. Receiving into quarantine does not approve an inspection. The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49810034789) recovered the original quarantine voucher after reload without posting another receipt. If the receipt remains unconfirmed or the tab is gone, have the lead reconcile the original shipment's return history before another receipt is attempted.
 
