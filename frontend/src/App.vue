@@ -486,7 +486,7 @@ async function readStockBalances(id: string, search: string, requestedPage: numb
 
 function retryStockRead() {
   if (view.value === "stock") refreshVisibleStock();
-  else if (view.value === "receiving") void refresh();
+  else if (view.value === "receiving" && !stockUpdating.value) void refresh();
 }
 
 function refreshVisibleStock() {
@@ -599,12 +599,14 @@ async function refresh() {
   const id = companyId.value;
   const request = ++refreshId;
   const token = generation;
-  const stockView = view.value === "stock";
-  const dashboardRead = view.value === "home";
+  const readView = view.value;
+  const stockView = readView === "stock";
+  const balanceView = stockView || readView === "receiving";
+  const dashboardRead = readView === "home";
   const current = () => token === generation && id === companyId.value && request === refreshId &&
-    (!stockView || view.value === "stock");
+    (!balanceView || view.value === readView);
   stockFailed.value = false;
-  if (stockView) stockUpdating.value = true;
+  if (balanceView) stockUpdating.value = true;
   if (dashboardRead) void refreshDashboardMovements();
   const requestedPage = stockView ? stockPage.value : 1;
   const stockBalances = stockView
@@ -622,14 +624,12 @@ async function refresh() {
   });
   if (!current()) return;
   stockLookupsReady = !stockFailed.value;
-  if (stockView) {
-    stockUpdating.value = false;
-    if (!stockFailed.value && stockPage.value !== b.page) setStockSearchPage(b.page);
-  }
+  if (stockView && !stockFailed.value && stockPage.value !== b.page) setStockSearchPage(b.page);
   products.value = p.products;
   locations.value = l.locations;
   balanceTotal.value = b.total;
   balances.value = b.balances;
+  if (balanceView) stockUpdating.value = false;
   if(view.value==="stock"){
     const position=returnPositions.get(location.hash);
     if(position?.focus) nextTick(()=>{
@@ -1274,11 +1274,11 @@ const movementColumns=computed(()=>[
           <button v-if="view === 'stock'" type="button" class="mb-2 ms-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="stock-refresh"
             :disabled="stockUpdating || expired || offline" @click="refreshVisibleStock">{{ t("stockRefresh") }}</button>
           <label v-if="view === 'stock'" class="stock-filter"><Search :size="18"/><input type="search" v-model="filter" @input="searchStock()" @keydown.enter.prevent="submitStockSearch" data-test="stock-filter" :aria-label="t('stockQuery')" :placeholder="t('stockQuery')" /></label>
-          <p v-if="view === 'stock' && stockUpdating" role="status" class="subtle" data-test="stock-updating">{{ t("loading") }}</p>
+          <p v-if="stockUpdating" role="status" class="subtle" data-test="stock-updating">{{ t("loading") }}</p>
           <Pager v-if="view === 'stock' && !stockUpdating && !stockFailed" :total="balanceTotal" :page="stockPage" @change="searchStock" />
-          <p v-if="!stockFailed && balances.length < balanceTotal && (view !== 'stock' || !stockUpdating)" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
-          <p v-if="!stockFailed && (view !== 'stock' || !stockUpdating) && !balances.length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
-          <div v-for="b in (stockFailed || (view === 'stock' && stockUpdating) ? [] : balances)" :key="b.product_id" class="mb-3" data-test="balance">
+          <p v-if="!stockFailed && !stockUpdating && balances.length < balanceTotal" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
+          <p v-if="!stockFailed && !stockUpdating && !balances.length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
+          <div v-for="b in (stockFailed || stockUpdating ? [] : balances)" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="balance-line"><span class="code">{{ b.sku }}</span><span>{{ t("statAvailable") }} <strong class="num">{{ fmt(b.available_quantity) }}</strong></span>
               <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</span>
               <button v-if="view === 'stock'" type="button" class="action" :disabled="expired || offline"

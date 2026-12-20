@@ -474,7 +474,28 @@ async function receive(page, shelfSearch, shelfText, qty) {
   }
   await page.fill('[data-test="warehouse-search"]', "");
   await page.waitForFunction(() => document.querySelectorAll('[data-test="warehouse-shelf"]').length === 2);
-  await page.click('[data-test="nav-receiving"]');
+  // The previous Stock scope was a filtered search. Receiving must wait for its own unfiltered GET.
+  const receivingBalances = url => url.pathname.endsWith(".list_balances") &&
+    !url.searchParams.has("search") && url.searchParams.get("page") === "1";
+  let releaseReceiving;
+  const allowReceiving = new Promise(resolve => { releaseReceiving = resolve; });
+  const holdReceiving = async route => { await allowReceiving; await route.continue(); };
+  await page.route(receivingBalances, holdReceiving, { times: 1 });
+  try {
+    const starting = page.waitForRequest(request => receivingBalances(new URL(request.url())));
+    await page.click('[data-test="nav-receiving"]');
+    assert.equal((await starting).method(), "GET");
+    const loading = page.locator('[data-test="stock-updating"]');
+    await loading.waitFor();
+    const hidden = await page.locator('[data-test="balance"]').count() === 0;
+    releaseReceiving();
+    await page.locator('[data-test="balance"]').first().waitFor();
+    check("Receiving waits for its own stock balances instead of showing the previous Stock search",
+      hidden && await loading.count() === 0 && (await page.locator('[data-test="total"]').first().innerText()) === "15");
+  } finally {
+    releaseReceiving();
+    await page.unroute(receivingBalances, holdReceiving);
+  }
   // Single warehouse user is offered only its own A-01.
   await page.fill('[data-test="shelf-search"]', "A-01");
   check("single-warehouse user sees one A-01", (await page.getByRole("radio").count()) === 1);

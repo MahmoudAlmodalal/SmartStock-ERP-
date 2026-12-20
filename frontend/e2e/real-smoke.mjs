@@ -1044,7 +1044,49 @@ await shot("real-warehouse");
     await page.unroute(exactSearch, modelStaleCount);
   }
 }
-await page.click('[data-test="nav-receiving"]');
+// Receiving must not present the saved results of a filtered Stock read.
+{
+  await page.click('[data-test="nav-stock"]');
+  const search = page.locator('[data-test="stock-filter"]');
+  const stockReply = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === BASE && url.pathname.endsWith(".list_balances") && response.ok() &&
+      url.searchParams.get("company_id") === receiptScope.company_id && url.searchParams.get("search") === "RAM-001";
+  });
+  await search.fill("RAM-001");
+  await search.press("Enter");
+  await stockReply;
+  await page.locator('[data-test="balance"]').filter({ hasText: "RAM-001" }).first().waitFor();
+  const receivingRead = url => url.origin === BASE && url.pathname.endsWith(".list_balances") &&
+    url.searchParams.get("company_id") === receiptScope.company_id && url.searchParams.get("page") === "1" &&
+    !url.searchParams.has("search");
+  let releaseRead;
+  const readGate = new Promise(resolve => { releaseRead = resolve; });
+  const heldRead = async route => { await readGate; await route.continue(); };
+  await page.route(receivingRead, heldRead, { times: 1 });
+  try {
+    const requested = page.waitForRequest(request => receivingRead(new URL(request.url())));
+    await page.click('[data-test="nav-receiving"]');
+    assert.equal((await requested).method(), "GET");
+    const loading = page.locator('[data-test="stock-updating"]');
+    await loading.waitFor();
+    assert.equal(await page.locator('[data-test="balance"]').count(), 0);
+    const fresh = page.waitForResponse(response => receivingRead(new URL(response.url())) && response.ok());
+    releaseRead();
+    const { message } = await (await fresh).json();
+    const expected = message.balances.find(row => row.product_id === receiptScope.product_id);
+    assert.ok(expected);
+    const total = page.locator('[data-test="balance"]').filter({ hasText: expected.sku })
+      .locator('[data-test="total"]').first();
+    await total.waitFor();
+    check("real: Receiving shows balances only from its fresh unfiltered stock read",
+      Number((await total.innerText()).replace(/,/g, "")) === Number(expected.total_quantity) &&
+      await loading.count() === 0);
+  } finally {
+    releaseRead();
+    await page.unroute(receivingRead, heldRead);
+  }
+}
 
 async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); }
 
