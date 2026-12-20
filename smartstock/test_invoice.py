@@ -799,9 +799,23 @@ class TestInvoice(IntegrationTestCase):
             def snapshot(chosen=order):
                 return _order_profitability_rehearsal_snapshot(COMPANY_A, chosen)
 
+            from smartstock.access import get_context
+            from smartstock.operations_report import _profitability_rehearsal_order_id
+
+            self.assertNotIn("profitability_rehearsal_order_id", get_context(COMPANY_A))
             with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True},
                                          ORDER_PROFITABILITY_REHEARSAL_PROFILE: {COMPANY_A: config}}):
                 from smartstock.api.v1 import order_profitability_rehearsal
+
+                self.assertEqual(get_context(COMPANY_A)["profitability_rehearsal_order_id"], order)
+                self.assertIsNone(_profitability_rehearsal_order_id(COMPANY_B, frappe.local.site))
+                self.assertNotIn("profitability_rehearsal_order_id", get_context(None))
+                with acting_as(VIEWER):
+                    self.assertNotIn("profitability_rehearsal_order_id", get_context(COMPANY_A))
+                with patch.dict(config, {"return_id": "not-a-public-reference"}):
+                    self.assertNotIn("profitability_rehearsal_order_id", get_context(COMPANY_A))
+                with patch.object(frappe.local, "site", "production.smartstock.localhost"):
+                    self.assertNotIn("profitability_rehearsal_order_id", get_context(COMPANY_A))
 
                 read = snapshot()
                 self.assertEqual(order_profitability_rehearsal(COMPANY_A, order), read)
@@ -826,6 +840,7 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), counts)
         print("PASS read-only profitability snapshot exposes no native voucher or account identifiers", flush=True)
         print("PASS authenticated profitability rehearsal route returns exactly the scoped read-only projection", flush=True)
+        print("PASS only authorized disposable company context advertises the approved profitability order", flush=True)
         print("PASS verified same-order contribution is 6 at 15 percent; missing carrier-credit GL withholds contribution", flush=True)
         print("PASS buyer scope matches explicitly mapped retained freight without reading money", flush=True)
         print("PASS posted buyer revenue includes 20 retained freight and excludes 4 tax; misclassified freight withholds totals", flush=True)

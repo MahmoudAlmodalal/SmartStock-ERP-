@@ -267,6 +267,7 @@ export interface Capabilities { company_id: string; capabilities: string[] }
 export interface Context {
   receivables_rehearsal?: true;
   payables_cutoff_rehearsal?: true;
+  profitability_rehearsal_order_id?: string;
   user: { login: string; name: string };
   companies: { company_id: string; name: string; role: string }[];
   company_id?: string;

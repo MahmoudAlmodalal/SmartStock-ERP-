@@ -345,14 +345,17 @@ def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of, *, include
 ORDER_COST_SCOPE_REHEARSAL_PROFILE = "smartstock_order_cost_scope_rehearsal"
 
 
+def _order_cost_rehearsal_enabled(company_id, site):
+    profile = frappe.conf.get(ORDER_COST_SCOPE_REHEARSAL_PROFILE)
+    return (isinstance(site, str) and re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", site) is not None
+            and isinstance(profile, dict) and profile.get(company_id) is True)
+
+
 def _order_cost_rehearsal_access(company_id):
     access = require_company_access(public_uuid(company_id, "company_id"))
     if "manage_invoices" not in access.capabilities:
         raise AccessError("permission_denied", 403, "Invoice access is required to review order cost.")
-    site = getattr(frappe.local, "site", None)
-    profile = frappe.conf.get(ORDER_COST_SCOPE_REHEARSAL_PROFILE)
-    if (not isinstance(site, str) or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", site)
-            or not isinstance(profile, dict) or profile.get(access.company_id) is not True):
+    if not _order_cost_rehearsal_enabled(access.company_id, getattr(frappe.local, "site", None)):
         raise AccessError("order_cost_rehearsal_unavailable", 404, "The order cost rehearsal is unavailable.")
     return access
 
@@ -1408,6 +1411,33 @@ def _split_order_contribution(company_id, order_id, return_id, *, approved_carri
 
 
 ORDER_PROFITABILITY_REHEARSAL_PROFILE = "smartstock_order_profitability_rehearsal"
+_ORDER_PROFITABILITY_PROFILE_FIELDS = {"order_id", "return_id", "buyer_freight", "carrier", "bills", "credits"}
+
+
+def _profitability_rehearsal_profile(company_id, site):
+    if not _order_cost_rehearsal_enabled(company_id, site):
+        return None
+    profiles = frappe.conf.get(ORDER_PROFITABILITY_REHEARSAL_PROFILE)
+    profile = profiles.get(company_id) if isinstance(profiles, dict) else None
+    if not isinstance(profile, dict) or set(profile) != _ORDER_PROFITABILITY_PROFILE_FIELDS:
+        return None
+    carrier, freight, bills, credits = (profile[key] for key in ("carrier", "buyer_freight", "bills", "credits"))
+    if (not isinstance(carrier, (tuple, list)) or len(carrier) != 4
+            or (freight is not None and (not isinstance(freight, (tuple, list)) or len(freight) != 2))
+            or not isinstance(bills, dict) or not 1 <= len(bills) <= 40
+            or not isinstance(credits, dict) or len(credits) > 40):
+        return None
+    try:
+        order = public_uuid(profile["order_id"], "order_id")
+        return_id = public_uuid(profile["return_id"], "return_id")
+    except AccessError:
+        return None
+    return {**profile, "order_id": order, "return_id": return_id}
+
+
+def _profitability_rehearsal_order_id(company_id, site):
+    profile = _profitability_rehearsal_profile(company_id, site)
+    return profile["order_id"] if profile else None
 
 
 def _order_profitability_rehearsal_snapshot(company_id, order_id):
@@ -1418,11 +1448,8 @@ def _order_profitability_rehearsal_snapshot(company_id, order_id):
     def unavailable():
         return AccessError("profitability_rehearsal_unavailable", 404, "No approved profitability rehearsal for this order.")
 
-    profiles = frappe.conf.get(ORDER_PROFITABILITY_REHEARSAL_PROFILE)
-    profile = profiles.get(access.company_id) if isinstance(profiles, dict) else None
-    if not isinstance(profile, dict) or profile.get("order_id") != order:
-        raise unavailable()
-    if set(profile) != {"order_id", "return_id", "buyer_freight", "carrier", "bills", "credits"}:
+    profile = _profitability_rehearsal_profile(access.company_id, getattr(frappe.local, "site", None))
+    if not profile or profile["order_id"] != order:
         raise unavailable()
 
     def fields(value, length):
