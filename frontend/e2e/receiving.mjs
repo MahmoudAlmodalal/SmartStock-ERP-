@@ -49,6 +49,48 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.waitForSelector('[data-test="done"]');
 }
 
+// A direct Receiving load gets a balance failure but valid products and assigned shelves.
+{
+  await scenario({ reset: true, user: "single" });
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 1100 }, locale: "en" });
+  const page = await ctx.newPage();
+  const stockRead = url => url.pathname.endsWith(".list_balances");
+  let balanceAttempts = 0, receiptWrites = 0;
+  await page.route(stockRead, async route => {
+    assert.equal(route.request().method(), "GET");
+    balanceAttempts++;
+    if (balanceAttempts === 1) return route.fulfill({ status: 503, json: {
+      error: { code: "server", message: "Temporary fixture balance read interruption" },
+    } });
+    return route.continue();
+  });
+  page.on("request", request => { if (isFixturePost(request, "post_receipt")) receiptWrites++; });
+  try {
+    await page.goto(BASE + "#/a0000000-0000-4000-8000-000000000001/receiving");
+    const retry = page.locator('[data-test="stock-read-retry"]');
+    await retry.waitFor();
+    const product = page.locator('[data-test="product"]');
+    const sku = "a0000000-0000-4000-8002-000000000001";
+    await product.locator(`option[value="${sku}"]`).waitFor({ state: "attached" });
+    await product.selectOption(sku);
+    await page.fill('[data-test="shelf-search"]', "A-01");
+    await page.getByRole("radio").check();
+    await page.fill('[data-test="quantity"]', "2");
+    const editable = await page.locator('[data-test="review"]').isEnabled() &&
+      await page.locator('[data-test="balance"]').count() === 0;
+    await Promise.all([
+      page.waitForResponse(response => stockRead(new URL(response.url())) && response.request().method() === "GET" && response.ok()),
+      retry.click(),
+    ]);
+    await retry.waitFor({ state: "detached" });
+    await page.locator('[data-test="stock-updating"]').waitFor({ state: "detached" });
+    check("a balance read outage keeps verified receiving selectors and the entered draft unchanged",
+      editable && balanceAttempts === 2 && receiptWrites === 0 &&
+      await product.inputValue() === sku && await page.locator('[data-test="quantity"]').inputValue() === "2" &&
+      await page.getByRole("radio").isChecked() && await page.locator('[data-test="review"]').isEnabled());
+  } finally { await ctx.close(); }
+}
+
 // The receiving scanner selects the barcode's exact active product, never posts it.
 {
   const page = await open("single");

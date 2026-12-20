@@ -609,9 +609,21 @@ async function refresh() {
   if (balanceView) stockUpdating.value = true;
   if (dashboardRead) void refreshDashboardMovements();
   const requestedPage = stockView ? stockPage.value : 1;
-  const stockBalances = stockView
+  const stockBalances = (stockView
     ? readStockBalances(id, filter.value.trim(), requestedPage, current)
-    : api.balances(id);
+    : api.balances(id)
+  ).catch(error => {
+    // An unavailable balance display must not discard an independently
+    // verified catalog or shelf list. Authentication and permission failures
+    // still take the original fail-closed path.
+    if (!(error instanceof ApiError) ||
+        (error.code !== "network" && error.status !== 429 && error.status < 500)) throw error;
+    if (current()) {
+      noteSession(error);
+      stockFailed.value = true;
+    }
+    return null;
+  });
   if (stockView) void refreshStockMovements();
   const [p, l, b, m] = await Promise.all([
     canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
@@ -623,12 +635,14 @@ async function refresh() {
     return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value, page: requestedPage }, null] as const;
   });
   if (!current()) return;
-  stockLookupsReady = !stockFailed.value;
-  if (stockView && !stockFailed.value && stockPage.value !== b.page) setStockSearchPage(b.page);
+  stockLookupsReady = !stockFailed.value || b === null;
   products.value = p.products;
   locations.value = l.locations;
-  balanceTotal.value = b.total;
-  balances.value = b.balances;
+  if (b) {
+    if (stockView && !stockFailed.value && stockPage.value !== b.page) setStockSearchPage(b.page);
+    balanceTotal.value = b.total;
+    balances.value = b.balances;
+  }
   if (balanceView) stockUpdating.value = false;
   if(view.value==="stock"){
     const position=returnPositions.get(location.hash);

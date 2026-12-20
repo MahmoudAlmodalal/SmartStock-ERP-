@@ -118,6 +118,48 @@ check("real products are listed", optionCount >= 2);
   }
 }
 
+// A temporary balance failure must not discard authorized receiving options from the real catalog.
+{
+  const receiver = await context.newPage();
+  const company = "a0000000-0000-4000-8000-000000000001";
+  const sku = "a0000000-0000-4000-8002-000000000001";
+  const balancesRead = url => url.origin === BASE && url.pathname.endsWith(".list_balances") &&
+    url.searchParams.get("company_id") === company && url.searchParams.get("page") === "1" &&
+    !url.searchParams.has("search");
+  let reads = 0, writes = 0;
+  await receiver.route(balancesRead, route => {
+    assert.equal(route.request().method(), "GET");
+    if (++reads !== 1) return route.continue();
+    return route.fulfill({ status: 503, json: { error: { code: "server", message: "Temporary fixture balance read failure" } } });
+  });
+  receiver.on("request", req => { if (isFixturePost(req, "post_receipt")) writes++; });
+  try {
+    await receiver.goto(`${BASE}/smartstock/#/${company}/receiving`);
+    const retry = receiver.locator('[data-test="stock-read-retry"]');
+    await retry.waitFor();
+    const product = receiver.locator('[data-test="product"]');
+    await product.locator(`option[value="${sku}"]`).waitFor({ state: "attached" });
+    await product.selectOption(sku);
+    await receiver.fill('[data-test="shelf-search"]', "A-01");
+    const shelf = receiver.locator('input[name="shelf"][value="a0000000-0000-4000-8003-000000000001"]');
+    await shelf.check();
+    await receiver.fill('[data-test="quantity"]', "2");
+    const review = receiver.locator('[data-test="review"]');
+    assert.equal(await review.isEnabled(), true);
+    assert.equal(await receiver.locator('[data-test="balance"]').count(), 0);
+    await Promise.all([
+      receiver.waitForResponse(reply => balancesRead(new URL(reply.url())) && reply.ok()),
+      retry.click(),
+    ]);
+    await receiver.locator('[data-test="stock-updating"]').waitFor({ state: "detached" });
+    check("real: a temporary stock read failure keeps verified receiving choices and the unsent draft",
+      reads === 2 && writes === 0 && await product.inputValue() === sku && await shelf.isChecked() &&
+      await receiver.locator('[data-test="quantity"]').inputValue() === "2" && await review.isEnabled());
+  } finally {
+    await receiver.close();
+  }
+}
+
 // Search in a shared receiving draft even when its initial ERPNext catalog page omits the SKU.
 {
   const colleagueTab = await context.newPage();
