@@ -251,3 +251,22 @@ class TestPostedOrderSerialEvidence(unittest.TestCase):
         self.original.assert_not_called()
         self.assertEqual(evidence.read_posted_native_order_serials(self.scope, "vendor"), (10, ()))
         self.db.set_value.assert_not_called()
+
+
+    def test_physical_observation_from_another_order_or_line_never_reads_receipts(self):
+        for order, child in (("PO-02", self.scope.line), (self.scope.purchase_order, "PO-ITEM-02")):
+            with self.subTest(order=order, child=child):
+                other = evidence.TrackedPurchaseOrderLine("company", "warehouse", "bench", order, child, "product")
+                observation = evidence.TrackedDeliveryObservation(other, 2, ("SSD-01", "SSD-02"))
+                with self.assertRaises(evidence.IdentityReviewRequired):
+                    evidence.review_native_tracked_purchase_line(self.scope, "vendor", observation)
+        self.db.get_value.assert_not_called()
+        self.cards.assert_not_called()
+        self.original.assert_not_called()
+
+    def test_physical_reconciliation_on_exact_order_does_not_write(self):
+        observation = evidence.TrackedDeliveryObservation(self.scope, 3, ("SSD-01", "SSD-02"))
+        self.assertEqual(evidence.review_native_tracked_purchase_line(self.scope, "vendor", observation),
+                         evidence.SerialReceivingCounts(8, 7, 1, 0))
+        self.db.set_value.assert_not_called()
+        self.db.commit.assert_not_called()

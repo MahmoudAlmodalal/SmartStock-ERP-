@@ -1312,7 +1312,10 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.receipt_rules import SerialReceivingCounts, review_serial_receiving_counts
         from smartstock.receipts import RECEIPT, _tracking_fields, post_receipt
         from smartstock.restore_fixture import FIXTURE_SITE
-        from smartstock.supplier_purchase_receipt_evidence import TrackedPurchaseOrderLine, read_posted_native_order_serials
+        from smartstock.supplier_purchase_receipt_evidence import (
+            TrackedDeliveryObservation, TrackedPurchaseOrderLine, read_posted_native_order_serials,
+            review_native_tracked_purchase_line,
+        )
         from smartstock.tracked_putaway_match import IdentityReviewRequired
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
@@ -1473,6 +1476,11 @@ class TestSupplierInvoice(IntegrationTestCase):
         other_scope = TrackedPurchaseOrderLine(COMPANY_A, WAREHOUSE_A1, hold, other_po.name,
                                               other_po.items[0].name, product)
         self.assertEqual(read_posted_native_order_serials(other_scope, supplier), (1, (other_serial,)))
+        observation = TrackedDeliveryObservation(scope, physical, verified_after)
+        with self.assertRaises(IdentityReviewRequired):
+            review_native_tracked_purchase_line(other_scope, supplier, observation)
+        self.assertEqual(review_native_tracked_purchase_line(scope, supplier, observation),
+                         SerialReceivingCounts(2, 2, 0, 0))
         expected_order, posted_here = read_posted_native_order_serials(scope, supplier)
         self.assertEqual(expected_order, ordered)
         self.assertCountEqual(posted_here, verified_after)

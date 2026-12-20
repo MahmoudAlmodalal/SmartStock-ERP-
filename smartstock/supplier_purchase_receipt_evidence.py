@@ -11,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 import frappe
 
 from smartstock.access import AccessError
-from smartstock.receipt_rules import batch_name, serial_numbers
+from smartstock.receipt_rules import SerialReceivingCounts, batch_name, review_serial_receiving_counts, serial_numbers
 from smartstock.tracked_putaway_match import (
     MAX_ROWS, Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine,
     reviewed_held_serial_quantity, reviewed_quantity,
@@ -322,3 +322,25 @@ def read_posted_native_order_serials(scope: TrackedPurchaseOrderLine, native_sup
         return int(ordered), tuple(serial_numbers(posted)) if posted else ()
     except AccessError:
         raise IdentityReviewRequired() from None
+
+
+@dataclass(frozen=True)
+class TrackedDeliveryObservation:
+    scope: TrackedPurchaseOrderLine
+    physically_seen: int
+    verified: tuple[str, ...]
+
+
+def review_native_tracked_purchase_line(
+    scope: TrackedPurchaseOrderLine, native_supplier: str, observation: TrackedDeliveryObservation,
+) -> SerialReceivingCounts:
+    """Reconcile trusted physical observations only with their original native PO line.
+
+    Both scopes must have been established by an authorized caller. This private
+    read cannot validate an operator, persist an exception, or post any stock.
+    """
+    if (type(scope) is not TrackedPurchaseOrderLine or type(observation) is not TrackedDeliveryObservation
+        or type(observation.scope) is not TrackedPurchaseOrderLine or observation.scope != scope):
+        raise IdentityReviewRequired()
+    ordered, posted = read_posted_native_order_serials(scope, native_supplier)
+    return review_serial_receiving_counts(ordered, observation.physically_seen, observation.verified, posted)
