@@ -625,6 +625,12 @@ def supplier_payables_rehearsal(company_id: str, supplier_id: str, as_of: str, c
     return _guard(lambda: operations_report.supplier_payables_rehearsal_snapshot(company_id, supplier_id, as_of, credit_view))
 
 
+@frappe.whitelist(methods=["GET"])
+def order_profitability_rehearsal(company_id: str, order_id: str):
+    # Native claims are resolved by the approved fixture profile, never passed by the client.
+    return _guard(lambda: operations_report._order_profitability_rehearsal_snapshot(company_id, order_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def list_sales(company_id: str, search=None):
     return _guard(lambda: quotes.list_sales(company_id, search))

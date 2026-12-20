@@ -62,6 +62,22 @@ describe("order list page sizes", () => {
 });
 
 describe("live verification reads", () => {
+  it("reads the approved profitability fixture without sending claims or caching numbers", async () => {
+    const body = { order_id: "order", gross_profit: "20.00", contribution_after_freight: null,
+      missing_sources: ["carrier"], rehearsal_only: true };
+    const get = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ message: body }) });
+    vi.stubGlobal("fetch", get);
+    try {
+      await expect(api.orderProfitabilityRehearsal("company", "order")).resolves.toEqual(body);
+      expect(get).toHaveBeenCalledExactlyOnceWith(
+        "/api/method/smartstock.api.v1.order_profitability_rehearsal?company_id=company&order_id=order",
+        expect.objectContaining({ method: "GET", cache: "no-store", body: undefined }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("opts in to unused supplier credits only by an authenticated no-store GET", async () => {
     const get = vi.fn().mockResolvedValue({
       ok: true, status: 200, json: async () => ({ message: { unallocated_credit_notes: [] } }),

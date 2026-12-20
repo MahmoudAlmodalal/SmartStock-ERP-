@@ -88,6 +88,8 @@ export type ApiErrorCode =
   | "datev_empty"
   | "receivables_rehearsal_unavailable"
   | "payables_cutoff_unavailable"
+  | "profitability_rehearsal_unavailable"
+  | "order_cost_rehearsal_unavailable"
   | "payables_cutoff_unverified"
   | "receivables_unverified"
   | "return_quarantine_unavailable"
@@ -115,6 +117,8 @@ export class ApiError extends Error {
 const KNOWN: ApiErrorCode[] = [
   "receivables_rehearsal_unavailable",
   "payables_cutoff_unavailable",
+  "profitability_rehearsal_unavailable",
+  "order_cost_rehearsal_unavailable",
   "payables_cutoff_unverified",
   "receivables_unverified",
   "stale_price_proposal",
@@ -374,6 +378,21 @@ export interface SupplierPayableSnapshot {
     allocated_payments: string; allocated_credits: string; outstanding: string }[];
   unallocated_advances: { voucher: string; currency: string; unused: string }[];
   unallocated_credit_notes: { voucher: string; invoice: string; currency: string; unused: string }[];
+}
+
+export interface OrderProfitabilityRehearsal {
+  company_id: string;
+  order_id: string;
+  currency: string;
+  net_revenue: string | null;
+  net_cogs: string | null;
+  gross_profit: string | null;
+  gross_profit_pct: string | null;
+  net_carrier_cost: string | null;
+  contribution_after_freight: string | null;
+  contribution_pct: string | null;
+  missing_sources: ("revenue" | "cost" | "carrier")[];
+  rehearsal_only: true;
 }
 
 export interface ReceivablesRehearsal {
@@ -711,6 +730,8 @@ export const api = {
     call<{ orders: Order[] }>("GET", "list_orders", { company_id, order_reference }, "no-store").then(r => r.data),
   sales: (company_id: string, search?:string) =>
     call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
+  orderProfitabilityRehearsal: (company_id: string, order_id: string) =>
+    call<OrderProfitabilityRehearsal>("GET", "order_profitability_rehearsal", { company_id, order_id }, "no-store").then(r => r.data),
   supplierPayablesChoices: (company_id: string, search = "") =>
     call<SupplierPayableChoices>("GET", "supplier_payables_rehearsal_options", { company_id, search }, "no-store").then(r => r.data),
   supplierPayablesSnapshot: (company_id: string, supplier_id: string, as_of: string) =>

@@ -801,7 +801,10 @@ class TestInvoice(IntegrationTestCase):
 
             with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True},
                                          ORDER_PROFITABILITY_REHEARSAL_PROFILE: {COMPANY_A: config}}):
+                from smartstock.api.v1 import order_profitability_rehearsal
+
                 read = snapshot()
+                self.assertEqual(order_profitability_rehearsal(COMPANY_A, order), read)
                 self.assertTrue(read["rehearsal_only"])
                 self.assertEqual(set(read), {"company_id", "order_id", "currency", "net_revenue", "net_cogs",
                                              "gross_profit", "gross_profit_pct", "net_carrier_cost",
@@ -822,6 +825,7 @@ class TestInvoice(IntegrationTestCase):
                     self.assertEqual(code(self, snapshot), "order_cost_rehearsal_unavailable")
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), counts)
         print("PASS read-only profitability snapshot exposes no native voucher or account identifiers", flush=True)
+        print("PASS authenticated profitability rehearsal route returns exactly the scoped read-only projection", flush=True)
         print("PASS verified same-order contribution is 6 at 15 percent; missing carrier-credit GL withholds contribution", flush=True)
         print("PASS buyer scope matches explicitly mapped retained freight without reading money", flush=True)
         print("PASS posted buyer revenue includes 20 retained freight and excludes 4 tax; misclassified freight withholds totals", flush=True)
