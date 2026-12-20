@@ -14,6 +14,13 @@ const employee = "single-receiver@smartstock.example.com";
 const viewer = "viewer@smartstock.example.com";
 const scope = { company_id, warehouse_id, location_id, product_id };
 const method = "putaway_fixture_source_choices";
+const safeCodes = new Set(["permission_denied", "validation_error", "putaway_route_unavailable", "putaway_preview_unavailable"]);
+function expectedStatus(result, expected, check) {
+  if (result.status === expected) return;
+  const code = safeCodes.has(result.error) ? result.error : "not_reported";
+  console.error(`Put-away fixture check "${check}": HTTP ${result.status}, expected ${expected} (${code}).`);
+  throw new Error("Unexpected fixture response status.");
+}
 
 export async function probe() {
   const mode = process.env.PUTAWAY_PREVIEW_MODE;
@@ -78,7 +85,7 @@ export async function probe() {
     }
     await withSession(employee, async read => {
       const listed = await read(method, scope);
-      assert.equal(listed.status, 200);
+      expectedStatus(listed, 200, "assigned receiver listing");
       assert.equal(listed.data.viewerKey, employee);
       assert.deepEqual(Object.keys(listed.data).sort(), ["choices", "companyId", "locationId", "viewerKey", "warehouseId"]);
       const choices = listed.data.choices;
@@ -87,7 +94,7 @@ export async function probe() {
       assert.equal(choices[0].productId, product_id);
       assert.equal(choices[0].receiptLineKey, source_key);
       const preview = await read("putaway_fixture_quantity_preview", { ...scope, source_key, review_key });
-      assert.equal(preview.status, 200);
+      expectedStatus(preview, 200, "assigned receiver quantity read");
       assert.equal(preview.data.viewerKey, employee);
       assert.equal(preview.data.receiptLineKey, source_key);
       assert.equal(preview.data.reviewKey, review_key);
@@ -96,15 +103,15 @@ export async function probe() {
       assert.equal(preview.data.shelfAvailable, 2);
       assert.equal(preview.data.shelfCode, "A-01");
       const unassigned = await read(method, { ...scope, warehouse_id: "a0000000-0000-4000-8001-000000000002" });
-      assert.equal(unassigned.status, 403);
+      expectedStatus(unassigned, 403, "unassigned warehouse refusal");
       assert(unassigned.data == null, "A refused preview must not return evidence.");
       const crossed = await read("putaway_fixture_quantity_preview", { ...scope, source_key: review_key, review_key });
-      assert.equal(crossed.status, 409);
+      expectedStatus(crossed, 409, "mismatched source refusal");
       assert(crossed.data == null, "A refused preview must not return evidence.");
     });
     await withSession(viewer, async read => {
       const denied = await read(method, scope);
-      assert.equal(denied.status, 403);
+      expectedStatus(denied, 403, "read-only viewer refusal");
       assert(denied.data == null, "A refused preview must not return evidence.");
     });
     console.log("PASS put-away HTTPS fixture: exact receipt line and counts, assigned receiver only, no business writes");

@@ -367,6 +367,13 @@ jobs:
             runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$name" "$value"
           done
           runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p smartstock_putaway_fixture_read_api 1
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.verify_operator_preview_ready
+          # This isolated CI stack has already served the default-off request. Load
+          # the new site settings in fresh HTTP workers before asserting access.
+          runtime/compose restart backend
+          curl --fail --silent --show-error --insecure --max-time 5 --retry 12 --retry-all-errors --retry-delay 2 \
+            --resolve "$PUTAWAY_FIXTURE_SITE:$PUTAWAY_FIXTURE_PORT:127.0.0.1" \
+            "https://$PUTAWAY_FIXTURE_SITE:$PUTAWAY_FIXTURE_PORT/smartstock" >/dev/null
           runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.operator_preview_snapshot > "$before"
           PUTAWAY_PREVIEW_MODE=on node frontend/e2e/putaway-fixture-read-probe.mjs
           runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.operator_preview_snapshot > "$after"

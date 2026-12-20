@@ -178,3 +178,22 @@ def operator_preview_snapshot():
             "ledger_entries": frappe.db.count("Stock Ledger Entry", scope),
             "shelf_balance": str(frappe.db.get_value("Bin", {"item_code": access.product.erpnext_item,
                                                            "warehouse": shelf}, "actual_qty") or 0)}
+
+
+
+def verify_operator_preview_ready():
+    """Separate a bad fixture profile from stale HTTPS worker configuration."""
+    from smartstock.putaway_preview import list_putaway_operator_fixture_sources, putaway_operator_fixture_preview
+    from smartstock.test_invitations import acting_as
+
+    _operator_preview_scope()
+    with acting_as(SINGLE_RECEIVER):
+        scope = (COMPANY_A, WAREHOUSE_A1, PRODUCT_A, LOCATION_A1_A01)
+        sources = list_putaway_operator_fixture_sources(*scope)
+        quantities = putaway_operator_fixture_preview(
+            *scope, source_key=OPERATOR_SOURCE_KEY, review_key="11ebb023-5e10-4da3-bd67-f82ff682e040",
+        )
+    if ([row["receiptLineKey"] for row in sources["choices"]] != [OPERATOR_SOURCE_KEY]
+        or tuple(quantities[key] for key in ("heldQuantity", "receiptRemaining", "shelfAvailable")) != (2, 2, 2)):
+        raise ValueError("The initialized preview does not match the expected fixture evidence.")
+    print("PASS put-away config and exact source read validated in a fresh fixture process", flush=True)
