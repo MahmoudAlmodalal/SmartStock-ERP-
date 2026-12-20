@@ -1421,3 +1421,197 @@ def verify_native_partial_preview_distinct_lot_rates(order_id: str, verify_only:
 def verify_native_partial_preview_distinct_lot_rates_after_browser(order_id: str):
     """Read back the fixture without passing a JSON boolean to Bench's Python CLI parser."""
     return verify_native_partial_preview_distinct_lot_rates(order_id, verify_only=True)
+
+
+def configure_browser_profitability_rehearsal(mode: str) -> None:
+    """Build one synthetic registered order for the disposable browser rehearsal only."""
+    import json
+    from decimal import Decimal
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+    from unittest.mock import patch
+    from uuid import uuid4
+
+    from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+    from erpnext.accounts.doctype.sales_invoice.sales_invoice import SalesInvoice
+    from erpnext.selling.doctype.sales_order import sales_order
+    from smartstock.catalog import PRODUCT, create_product
+    from smartstock.invoice import inspect_return, issue_invoice, return_shipment
+    from smartstock.operations_report import (ORDER_COST_SCOPE_REHEARSAL_PROFILE, ORDER_PROFITABILITY_REHEARSAL_PROFILE,
+                                               _order_profitability_rehearsal_snapshot)
+    from smartstock.orders import ORDER, _as_erpnext, confirm_order, import_orders
+    from smartstock.picking import confirm_pick, dispatch_order, shipment_options
+    from smartstock.test_invitations import acting_as
+
+    _require_browser_fixture()
+    if mode not in ("enable", "disable"):
+        raise ValueError("Choose enable or disable for the synthetic fixture.")
+    path = Path(frappe.get_site_path("site_config.json"))
+    config = json.loads(path.read_text(encoding="utf-8"))
+    fixture_marker = "smartstock_browser_profitability_rehearsal"
+    keys = (ORDER_COST_SCOPE_REHEARSAL_PROFILE, ORDER_PROFITABILITY_REHEARSAL_PROFILE)
+    result = None
+    if mode == "enable":
+        if fixture_marker in config or any(key in config for key in keys):
+            raise ValueError("Start the browser profitability rehearsal with no active profile.")
+        from smartstock.fixture_data import COMPANY_A, LOCATION_A1_A01
+
+        with acting_as(data.ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            source = f"SYNTH-HTTPS-PROFIT-{seed}"
+            sku = f"HTTPS-PROFIT-{seed.upper()}"
+            product = create_product({"company_id": COMPANY_A, "sku": sku, "name": "Synthetic review item",
+                                      "unit_code": "pcs", "approved_rate": "10", "sales_rate": "10"})
+            item = frappe.db.get_value(PRODUCT, product["product_id"], "item")
+            warehouse = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+            native = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+            if frappe.db.get_value("Company", native, "default_currency") != "EUR":
+                raise ValueError("The browser profitability fixture expects EUR.")
+            with _as_erpnext():
+                stock = frappe.get_doc({"doctype": "Stock Entry", "company": native, "stock_entry_type": "Material Receipt",
+                    "to_warehouse": warehouse, "items": [{"item_code": item, "qty": 5, "t_warehouse": warehouse,
+                                                          "basic_rate": 10, "set_basic_rate_manually": 1}]})
+                stock.flags.ignore_permissions = True
+                stock.insert()
+                stock.submit()
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased"
+            row = f"{source}\ti1\t{frappe.utils.today()}\t{sku}\t3"
+            import_orders({"company_id": COMPANY_A, "seller_account": "Synthetic Finance fixture", "marketplace": "DE",
+                           "file_text": f"{header}\n{row}"})
+            order = frappe.db.get_value(ORDER, {"company": COMPANY_A, "external_order_id": source}, "name")
+            if not order:
+                raise ValueError("The synthetic order was not imported.")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            confirm_order(params)
+            company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+            center = frappe.db.get_value("Company", company, "cost_center")
+            income = frappe.db.get_value("Company", company, "default_income_account")
+            income_root = frappe.db.get_value("Account", {"company": company, "root_type": "Income", "is_group": 1,
+                                                           "parent_account": ["is", "not set"]}, "name")
+            tax_root = frappe.db.get_value("Account", {"company": company, "root_type": "Liability", "is_group": 1,
+                                                        "parent_account": ["is", "not set"]}, "name")
+            expense = frappe.db.get_value("Account", {"company": company, "account_type": "Cost of Goods Sold",
+                                                      "account_currency": "EUR", "disabled": 0, "is_group": 0}, "name")
+            if not all((center, income, income_root, tax_root, expense)):
+                raise ValueError("The disposable fixture is missing its accounting accounts.")
+            mapper = sales_order.make_delivery_note
+
+            def fixture_expense(*args, **kwargs):
+                draft = mapper(*args, **kwargs)
+                for row in draft.items:
+                    row.expense_account = expense
+                return draft
+
+            confirm_pick(params)
+            (line,) = shipment_options(COMPANY_A, order)["lines"]
+            with patch.object(sales_order, "make_delivery_note", side_effect=fixture_expense):
+                first = dispatch_order({**params, "operation_reference": str(uuid4()),
+                                        "lines": [{"item_code": line["item_code"], "quantity": 2}]})
+                second = dispatch_order({**params, "operation_reference": str(uuid4())})
+            sale = {**params, "shipment_id": first["shipment_id"]}
+            group, unit = frappe.db.get_value("Item", line["item_code"], ["item_group", "stock_uom"])
+            with _as_erpnext():
+                tax_account = frappe.get_doc({"doctype": "Account", "company": company,
+                    "account_name": f"Synthetic tax on goods and freight {seed}", "parent_account": tax_root,
+                    "is_group": 0, "account_type": "Tax", "account_currency": "EUR"}).insert(ignore_permissions=True).name
+                freight_account = frappe.get_doc({"doctype": "Account", "company": company,
+                    "account_name": f"Synthetic buyer freight income {seed}", "parent_account": income_root,
+                    "is_group": 0, "account_currency": "EUR"}).insert(ignore_permissions=True).name
+                freight_item = frappe.get_doc({"doctype": "Item", "item_code": f"SYNTH-SPLIT-FREIGHT-{seed}",
+                    "item_name": "Synthetic buyer freight", "item_group": group, "stock_uom": unit,
+                    "is_stock_item": 0, "is_sales_item": 1, "has_serial_no": 0, "has_batch_no": 0,
+                }).insert(ignore_permissions=True).name
+
+            insert = SalesInvoice.insert
+            def add_freight(doc, *args, **kwargs):
+                if doc.is_return or doc.update_stock or doc.company != company:
+                    raise ValueError("Cannot append synthetic freight to this invoice.")
+                doc.append("items", {"item_code": freight_item, "qty": 1, "rate": 10, "income_account": freight_account,
+                                     "cost_center": center, "uom": unit, "stock_uom": unit, "conversion_factor": 1})
+                doc.set("taxes", [{"charge_type": "On Net Total", "account_head": tax_account, "rate": 10,
+                                   "description": "Synthetic tax on approved freight and goods", "cost_center": center}])
+                return insert(doc, *args, **kwargs)
+
+            with patch.object(SalesInvoice, "insert", new=add_freight):
+                bills = [issue_invoice({**params, "shipment_id": shipment["shipment_id"], "operation_reference": ref})["invoice"]
+                         for shipment, ref in ((first, "freight-proof-a"), (second, "freight-proof-b"))]
+            returned = return_shipment({**sale, "operation_reference": "freight-proof-return",
+                                        "lines": [{"item_code": line["item_code"], "quantity": 1}]})
+            inspected = inspect_return({**sale, "return_id": returned["return_id"], "operation_reference": "freight-proof-restock",
+                                       "disposition": "restock", "location_id": LOCATION_A1_A01})
+            if not inspected["credit_note"]:
+                raise ValueError("The synthetic buyer credit did not post.")
+            expense_root = frappe.db.get_value("Account", {"company": company, "root_type": "Expense", "is_group": 1,
+                                                           "parent_account": ["is", "not set"]}, "name")
+            payable = frappe.db.get_value("Company", company, "default_payable_account")
+            supplier_group = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+            if not all((expense_root, payable, supplier_group)):
+                raise ValueError("The disposable fixture is missing its purchasing accounts.")
+            today = frappe.utils.today()
+            with _as_erpnext():
+                carrier_expense = frappe.get_doc({"doctype": "Account", "company": company, "parent_account": expense_root,
+                    "account_name": f"Fixture split carrier expense {seed}", "is_group": 0, "account_currency": "EUR",
+                }).insert(ignore_permissions=True).name
+                carrier = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"Fixture split carrier {seed}",
+                    "supplier_group": supplier_group, "supplier_type": "Company",
+                }).insert(ignore_permissions=True).name
+                carrier_item = frappe.get_doc({"doctype": "Item", "item_code": f"SYNTH-SPLIT-CARRIER-{seed}",
+                    "item_group": group, "stock_uom": unit, "is_stock_item": 0, "is_sales_item": 0, "is_purchase_item": 1,
+                    "has_serial_no": 0, "has_batch_no": 0,
+                }).insert(ignore_permissions=True).name
+
+                def carrier_bill(label, amount):
+                    bill = frappe.get_doc({"doctype": "Purchase Invoice", "company": company, "supplier": carrier,
+                        "currency": "EUR", "conversion_rate": 1, "update_stock": 0, "credit_to": payable,
+                        "posting_date": today, "bill_date": today, "due_date": today, "bill_no": f"FIXTURE-{seed}-{label}",
+                        "items": [{"item_code": carrier_item, "qty": 1, "rate": amount, "expense_account": carrier_expense,
+                                   "cost_center": center}],
+                    })
+                    bill.flags.ignore_permissions = True
+                    bill.insert()
+                    bill.submit()
+                    return bill
+
+                carrier_a, carrier_b, carrier_r = (carrier_bill(label, amount) for label, amount in
+                                                    (("out-a", 8), ("out-b", 6), ("return", 2)))
+                debit = make_debit_note(carrier_r.name)
+                debit.update({"posting_date": today, "bill_date": today, "bill_no": f"FIXTURE-{seed}-credit",
+                              "update_stock": 0, "update_outstanding_for_self": 1, "ignore_pricing_rule": 1})
+                debit.flags.ignore_permissions = True
+                debit.insert()
+                debit.submit()
+            claims = {movement: (bill.name, bill.items[0].name, carrier) for movement, bill in
+                      ((first["delivery_note"], carrier_a), (second["delivery_note"], carrier_b),
+                       (returned["delivery_return"], carrier_r))}
+            linked = {carrier_r.name: [(debit.name, debit.items[0].name)]}
+            profile = {"order_id": order, "return_id": returned["return_id"],
+                       "buyer_freight": [freight_item, freight_account],
+                       "carrier": [carrier, carrier_item, carrier_expense, payable], "bills": claims, "credits": linked}
+            settings = {keys[0]: {COMPANY_A: True}, keys[1]: {COMPANY_A: profile}}
+            with patch.dict(frappe.conf, settings):
+                snapshot = _order_profitability_rehearsal_snapshot(COMPANY_A, order)
+            if tuple(Decimal(snapshot[key]) for key in ("net_revenue", "gross_profit", "net_carrier_cost",
+                                                         "contribution_after_freight", "contribution_pct")) != (40, 20, 14, 6, 15):
+                raise ValueError("The synthetic order did not reconcile to the browser rehearsal amounts.")
+        frappe.db.commit()
+        config.update(settings)
+        config[fixture_marker] = True
+        result = {"company_id": COMPANY_A, "order_id": order}
+    elif config.get(fixture_marker) is True:
+        for key in (*keys, fixture_marker):
+            config.pop(key, None)
+    else:
+        return
+
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(config, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    if result:
+        print("SMARTSTOCK_PROFITABILITY_HTTPS " + json.dumps(result), flush=True)

@@ -5975,6 +5975,86 @@ if (results.every(([, ok]) => ok)) {
       profitabilityDisabled.status === 404 && profitabilityDisabled.code === "order_cost_rehearsal_unavailable" &&
       !profitabilityDisabled.hasProjection && /no-store/i.test(profitabilityDisabled.cache) &&
       await finance.locator('[data-test="finance-profitability"]').count() === 0);
+    const configureProfitability = mode => execFileSync("../runtime/compose", [
+      "exec", "-T", "backend", "bench", "--site", SITE, "execute", "smartstock.fixtures.configure_browser_profitability_rehearsal",
+      "--args", JSON.stringify([mode]),
+    ], { encoding: "utf8", timeout: 90000 });
+    const restartProfitabilityWorkers = async () => {
+      execFileSync("../runtime/compose", ["restart", "backend"], { encoding: "utf8", timeout: 60000 });
+      const expiry = Date.now() + 45000;
+      do {
+        try {
+          if (await finance.evaluate(async () => {
+            const reply = await fetch("/api/method/ping", { cache: "no-store", signal: AbortSignal.timeout(2500) });
+            return reply.ok && (await reply.json()).message === "pong";
+          })) return;
+        } catch {
+          // A restarting disposable worker may briefly return a gateway error.
+        }
+        await new Promise(resolve => setTimeout(resolve, 500));
+      } while (Date.now() < expiry);
+      throw new Error("The disposable ERPNext workers did not restart.");
+    };
+    try {
+      const marker = "SMARTSTOCK_PROFITABILITY_HTTPS ";
+      const seeded = configureProfitability("enable").split(/\r?\n/).find(line => line.startsWith(marker));
+      assert.ok(seeded, "Expected an approved synthetic profitability order");
+      const profile = JSON.parse(seeded.slice(marker.length));
+      assert.equal(profile.company_id, fixtureCompany);
+      assert.match(profile.order_id, /^[0-9a-f-]{36}$/);
+      await restartProfitabilityWorkers();
+      await finance.setViewportSize({ width: 375, height: 860 });
+      const trace = [];
+      const watchProfitability = request => {
+        if (new URL(request.url()).pathname.endsWith(".order_profitability_rehearsal")) trace.push(request);
+      };
+      finance.on("request", watchProfitability);
+      try {
+        await finance.reload();
+        const panel = finance.locator('[data-test="finance-profitability"]');
+        await panel.waitFor();
+        assert.equal(trace.length, 0);
+        const received = finance.waitForResponse(reply => new URL(reply.url()).pathname.endsWith(".order_profitability_rehearsal"));
+        await panel.locator('[data-test="profitability-read"]').click();
+        const response = await received;
+        assert.equal(response.status(), 200);
+        assert.match(response.headers()["cache-control"] ?? "", /no-store/i);
+        const snapshot = (await response.json()).message;
+        assert.equal(snapshot.order_id, profile.order_id);
+        assert.equal(snapshot.company_id, fixtureCompany);
+        assert.equal(snapshot.rehearsal_only, true);
+        assert.deepEqual(snapshot.missing_sources, []);
+        assert.equal(trace.length, 1);
+        assert.equal(trace[0].method(), "GET");
+        assert.deepEqual([...new URL(trace[0].url()).searchParams], [["company_id", fixtureCompany], ["order_id", profile.order_id]]);
+        const fields = [["net_revenue", 40], ["gross_profit", 20], ["net_carrier_cost", 14], ["contribution_after_freight", 6],
+                        ["contribution_pct", 15]];
+        for (const [key, amount] of fields) {
+          assert.equal(Number(snapshot[key]), amount);
+          const number = panel.locator(`[data-test="profitability-${key}"] bdi`);
+          await number.waitFor();
+          assert.equal(parseFloat(await number.innerText()), amount);
+        }
+        const fits = await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1 &&
+          document.documentElement.scrollWidth <= window.innerWidth + 1);
+        check("real: opted-in Finance reads verified same-order contribution on a narrow screen without posting", fits);
+      } finally {
+        finance.off("request", watchProfitability);
+      }
+    } finally {
+      configureProfitability("disable");
+      await restartProfitabilityWorkers();
+      await finance.setViewportSize({ width: 900, height: 1100 });
+    }
+    await finance.reload();
+    await finance.locator('[data-test="finance"]').waitFor();
+    const disabledAfter = await finance.evaluate(async company_id => {
+      const response = await fetch(`/api/method/smartstock.api.v1.context?${new URLSearchParams({ company_id })}`, { cache: "no-store" });
+      const body = await response.json();
+      return response.ok && body.message?.company_id === company_id && !("profitability_rehearsal_order_id" in body.message);
+    }, fixtureCompany);
+    check("real: disabling the native profitability fixture removes the browser panel before restore",
+      disabledAfter && await finance.locator('[data-test="finance-profitability"]').count() === 0);
     const optInRequired = await receivablesRehearsalHttp(finance, fixtureCompany);
     check("real: receivables rehearsal HTTPS stays disabled by default for signed-in Finance",
       optInRequired.status === 404 && optInRequired.code === "receivables_rehearsal_unavailable"
