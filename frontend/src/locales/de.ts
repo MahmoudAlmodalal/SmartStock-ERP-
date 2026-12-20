@@ -84,6 +84,7 @@ const de: typeof en = {
     receiptLimit: "Aus dieser Belegposition können noch {quantity} Einheiten umgelagert werden.",
     benchLimit: "Auf der Eingangsfläche sind nur {quantity} Einheiten verfügbar.",
     quantityUnavailable: "Gib eine ganze Menge innerhalb der umlagerbaren Menge dieser Belegposition ein.",
+    identityReview: "Lass den Artikel im Wareneingang. Prüfe vor der Einlagerung die Serien- oder Chargennummer.",
     scopeUnavailable: "Aktualisiere die Vorschau für diesen Artikel und dieses Lagerfach.",
   },
   currentPage: "Aktuelle Seite",

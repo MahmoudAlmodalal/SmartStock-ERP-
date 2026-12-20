@@ -2,7 +2,7 @@
 import { createApp, h, ref } from "vue";
 import PutawayPreviewPanel from "../src/PutawayPreviewPanel.vue";
 import { applyLocale } from "../src/i18n";
-import type { PutawayScope, PutawaySnapshot, PutawaySourceBundle, PutawaySourceScope } from "../src/putaway-preview-state";
+import { PutawayIdentityReviewRequired, type PutawayScope, type PutawaySnapshot, type PutawaySourceBundle, type PutawaySourceScope } from "../src/putaway-preview-state";
 
 const host = "fixture-putaway-preview-ci-a.smartstock.localhost";
 const harnessPath = "/__smartstock_fixture__/putaway-preview";
@@ -11,6 +11,7 @@ const fixtureScope = {
   warehouseId: "a0000000-0000-4000-8001-000000000001",
   productId: "a0000000-0000-4000-8002-000000000001",
 };
+const trackedFixtureProduct = "a0000000-0000-4000-8002-000000000099";
 const destinations = [
   { code: "A-01", key: "a0000000-0000-4000-8003-000000000001" },
   { code: "B-03", key: "a0000000-0000-4000-8003-000000000002" },
@@ -25,7 +26,8 @@ if (location.protocol === "https:" && location.hostname === host && location.pat
     (actor === "receiver" || actor === "viewer") && (language === "ar" || language === "en")) {
   applyLocale(language);
   const locationId = ref<string>(destinations[0].key);
-  const scope = (): PutawaySourceScope => ({ ...fixtureScope, locationId: locationId.value, viewerKey: actors[actor] });
+  const productId = params.get("product") === "tracked" ? trackedFixtureProduct : fixtureScope.productId;
+  const scope = (): PutawaySourceScope => ({ ...fixtureScope, productId, locationId: locationId.value, viewerKey: actors[actor] });
   const destinationLabel = language === "ar" ? "الرف المقصود" : "Destination shelf";
   const title = language === "ar" ? "معاينة التسكين التجريبية، للقراءة فقط" : "Put-away rehearsal, read only";
   const read = async <T>(method: "putaway_fixture_source_choices" | "putaway_fixture_quantity_preview",
@@ -38,8 +40,11 @@ if (location.protocol === "https:" && location.hostname === host && location.pat
       method: "GET", headers: { Accept: "application/json" }, credentials: "same-origin",
       cache: "no-store", redirect: "error", signal,
     });
-    if (!response.ok) throw new Error("Fixture preview unavailable.");
     const payload = await response.json();
+    if (response.status === 409 && payload?.error?.code === "putaway_identity_review_required") {
+      throw new PutawayIdentityReviewRequired();
+    }
+    if (!response.ok) throw new Error("Fixture preview unavailable.");
     if (!payload || typeof payload.message !== "object" || payload.message === null) throw new Error("Fixture preview unavailable.");
     return payload.message as T;
   };

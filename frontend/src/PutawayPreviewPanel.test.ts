@@ -1,7 +1,7 @@
 import { createApp, h, nextTick, ref } from "vue";
 import { expect, it, vi } from "vitest";
 import Panel from "./PutawayPreviewPanel.vue";
-import { type PutawaySelection, type PutawayScope, type PutawaySourceScope, type PutawaySourceBundle } from "./putaway-preview-state";
+import { PutawayIdentityReviewRequired, type PutawaySelection, type PutawayScope, type PutawaySourceScope, type PutawaySourceBundle } from "./putaway-preview-state";
 
 const initial = { companyId: "A", warehouseId: "W", locationId: "L", productId: "P", viewerKey: "worker", receiptLineKey: "receipt-a" };
 async function flush() { await Promise.resolve(); await nextTick(); }
@@ -139,5 +139,50 @@ it("rejects duplicate or wrong-product choices, and a late response cannot popul
     await flush();
     expect(query("putaway-source-empty")).not.toBeNull();
     expect(read).not.toHaveBeenCalled();
+  } finally { app.unmount(); }
+});
+
+it("shows a scoped tracking review message and discards a late message for a previous selection", async () => {
+  const chosen = ref(sourceScope);
+  let blocked!: (error: Error) => void;
+  const late = new Promise<PutawaySourceBundle>((_done, reject) => { blocked = reject; });
+  const readSources = vi.fn()
+    .mockReturnValueOnce(late)
+    .mockRejectedValueOnce(new PutawayIdentityReviewRequired("private receipt evidence"))
+    .mockRejectedValueOnce(new Error("unexpected server error"));
+  const host = document.createElement("div");
+  const app = createApp(() => h(Panel, { selection: null, sourceScope: chosen.value, readSources, read: vi.fn() }));
+  app.mount(host);
+  const el = (key: string) => host.querySelector<HTMLElement>(`[data-test="${key}"]`);
+  try {
+    el("putaway-source-refresh")!.click();
+    chosen.value = { ...sourceScope, productId: "different" };
+    blocked(new PutawayIdentityReviewRequired());
+    await flush();
+    expect(el("putaway-source-identity-review")).toBeNull();
+    el("putaway-source-refresh")!.click();
+    await flush();
+    expect(el("putaway-source-identity-review")).not.toBeNull();
+    expect(host.textContent).not.toContain("private receipt evidence");
+    expect(el("putaway-source-line")).toBeNull();
+    el("putaway-source-refresh")!.click();
+    await flush();
+    expect(el("putaway-source-identity-review")).toBeNull();
+    expect(el("putaway-source-unavailable")).not.toBeNull();
+  } finally { app.unmount(); }
+});
+
+it("removes quantity and shows the same tracking-review advice for an exact receipt preview", async () => {
+  const read = vi.fn().mockRejectedValueOnce(new PutawayIdentityReviewRequired("hidden native detail"));
+  const host = document.createElement("div");
+  const app = createApp(Panel, { selection: initial, read });
+  app.mount(host);
+  try {
+    host.querySelector<HTMLButtonElement>('[data-test="putaway-refresh"]')!.click();
+    await flush();
+    expect(host.querySelector('[data-test="putaway-identity-review"]')).not.toBeNull();
+    expect(host.querySelector('[data-test="putaway-preview-quantity"]')).toBeNull();
+    expect(host.querySelector('[data-test="putaway-projection"]')).toBeNull();
+    expect(host.textContent).not.toContain("hidden native detail");
   } finally { app.unmount(); }
 });

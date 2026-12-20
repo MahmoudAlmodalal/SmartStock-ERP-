@@ -15,11 +15,11 @@ const props = defineProps<{
 const usesSourceChoices = computed(() => typeof props.readSources === "function");
 const candidates = usePutawaySourceChoices(computed(() => usesSourceChoices.value ? props.sourceScope ?? null : null),
   (scope, signal) => props.readSources!(scope, signal));
-const { sourceChoices, selectedKey, sourceLoading, sourceUnavailable, chosenSelection, refreshSources, selectSource } = candidates;
+const { sourceChoices, selectedKey, sourceLoading, sourceUnavailable, sourceIdentityReview, chosenSelection, refreshSources, selectSource } = candidates;
 const selected = computed(() => usesSourceChoices.value ? chosenSelection.value : props.selection);
 const quantityText = ref("");
 const quantity = computed(() => parsePutawayQuantity(quantityText.value));
-const { scope, snapshot, loading, unavailable, refresh } = usePutawayPreview(selected, (s, signal) => props.read(s, signal));
+const { scope, snapshot, loading, unavailable, identityReview, refresh } = usePutawayPreview(selected, (s, signal) => props.read(s, signal));
 watch(scope, () => { quantityText.value = ""; }, { flush: "sync" });
 </script>
 
@@ -29,6 +29,7 @@ watch(scope, () => { quantityText.value = ""; }, { flush: "sync" });
     <button type="button" class="rounded border px-3 py-2" data-test="putaway-source-refresh"
       :disabled="sourceLoading" @click="refreshSources">{{ t("putawayPreview.refreshSources") }}</button>
     <p v-if="sourceLoading" role="status">{{ t("putawayPreview.loading") }}</p>
+    <p v-else-if="sourceIdentityReview" role="status" data-test="putaway-source-identity-review">{{ t("putawayPreview.identityReview") }}</p>
     <p v-else-if="sourceUnavailable" role="status" data-test="putaway-source-unavailable">{{ t("putawayPreview.scopeUnavailable") }}</p>
     <p v-else-if="sourceChoices?.length === 0" role="status" data-test="putaway-source-empty">{{ t("putawayPreview.noSources") }}</p>
     <label v-else-if="sourceChoices?.length" class="block">
@@ -47,6 +48,7 @@ watch(scope, () => { quantityText.value = ""; }, { flush: "sync" });
       {{ t('putawayPreview.refresh') }}
     </button>
     <p v-if="loading" role="status" data-test="putaway-loading">{{ t('putawayPreview.loading') }}</p>
+    <p v-else-if="identityReview" role="status" data-test="putaway-identity-review">{{ t("putawayPreview.identityReview") }}</p>
     <p v-else-if="unavailable" role="status" data-test="putaway-unavailable">{{ t('putawayPreview.scopeUnavailable') }}</p>
     <template v-else-if="scope && snapshot">
       <label class="block">

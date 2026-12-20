@@ -5,11 +5,13 @@ import { chromium } from "playwright-core";
 const host = "fixture-putaway-preview-ci-a.smartstock.localhost";
 const harnessPath = "/__smartstock_fixture__/putaway-preview";
 const line = "49d5763c-4c48-428e-ac84-b0e319e55d80";
+const trackedProduct = "a0000000-0000-4000-8002-000000000099";
+const ordinaryProduct = "a0000000-0000-4000-8002-000000000001";
 const firstShelf = "a0000000-0000-4000-8003-000000000001";
 const secondShelf = "a0000000-0000-4000-8003-000000000002";
 const build = (dir) => readFileSync(`${dir}/putaway-fixture-panel.js`, "utf8");
 
-export async function checkPanel(page, origin, bundleDir, { actor, language, available }) {
+export async function checkPanel(page, origin, bundleDir, { actor, language, available, tracked = false }) {
   const home = new URL(harnessPath, origin);
   if (home.protocol !== "https:" || home.hostname !== host || !["receiver", "viewer"].includes(actor) ||
       !["ar", "en"].includes(language)) throw new Error("Dedicated fixture panel required.");
@@ -29,7 +31,7 @@ export async function checkPanel(page, origin, bundleDir, { actor, language, ava
         @media(min-width:640px){dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
       </style>
       <div id="putaway-fixture-panel"></div><script src="${harnessPath}.js"></script>` }));
-  home.search = new URLSearchParams({ actor, language });
+  home.search = new URLSearchParams({ actor, language, product: tracked ? "tracked" : "ordinary" });
   await page.goto(home.href);
   const byTest = key => page.locator(`[data-test="${key}"]`);
   await byTest("putaway-source-refresh").click();
@@ -37,6 +39,15 @@ export async function checkPanel(page, origin, bundleDir, { actor, language, ava
   assert.equal(await page.locator("html").getAttribute("lang"), language);
   await page.getByRole("heading", { level: 1, name: language === "ar"
     ? "معاينة التسكين التجريبية، للقراءة فقط" : "Put-away rehearsal, read only" }).waitFor();
+  if (tracked && available) {
+    const warning = byTest("putaway-source-identity-review");
+    await warning.waitFor();
+    assert.match(await warning.innerText(), language === "ar" ? /الرقم التسلسلي.*رقم الدفعة/ : /serial or batch number/);
+    assert.equal(await byTest("putaway-source-line").count(), 0);
+    assert.equal(await byTest("putaway-preview").count(), 0);
+    assert.equal(await byTest("putaway-source-unavailable").count(), 0);
+    return;
+  }
   if (!available) {
     await byTest("putaway-source-unavailable").waitFor();
     assert.equal(await byTest("putaway-source-line").count(), 0);
@@ -91,7 +102,8 @@ async function offlineCheck() {
   try {
     for (const test of [{ actor: "receiver", language: "ar", available: true },
                         { actor: "receiver", language: "en", available: true },
-                        { actor: "viewer", language: "en", available: false }]) {
+                        { actor: "viewer", language: "en", available: false, tracked: true },
+                        { actor: "receiver", language: "ar", available: true, tracked: true }]) {
       const context = await browser.newContext({ serviceWorkers: "block",
         viewport: test.language === "ar" ? { width: 390, height: 844 } : { width: 1280, height: 800 } });
       context.setDefaultTimeout(5000);
@@ -102,11 +114,13 @@ async function offlineCheck() {
           const url = new URL(route.request().url());
           const params = url.searchParams;
           if (url.origin !== origin || route.request().method() !== "GET" || !url.pathname.startsWith("/api/method/smartstock.api.v1.") ||
-              params.get("company_id") !== companyId || ![firstShelf, secondShelf].includes(params.get("location_id"))) {
+              params.get("company_id") !== companyId || params.get("product_id") !== (test.tracked ? trackedProduct : ordinaryProduct) ||
+              ![firstShelf, secondShelf].includes(params.get("location_id"))) {
             violations.push(url.pathname);
             return route.abort();
           }
           if (!test.available) return route.fulfill({ status: 403, json: { error: { code: "permission_denied" } } });
+          if (test.tracked) return route.fulfill({ status: 409, json: { error: { code: "putaway_identity_review_required" } } });
           const base = { companyId, warehouseId: params.get("warehouse_id"), locationId: params.get("location_id"), viewerKey: viewer };
           const productId = params.get("product_id");
           if (url.pathname.endsWith(".putaway_fixture_source_choices")) return route.fulfill({ json: {

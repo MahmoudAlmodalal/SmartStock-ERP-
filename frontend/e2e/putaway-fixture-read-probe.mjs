@@ -9,6 +9,7 @@ const company_id = "a0000000-0000-4000-8000-000000000001";
 const warehouse_id = "a0000000-0000-4000-8001-000000000001";
 const location_id = "a0000000-0000-4000-8003-000000000001";
 const product_id = "a0000000-0000-4000-8002-000000000001";
+const tracked_product = "a0000000-0000-4000-8002-000000000099";
 const source_key = "49d5763c-4c48-428e-ac84-b0e319e55d80";
 const review_key = "11ebb023-5e10-4da3-bd67-f82ff682e040";
 const employee = "single-receiver@smartstock.example.com";
@@ -131,16 +132,28 @@ export async function probe() {
       const crossed = await read("putaway_fixture_quantity_preview", { ...scope, source_key: review_key, review_key });
       expectedStatus(crossed, 409, "mismatched source refusal");
       assert(crossed.data == null, "A refused preview must not return evidence.");
-      if (panelDir) await checkPanel(page, home.origin, panelDir, { actor: "receiver", language: "ar", available: true });
+      const trackedScope = { ...scope, product_id: tracked_product };
+      const tracked = await read(method, trackedScope);
+      expectedStatus(tracked, 409, "tracked product needs its own review");
+      assert.equal(tracked.error, "putaway_identity_review_required");
+      assert(tracked.data == null, "A tracked product must not return a quantity-only source.");
+      const trackedQuantity = await read("putaway_fixture_quantity_preview", { ...trackedScope, source_key, review_key });
+      expectedStatus(trackedQuantity, 409, "tracked product cannot reuse an ordinary receipt");
+      assert.equal(trackedQuantity.error, "putaway_identity_review_required");
+      assert(trackedQuantity.data == null, "A tracked product must not return quantity-only evidence.");
+      if (panelDir) {
+        await checkPanel(page, home.origin, panelDir, { actor: "receiver", language: "ar", available: true });
+        await checkPanel(page, home.origin, panelDir, { actor: "receiver", language: "ar", available: true, tracked: true });
+      }
     });
     await withSession(viewer, async (read, page) => {
       const denied = await read(method, scope);
       expectedStatus(denied, 403, "read-only viewer refusal");
       assert(denied.data == null, "A refused preview must not return evidence.");
-      if (panelDir) await checkPanel(page, home.origin, panelDir, { actor: "viewer", language: "en", available: false });
+      if (panelDir) await checkPanel(page, home.origin, panelDir, { actor: "viewer", language: "en", available: false, tracked: true });
     });
     console.log("PASS put-away HTTPS fixture: exact receipt line and counts, assigned receiver only, no business writes");
-    if (panelDir) console.log("PASS fixture-only put-away panel: Arabic mobile clears the old projection on shelf change, English disabled and viewer refusal");
+    if (panelDir) console.log("PASS fixture-only put-away panel: Arabic mobile clears shelf projection and explains tracked-stock review; English disabled and viewer refusal");
   } finally { await browser.close(); }
 }
 

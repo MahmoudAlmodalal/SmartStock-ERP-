@@ -140,6 +140,7 @@ def putaway_race_snapshot():
 
 OPERATOR_PREVIEW_SITE = "fixture-putaway-preview-ci-a.smartstock.localhost"
 OPERATOR_SOURCE_KEY = "49d5763c-4c48-428e-ac84-b0e319e55d80"
+OPERATOR_TRACKED_PRODUCT = "a0000000-0000-4000-8002-000000000099"
 
 
 def _operator_preview_scope():
@@ -160,6 +161,18 @@ def prepare_operator_preview():
     supplier = frappe.db.get_value("Supplier", {"supplier_name": SUPPLIER}, "name")
     if not row or not supplier:
         raise ValueError("The test receipt source cannot be verified.")
+    # Catalog setup only: the isolated tracked item has no receipt, serial numbers,
+    # balances or movement. It must never be treated as the ordinary fixture item.
+    from smartstock.fixtures import _record
+
+    frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+    item = _record("Item", "SS-SYNTHETIC-PUTAWAY-SERIAL", item_code="SS-SYNTHETIC-PUTAWAY-SERIAL",
+                   item_name="Synthetic tracked put-away boundary",
+                   item_group=frappe.db.get_value("Item Group", {"is_group": 0}), stock_uom="Nos",
+                   is_stock_item=1, has_serial_no=1, has_batch_no=0, disabled=0)
+    _record("SmartStock Company Product", OPERATOR_TRACKED_PRODUCT, company=COMPANY_A, sku="PUTAWAY-TRACKED-CI",
+            item=item, unit_code="pcs", active=1)
+    frappe.db.commit()
     return {ROUTE_PROFILE: {access.company_id: {access.warehouse_id: row.incoming_hold}},
             SOURCE_PROFILE: {access.company_id: {access.warehouse_id: {OPERATOR_SOURCE_KEY: {
                 "product": PRODUCT_A, "receipt": row.source_receipt, "detail": row.source_detail,

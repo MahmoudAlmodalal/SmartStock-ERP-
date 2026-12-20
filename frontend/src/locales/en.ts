@@ -82,6 +82,7 @@ export default {
     receiptLimit: "Units still movable from this receipt line: {quantity}.",
     benchLimit: "Units available on the bench: {quantity}.",
     quantityUnavailable: "Enter a whole quantity within the movable stock for this receipt line.",
+    identityReview: "Keep this item on the receiving bench. Review its serial or batch number before put-away.",
     scopeUnavailable: "Refresh the preview for this product and shelf.",
   },
   currentPage: "Current page",

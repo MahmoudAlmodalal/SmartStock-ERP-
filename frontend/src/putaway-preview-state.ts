@@ -19,6 +19,8 @@ export type PutawaySnapshot = PutawayScope & {
 };
 export const PREVIEW_TIMEOUT_MS = 8_000;
 
+export class PutawayIdentityReviewRequired extends Error {}
+
 type ReadPreview = (scope: PutawayScope, signal: AbortSignal) => Promise<PutawaySnapshot>;
 
 const scopeKeys: (keyof PutawaySelection)[] = [
@@ -35,6 +37,7 @@ export function usePutawayPreview(selection: Ref<PutawaySelection | null>, read:
   const snapshot = ref<PutawaySnapshot | null>(null);
   const loading = ref(false);
   const unavailable = ref(false);
+  const identityReview = ref(false);
   let pending: AbortController | null = null;
   let deadline: ReturnType<typeof setTimeout> | undefined;
 
@@ -48,7 +51,7 @@ export function usePutawayPreview(selection: Ref<PutawaySelection | null>, read:
     pending?.abort();
     pending = null;
     snapshot.value = scope.value = null;
-    loading.value = unavailable.value = false;
+    loading.value = unavailable.value = identityReview.value = false;
   }
   watch(scopeKeys.map(key => () => selection.value?.[key]), clear, { flush: "sync" });
   onScopeDispose(clear);
@@ -83,8 +86,11 @@ export function usePutawayPreview(selection: Ref<PutawaySelection | null>, read:
       if (pending !== request || request.signal.aborted) return;
       if (result && samePutawayScope(current, result)) snapshot.value = result;
       else unavailable.value = true;
-    } catch {
-      if (pending === request && !request.signal.aborted) unavailable.value = true;
+    } catch (error) {
+      if (pending === request && !request.signal.aborted) {
+        identityReview.value = error instanceof PutawayIdentityReviewRequired;
+        unavailable.value = !identityReview.value;
+      }
     } finally {
       if (pending === request) {
         stopDeadline();
@@ -94,7 +100,7 @@ export function usePutawayPreview(selection: Ref<PutawaySelection | null>, read:
     }
   }
 
-  return { scope, snapshot, loading, unavailable, refresh };
+  return { scope, snapshot, loading, unavailable, identityReview, refresh };
 }
 
 export type PutawaySourceScope = Omit<PutawaySelection, "receiptLineKey">;
@@ -128,6 +134,7 @@ export function usePutawaySourceChoices(selection: Ref<PutawaySourceScope | null
   const selectedKey = ref("");
   const sourceLoading = ref(false);
   const sourceUnavailable = ref(false);
+  const sourceIdentityReview = ref(false);
   let pending: AbortController | null = null;
   let deadline: ReturnType<typeof setTimeout> | undefined;
 
@@ -142,7 +149,7 @@ export function usePutawaySourceChoices(selection: Ref<PutawaySourceScope | null
     pending = null;
     selectedKey.value = "";
     sourceChoices.value = null;
-    sourceLoading.value = sourceUnavailable.value = false;
+    sourceLoading.value = sourceUnavailable.value = sourceIdentityReview.value = false;
   }
 
   watch(sourceScopeKeys.map(key => () => selection.value?.[key]), clear, { flush: "sync" });
@@ -170,8 +177,11 @@ export function usePutawaySourceChoices(selection: Ref<PutawaySourceScope | null
       const checked = checkedSources(active, result);
       if (checked) sourceChoices.value = checked;
       else sourceUnavailable.value = true;
-    } catch {
-      if (pending === request && !request.signal.aborted) sourceUnavailable.value = true;
+    } catch (error) {
+      if (pending === request && !request.signal.aborted) {
+        sourceIdentityReview.value = error instanceof PutawayIdentityReviewRequired;
+        sourceUnavailable.value = !sourceIdentityReview.value;
+      }
     } finally {
       if (pending === request) {
         stopDeadline();
@@ -190,5 +200,5 @@ export function usePutawaySourceChoices(selection: Ref<PutawaySourceScope | null
     return current && selectedKey.value ? { ...current, receiptLineKey: selectedKey.value } : null;
   });
 
-  return { sourceChoices, selectedKey, sourceLoading, sourceUnavailable, chosenSelection, refreshSources, selectSource };
+  return { sourceChoices, selectedKey, sourceLoading, sourceUnavailable, sourceIdentityReview, chosenSelection, refreshSources, selectSource };
 }
