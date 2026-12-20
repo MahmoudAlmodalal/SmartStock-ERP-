@@ -1051,7 +1051,7 @@ class TestSupplierInvoice(IntegrationTestCase):
                     *scope, source_key=str(uuid4()), review_key=str(uuid4()))), "putaway_identity_review_required")
         self.assertEqual(counts(), snapshot)
 
-    def test_native_tracked_purchase_receipt_keeps_exact_serial_lot_pairs_on_incoming_hold(self):
+    def test_native_tracked_incoming_hold_moves_only_the_selected_serial_lot_pair(self):
         import re
         from uuid import uuid4
 
@@ -1175,6 +1175,49 @@ class TestSupplierInvoice(IntegrationTestCase):
                 COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01)), "putaway_identity_review_required")
         self.assertEqual(counts(), (before[0] + 2, *before[1:]))
         self.assertEqual((balance(hold), balance(shelf)), (2, shelf_before))
+
+        # This is a native inventory document on a disposable site, not a
+        # SmartStock confirmation route. The unrelated receipt stays on hold.
+        first, other = expected_pairs
+        first_lot = batch_name(item, first.lot)
+        with _as_erpnext():
+            move = frappe.get_doc({
+                "doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": company,
+                "items": [{"item_code": item, "qty": 1, "s_warehouse": hold, "t_warehouse": shelf,
+                           "use_serial_batch_fields": 1, "serial_no": first.serial, "batch_no": first_lot}],
+            })
+            move.flags.ignore_permissions = True
+            move.insert()
+            move.submit()
+
+        transfer_ledger = frappe.get_all(
+            "Stock Ledger Entry", {"company": company, "item_code": item, "is_cancelled": 0,
+                                   "voucher_type": "Stock Entry", "voucher_no": move.name},
+            ["voucher_detail_no", "warehouse", "actual_qty", "serial_and_batch_bundle"],
+        )
+        self.assertCountEqual([(row.voucher_detail_no, row.warehouse, row.actual_qty) for row in transfer_ledger],
+                              [(move.items[0].name, hold, -1), (move.items[0].name, shelf, 1)])
+        self.assertEqual(len({row.serial_and_batch_bundle for row in transfer_ledger}), 2)
+        for row in transfer_ledger:
+            self.assertTrue(row.serial_and_batch_bundle)
+            native_rows = frappe.get_all(
+                "Serial and Batch Entry", {"parent": row.serial_and_batch_bundle, "parentfield": "entries",
+                                           "parenttype": "Serial and Batch Bundle", "docstatus": 1},
+                ["serial_no", "batch_no", "qty"],
+            )
+            self.assertEqual([(entry.serial_no, entry.batch_no, entry.qty) for entry in native_rows],
+                             [(first.serial, first_lot, row.actual_qty)])
+        for identity, warehouse in ((first, shelf), (other, hold)):
+            self.assertTrue(frappe.db.exists("Serial No", {"name": identity.serial, "item_code": item,
+                                                          "company": company, "warehouse": warehouse,
+                                                          "batch_no": batch_name(item, identity.lot),
+                                                          "status": "Active"}))
+        for receipt, child in receipts:
+            self.assertTrue(frappe.db.exists("Purchase Receipt Item", {"name": child, "parent": receipt,
+                                                                      "serial_and_batch_bundle": movements[child].serial_and_batch_bundle}))
+        self.assertEqual((balance(hold), balance(shelf)), (1, shelf_before + 1))
+        self.assertEqual(_allocate(item, 2, shelves, {}), ([(shelf, 1)], 1))
+        self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 1, before[3]))
 
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
         import re
