@@ -12,7 +12,7 @@ from frappe.utils.file_manager import get_content_hash, save_file
 from smartstock.fixture_data import COMPANY_A
 from smartstock.restore_putaway_fixture import putaway_race_snapshot, putaway_snapshot
 from smartstock.restore_supplier_evidence import fingerprint_rows, supplier_evidence_snapshot
-from smartstock.restore_tracked_fixture import tracked_snapshot
+from smartstock.restore_tracked_fixture import tracked_purchase_order_snapshot, tracked_snapshot
 
 ATTACHMENTS = {
     "smartstock-restore-public.txt": (0, b"SmartStock public restore fixture\n"),
@@ -298,6 +298,7 @@ def snapshot(include_receivables=False, include_supplier_credit=False):
         "supplier_evidence": supplier_evidence_snapshot(COMPANY_A),
         "putaway_evidence": putaway_snapshot(),
         "tracked_evidence": tracked_snapshot(),
+        "tracked_purchase_order_evidence": tracked_purchase_order_snapshot(),
     }
     if include_receivables is True:
         receivables = _receivables_evidence()

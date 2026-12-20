@@ -48,6 +48,7 @@ snapshot() {
 bench --site "$src" execute smartstock.restore_fixture.seed
 bench --site "$src" execute smartstock.restore_putaway_fixture.seed_putaway
 bench --site "$src" execute smartstock.restore_tracked_fixture.seed_tracked
+bench --site "$src" execute smartstock.restore_tracked_fixture.seed_tracked_purchase_orders
 db="$scratch/database.sql.gz"
 pub="$scratch/public.tar"
 priv="$scratch/private.tar"
@@ -86,7 +87,9 @@ assert putaway["count"] == 1, "Missing populated put-away evidence"
 print("PASS put-away evidence snapshot: 1 register record and original transfer verified")
 tracked = restored["tracked_evidence"]
 assert tracked["count"] == 2, "Missing restored native serial–lot links"
+assert restored["tracked_purchase_order_evidence"]["count"] == 2, "Missing restored tracked purchase orders"
 print("PASS tracked evidence snapshot: 2 native serial–lot links verified")
+print("PASS tracked purchase order restore: two exact receipt lines and separate order scopes verified")
 receivables = restored.get("receivable_evidence")
 if sys.argv[2] == "1":
     assert receivables is not None, "Missing required native receivables restore evidence"

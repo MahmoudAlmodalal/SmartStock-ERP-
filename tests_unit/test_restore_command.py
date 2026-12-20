@@ -20,7 +20,7 @@ set -euo pipefail
 [[ $1 == run && $2 == --rm && $3 == -T && $4 == bench ]]
 shift 4
 export PATH="$PWD:$PATH" DB_ROOT_PASSWORD=synthetic ADMIN_PASSWORD=synthetic
-rm -f source-profitability-checked restored-profitability-checked backup-written destination-migrated
+rm -f source-profitability-checked restored-profitability-checked backup-written destination-migrated tracked-po-seeded
 exec "$@"
 ''')
             bench = fake / "bench"
@@ -42,10 +42,13 @@ case "$1" in
             touch putaway-seeded
         elif [[ $2 == smartstock.restore_tracked_fixture.seed_tracked ]]; then
             touch tracked-seeded
+        elif [[ $2 == smartstock.restore_tracked_fixture.seed_tracked_purchase_orders ]]; then
+            touch tracked-po-seeded
         elif [[ $2 == smartstock.restore_fixture.snapshot ]]; then
-            [[ -f putaway-seeded && -f tracked-seeded ]]
+            [[ -f putaway-seeded && -f tracked-seeded && -f tracked-po-seeded ]]
             if [[ $site == restore-* ]]; then [[ -f restored-profitability-checked ]]; fi
             linked_hash=original-links
+            tracked_po_hash=original-po-links
             allocation_hash=original-allocation
             receivable_hash=original-receivables
             preview_disabled=true
@@ -53,6 +56,7 @@ case "$1" in
             supplier_preview_disabled=true
             if [[ $site == restore-* ]]; then
                 linked_hash=${RESTORED_LINKS_HASH:-$linked_hash}
+                tracked_po_hash=${RESTORED_TRACKED_PO_HASH:-$tracked_po_hash}
                 allocation_hash=${RESTORED_ALLOCATION_HASH:-$allocation_hash}
                 receivable_hash=${RESTORED_RECEIVABLE_HASH:-$receivable_hash}
                 preview_disabled=${RESTORED_PREVIEW_DISABLED:-$preview_disabled}
@@ -72,11 +76,11 @@ case "$1" in
             if [[ $include_supplier_credit == 1 && ${INCLUDE_SUPPLIER_CREDIT_EVIDENCE:-1} == 1 ]]; then
                 printf -v supplier_credit ',"supplier_credit_evidence":{"invoices":{"count":2},"ledger":{"count":2,"sha256":"%s"},"preview_disabled":%s}' "$supplier_credit_hash" "$supplier_preview_disabled"
             fi
-            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1},"native_payment_allocations":{"count":1,"sha256":"%s"}},"putaway_evidence":{"count":%s},"tracked_evidence":{"count":%s,"sha256":"%s"}%s%s}\\n' "$allocation_hash" "${PUTAWAY_ROWS:-1}" "${TRACKED_ROWS:-2}" "$linked_hash" "$receivable" "$supplier_credit"
+            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1},"native_payment_allocations":{"count":1,"sha256":"%s"}},"putaway_evidence":{"count":%s},"tracked_evidence":{"count":%s,"sha256":"%s"},"tracked_purchase_order_evidence":{"count":%s,"sha256":"%s"}%s%s}\\n' "$allocation_hash" "${PUTAWAY_ROWS:-1}" "${TRACKED_ROWS:-2}" "$linked_hash" "${TRACKED_PO_ROWS:-2}" "$tracked_po_hash" "$receivable" "$supplier_credit"
         fi
         ;;
     backup)
-        [[ -f source-profitability-checked ]]
+        [[ -f source-profitability-checked && -f tracked-po-seeded ]]
         touch backup-written
         while [[ $# -gt 1 && $1 != --backup-path-conf ]]; do shift; done
         [[ $1 == --backup-path-conf ]]
@@ -122,6 +126,7 @@ esac
             self.assertNotIn("PASS put-away evidence snapshot", empty.stdout)
 
             self.assertIn("PASS tracked evidence snapshot: 2 native serial–lot links verified", completed.stdout)
+            self.assertIn("PASS tracked purchase order restore: two exact receipt lines", completed.stdout)
             self.assertIn("PASS receivables restore preserves invoice and exact dated allocations while preview stays disabled", completed.stdout)
             stock_only = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15,
                                         env={**os.environ, "INCLUDE_RECEIVABLE_EVIDENCE": "0"})
@@ -142,6 +147,8 @@ esac
             for overrides, reason in (
                 ({"TRACKED_ROWS": "0"}, "Missing restored native serial–lot links"),
                 ({"RESTORED_LINKS_HASH": "different-links"}, "different-links"),
+                ({"TRACKED_PO_ROWS": "1"}, "Missing restored tracked purchase orders"),
+                ({"RESTORED_TRACKED_PO_HASH": "wrong-order-line-evidence"}, "wrong-order-line-evidence"),
                 ({"RESTORED_ALLOCATION_HASH": "same-count-different-payment"}, "same-count-different-payment"),
                 ({"RESTORED_RECEIVABLE_HASH": "same-count-different-receivable"}, "same-count-different-receivable"),
                 ({"RESTORED_PREVIEW_DISABLED": "false"}, '"preview_disabled":false'),

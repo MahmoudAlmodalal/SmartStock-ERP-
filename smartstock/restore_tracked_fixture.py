@@ -145,3 +145,124 @@ def tracked_snapshot():
     if by_voucher or not compare_combined_opening(expected, observed)["match"]:
         raise ValueError("Restored native serial–lot links do not match the synthetic manifest.")
     return fingerprint_rows(native_rows)
+
+
+PO_SKU = "RESTORE-SERIAL-ORDER-FIXTURE"
+PO_VENDOR = "Synthetic tracked restore vendor"
+PO_WAREHOUSE = "Synthetic tracked restore bench"
+PRIMARY_SERIALS = tuple(f"RESTORE-PO-SSD-{i:02d}" for i in range(1, 8))
+OTHER_SERIALS = ("RESTORE-PO-SSD-OTHER",)
+
+
+def _order_fixture_product():
+    return frappe.db.get_value(
+        "SmartStock Company Product", {"company": COMPANY_A, "sku": PO_SKU, "active": 1},
+        ["name", "item"], as_dict=True,
+    )
+
+
+def seed_tracked_purchase_orders():
+    """Seed submitted receipt evidence only; no persistent exception is invented."""
+    from frappe.utils import nowdate
+
+    from smartstock.receipts import _tracking_fields
+
+    company, shelf = _scope(SOURCE)
+    if _order_fixture_product():
+        tracked_purchase_order_snapshot()
+        return
+    frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+    with patch("smartstock.access._active_actor", return_value={"login": ADMINISTRATOR, "name": ADMINISTRATOR}):
+        create_product({"company_id": COMPANY_A, "sku": PO_SKU, "name": "Synthetic tracked purchase receipt",
+                        "tracking": "serial", "unit_code": "pcs", "approved_rate": "10.00"})
+    item = _order_fixture_product().item
+    currency = frappe.db.get_value("Company", company, "default_currency")
+    unit = frappe.db.get_value("Item", item, "stock_uom")
+    group = frappe.db.get_value("Warehouse", {"name": shelf, "company": company}, "parent_warehouse")
+    hold = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": PO_WAREHOUSE,
+                           "parent_warehouse": group, "is_group": 0, "company": company
+                           }).insert(ignore_permissions=True).name
+    supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": PO_VENDOR, "supplier_type": "Company",
+                               "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                               }).insert(ignore_permissions=True).name
+    day = nowdate()
+    for qty, serials in ((10, PRIMARY_SERIALS), (1, OTHER_SERIALS)):
+        base_line = {"item_code": item, "rate": 10, "warehouse": hold, "uom": unit,
+                     "stock_uom": unit, "conversion_factor": 1}
+        po = frappe.get_doc({"doctype": "Purchase Order", "company": company, "supplier": supplier,
+                             "currency": currency, "conversion_rate": 1, "schedule_date": day,
+                             "items": [{**base_line, "qty": qty, "schedule_date": day}]})
+        po.flags.ignore_permissions = True
+        po.insert()
+        po.submit()
+        tracking = _tracking_fields(item, {"quantity": str(len(serials)), "serial_numbers": list(serials)})
+        receipt = frappe.get_doc({
+            "doctype": "Purchase Receipt", "company": company, "supplier": supplier,
+            "currency": currency, "conversion_rate": 1, "items": [
+                {**base_line, **tracking, "qty": len(serials), "received_qty": len(serials),
+                 "purchase_order": po.name, "purchase_order_item": po.items[0].name},
+            ],
+        })
+        receipt.flags.ignore_permissions = True
+        receipt.insert()
+        receipt.submit()
+    tracked_purchase_order_snapshot()
+    frappe.db.commit()
+
+
+def tracked_purchase_order_snapshot():
+    """Fingerprint exact native PO, receipt child and ledger on source and restored sites."""
+    from smartstock.receipt_rules import SerialReceivingCounts, review_serial_receiving_counts
+    from smartstock.supplier_purchase_receipt_evidence import TrackedPurchaseOrderLine, read_posted_native_order_serials
+
+    company, _ = _scope(f"{SOURCE}|{TARGET}")
+    product = _order_fixture_product()
+    hold = frappe.db.get_value("Warehouse", {"warehouse_name": PO_WAREHOUSE, "company": company}, "name")
+    supplier = frappe.db.get_value("Supplier", {"supplier_name": PO_VENDOR}, "name")
+    if not product or not hold or not supplier:
+        raise ValueError("Missing synthetic purchase order restore scope.")
+    orders = frappe.get_all("Purchase Order", {"company": company, "supplier": supplier, "docstatus": 1},
+                            pluck="name", limit_page_length=3)
+    if len(orders) != 2:
+        raise ValueError("Expected two distinct submitted purchase orders.")
+    primary_seen = other_seen = False
+    rows = []
+    for order in orders:
+        line = frappe.get_all(
+            "Purchase Order Item", {"parent": order, "parenttype": "Purchase Order", "parentfield": "items",
+                                    "docstatus": 1}, ["name"], limit_page_length=2,
+        )
+        if len(line) != 1:
+            raise ValueError("Expected one source line per synthetic purchase order.")
+        scope = TrackedPurchaseOrderLine(COMPANY_A, WAREHOUSE_A1, hold, order, line[0].name, product.name)
+        ordered, serials = read_posted_native_order_serials(scope, supplier)
+        if ordered == 10 and serials == PRIMARY_SERIALS and not primary_seen:
+            # Eight present is fixture input, not a restored exception record.
+            if review_serial_receiving_counts(ordered, 8, PRIMARY_SERIALS, serials) != SerialReceivingCounts(3, 2, 1, 0):
+                raise ValueError("The restored purchase order shortage or posted evidence is different.")
+            primary_seen = True
+        elif ordered == 1 and serials == OTHER_SERIALS and not other_seen:
+            other_seen = True
+        else:
+            raise ValueError("Restored serials do not match their original purchase orders.")
+        receipt = frappe.get_all(
+            "Purchase Receipt Item", {"purchase_order": order, "purchase_order_item": scope.line, "docstatus": 1,
+                                      "parenttype": "Purchase Receipt", "parentfield": "items"},
+            ["name", "parent", "serial_and_batch_bundle"], limit_page_length=2,
+        )
+        if len(receipt) != 1 or not receipt[0].serial_and_batch_bundle:
+            raise ValueError("Missing exact receipt child or native bundle.")
+        ledger = frappe.db.get_value(
+            "Stock Ledger Entry", {"company": company, "item_code": product.item, "voucher_type": "Purchase Receipt",
+                                  "voucher_no": receipt[0].parent, "voucher_detail_no": receipt[0].name,
+                                  "warehouse": hold, "actual_qty": len(serials), "is_cancelled": 0,
+                                  "serial_and_batch_bundle": receipt[0].serial_and_batch_bundle}, "name",
+        )
+        if not ledger:
+            raise ValueError("Missing original receipt ledger movement.")
+        rows.append({"order": order, "order_line": scope.line, "ordered": ordered, "serials": serials,
+                     "receipt": receipt[0].parent, "receipt_line": receipt[0].name, "ledger": ledger,
+                     "bundle": receipt[0].serial_and_batch_bundle})
+    if not primary_seen or not other_seen:
+        raise ValueError("Missing one of the original synthetic purchase orders.")
+    return fingerprint_rows(rows)
