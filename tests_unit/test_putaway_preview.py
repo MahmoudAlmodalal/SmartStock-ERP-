@@ -70,6 +70,59 @@ class TestPutAwayPreview(unittest.TestCase):
         self.db.set_value.assert_not_called()
         self.db.commit.assert_not_called()
 
+    def test_private_source_choices_show_only_the_verified_selected_product_in_its_scope(self):
+        config = preview.frappe.conf[preview.SOURCE_PROFILE][COMPANY]["warehouse"]
+        config[REVIEW] = {**self.source, "product": "other", "detail": "sibling-child"}
+        result = preview.list_putaway_fixture_sources(COMPANY, "warehouse", "product", "location")
+        self.assertEqual(result, {"companyId": COMPANY, "warehouseId": "warehouse", "locationId": "location",
+                                  "viewerKey": "employee", "choices": [
+                                      {"receiptLineKey": KEY, "productId": "product", "sku": "SKU-1"},
+                                  ]})
+        self.assertNotIn("native-receipt", repr(result))
+        self.assertNotIn("receipt-line", repr(result))
+        self.assertNotIn("private-supplier", repr(result))
+        preview.resolve_putaway_route.assert_called_once_with(COMPANY, "warehouse", "product", "location")
+        preview.verified_native_receipt_lines.assert_called_once()
+        self.db.get_value.assert_not_called()
+        self.db.set_value.assert_not_called()
+        self.db.commit.assert_not_called()
+
+    def test_source_choices_reject_duplicate_entries_for_one_native_line(self):
+        config = preview.frappe.conf[preview.SOURCE_PROFILE][COMPANY]["warehouse"]
+        config[REVIEW] = dict(self.source)
+        with self.assertRaisesRegex(AccessError, "incoming receipt"):
+            preview.list_putaway_fixture_sources(COMPANY, "warehouse", "product", "location")
+        self.db.get_value.assert_not_called()
+        self.db.set_value.assert_not_called()
+
+    def test_source_choices_recheck_warehouse_assignment_before_any_native_evidence_read(self):
+        preview.resolve_putaway_route.side_effect = AccessError("permission_denied", 403, "Unassigned warehouse.")
+        with self.assertRaises(AccessError) as blocked:
+            preview.list_putaway_fixture_sources(COMPANY, "other-warehouse", "product", "location")
+        self.assertEqual(blocked.exception.code, "permission_denied")
+        preview.resolve_putaway_route.assert_called_once_with(COMPANY, "other-warehouse", "product", "location")
+        preview.verified_native_receipt_lines.assert_not_called()
+        self.db.get_value.assert_not_called()
+
+    def test_source_choices_reject_noncanonical_or_oversized_server_manifest(self):
+        config = preview.frappe.conf[preview.SOURCE_PROFILE][COMPANY]["warehouse"]
+        config[KEY.upper()] = config.pop(KEY)
+        with self.assertRaises(AccessError):
+            preview.list_putaway_fixture_sources(COMPANY, "warehouse", "product", "location")
+        config.update({str(idx): self.source for idx in range(preview.MAX_FIXTURE_SOURCES)})
+        with self.assertRaises(AccessError):
+            preview.list_putaway_fixture_sources(COMPANY, "warehouse", "product", "location")
+        preview.verified_native_receipt_lines.assert_not_called()
+        self.db.get_value.assert_not_called()
+
+    def test_source_choices_are_refused_outside_the_disposable_fixture(self):
+        self.local.site = "production.invalid"
+        with self.assertRaises(AccessError) as blocked:
+            preview.list_putaway_fixture_sources(COMPANY, "warehouse", "product", "location")
+        self.assertEqual(blocked.exception.code, "permission_denied")
+        preview.resolve_putaway_route.assert_not_called()
+        preview.verified_native_receipt_lines.assert_not_called()
+
     def test_multi_product_preview_uses_only_the_selected_native_child_and_public_fields(self):
         self.source["manifest"] = [
             {"product": "other", "accepted_quantity": 3, "unit_rate": "18"},

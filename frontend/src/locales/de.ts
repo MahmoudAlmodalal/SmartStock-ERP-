@@ -63,6 +63,10 @@ const de: typeof en = {
     none: "Keine",
   },
   putawayPreview: {
+    sourcePicker: "Wareneingangsposition",
+    refreshSources: "Verfügbare Wareneingangspositionen laden",
+    chooseSource: "Wareneingangsposition auswählen",
+    noSources: "Für diese Auswahl wurden keine geeigneten Positionen bestätigt.",
     refresh: "Vorschau aktualisieren",
     loading: "Vorschau wird geladen…",
     destination: "Ziel",

@@ -63,6 +63,10 @@ const ar: typeof en = {
     none: "لا يوجد",
   },
   putawayPreview: {
+    sourcePicker: "بند الاستلام",
+    refreshSources: "اقرأ بنود الاستلام المتاحة",
+    chooseSource: "اختر بند الاستلام",
+    noSources: "لم يتم التحقق من أي بند لهذا الاختيار.",
     refresh: "تحديث المعاينة",
     loading: "جارٍ تحميل المعاينة…",
     destination: "وجهة النقل",

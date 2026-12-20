@@ -2,7 +2,7 @@
 import { createApp, h, ref } from "vue";
 import PutawayPreviewPanel from "./PutawayPreviewPanel.vue";
 import { applyLocale, LOCALES, locale, type Locale } from "./i18n";
-import type { PutawayScope } from "./putaway-preview-state";
+import type { PutawayScope, PutawaySourceScope } from "./putaway-preview-state";
 
 const copy = {
   ar: ["معاينة النقل داخل المستودع", "بيانات تجريبية فقط. لا اتصال بالنظام ولا تغيير للمخزون.", "اللغة", "سند الاستلام", "سطر الصنف"],
@@ -28,10 +28,26 @@ const isLine = (value: string): value is Line => Object.hasOwn(fixture, value);
 if (import.meta.env.DEV) {
   applyLocale("ar");
   const selected = ref<{ receipt: Receipt; line: Line }>({ receipt: "demo-a", line: "demo-a" });
+  const showScopedPicker = new URLSearchParams(location.search).has("sources");
+  const scopedFixtures = new Map(Object.entries({
+    ...fixture,
+    "sample-other-ssd-receipt": { ...fixture["demo-a"], receiptRemaining: 1 },
+  }));
   const read = async (scope: PutawayScope, signal: AbortSignal) => {
     signal.throwIfAborted();
-    if (!isLine(scope.receiptLineKey)) throw new Error("No sample");
-    return { ...scope, ...fixture[scope.receiptLineKey] };
+    const match = scopedFixtures.get(scope.receiptLineKey);
+    if (!match || (!showScopedPicker && !isLine(scope.receiptLineKey)) ||
+        match.warehouseId !== scope.warehouseId || match.sku !== scope.productId ||
+        `${match.warehouseId}:${match.shelfCode}` !== scope.locationId) throw new Error("No sample");
+    return { ...scope, ...match };
+  };
+  const readSources = async (scope: PutawaySourceScope, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    return { companyId: scope.companyId, warehouseId: scope.warehouseId, locationId: scope.locationId,
+      viewerKey: scope.viewerKey, choices: [...scopedFixtures].filter(([, row]) => row.warehouseId === scope.warehouseId &&
+        row.sku === scope.productId && `${row.warehouseId}:${row.shelfCode}` === scope.locationId)
+        .map(([receiptLineKey, row]) => ({ receiptLineKey, productId: scope.productId, sku: row.sku })),
+    };
   };
   createApp({
     setup: () => () => {
@@ -39,6 +55,9 @@ if (import.meta.env.DEV) {
       const { receipt, line } = selected.value;
       const current = fixture[line];
       const options: readonly Line[] = receipts[receipt].lines;
+      const scope = { companyId: "sample", warehouseId: current.warehouseId,
+        locationId: current.warehouseId + ":" + current.shelfCode, productId: current.sku, viewerKey: "sample-operator",
+      };
       return [
         h("h1", labels[0]),
         h("p", { role: "note" }, labels[1]),
@@ -65,9 +84,9 @@ if (import.meta.env.DEV) {
           },
         }, options.map(value => h("option", { value }, fixture[value].sku)))]),
         h(PutawayPreviewPanel, {
-          selection: { companyId: "sample", warehouseId: current.warehouseId,
-            locationId: current.warehouseId + ":" + current.shelfCode,
-            productId: current.sku, viewerKey: "sample-operator", receiptLineKey: line },
+          selection: showScopedPicker ? null : { ...scope, receiptLineKey: line },
+          sourceScope: showScopedPicker ? scope : undefined,
+          readSources: showScopedPicker ? readSources : undefined,
           read,
         }),
       ];

@@ -77,6 +77,36 @@ try {
   assert.equal(await page.locator('form,button[type="submit"]').count(), 0);
   assert.deepEqual(outbound, []);
   console.log("PASS developer put-away preview: mobile RTL, receipt reset and no API or write");
+
+  assert.equal((await page.goto(new URL("putaway-demo.html?sources", base).href))?.status(), 200);
+  await el("source-refresh").click();
+  const choices = el("source-line");
+  await choices.waitFor();
+  assert.equal(await choices.inputValue(), "");
+  assert.deepEqual(await choices.locator("option").evaluateAll(rows => rows.map(row => row.value)),
+    ["", "demo-a", "sample-other-ssd-receipt"]);
+  assert.equal(await el("refresh").count(), 0);
+  await choices.selectOption("sample-other-ssd-receipt");
+  await refresh();
+  assert.match(await el("receipt-remaining").textContent(), /^[1١]$/);
+  assert.equal(await page.locator("html").getAttribute("dir"), "rtl");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await el("demo-receipt").selectOption("demo-c");
+  await el("preview").waitFor({ state: "detached" });
+  assert.equal(await choices.count(), 0, "Changing warehouse must discard the old receipt choices.");
+  await el("source-refresh").click();
+  await choices.waitFor();
+  assert.deepEqual(await choices.locator("option").evaluateAll(rows => rows.map(row => row.value)), ["", "demo-c"]);
+  assert.equal(await choices.inputValue(), "");
+  await choices.selectOption("demo-c");
+  await page.locator("select").first().selectOption("en");
+  await refresh();
+  assert.equal(await el("warehouse").textContent(), "South sample warehouse");
+  assert.equal(await el("receipt-remaining").textContent(), "0");
+  assert.equal(await el("projection").count(), 0);
+  assert.equal(await page.locator('form,button[type="submit"]').count(), 0);
+  assert.deepEqual(outbound, []);
+  console.log("PASS developer put-away source picker: identical SKUs stay distinct and changing scope clears choices without API or write");
 } finally {
   await browser.close();
 }

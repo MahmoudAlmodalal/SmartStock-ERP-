@@ -61,6 +61,10 @@ export default {
     none: "None",
   },
   putawayPreview: {
+    sourcePicker: "Receipt line",
+    refreshSources: "Read eligible receipt lines",
+    chooseSource: "Choose a receipt line",
+    noSources: "No eligible lines were verified for this selection.",
     refresh: "Refresh preview",
     loading: "Loading preview…",
     destination: "Destination",

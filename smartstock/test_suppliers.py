@@ -1016,7 +1016,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.fixture_data import WAREHOUSE_A1
         from smartstock.orders import _allocate, _shelves
         from smartstock.putaway_rehearsal import post_putaway_rehearsal
-        from smartstock.putaway_preview import SOURCE_PROFILE, putaway_fixture_preview
+        from smartstock.putaway_preview import SOURCE_PROFILE, list_putaway_fixture_sources, putaway_fixture_preview
         from smartstock.putaway_register import DOCTYPE
         from smartstock.putaway_route import ROUTE_PROFILE
         from smartstock.restore_fixture import FIXTURE_SITE
@@ -1101,6 +1101,19 @@ class TestSupplierInvoice(IntegrationTestCase):
         config = {ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}},
                   SOURCE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: sources}}}
         with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+            def choices(index):
+                return list_putaway_fixture_sources(COMPANY_A, WAREHOUSE_A1, products[index], LOCATION_A1_A01)
+
+            self.assertEqual(code(self, lambda: choices(0)), "putaway_preview_unavailable")
+            with patch.dict(sources, {key: sources[key] for key in keys}, clear=True):
+                available = (choices(0), choices(1))
+                self.assertEqual([row["choices"][0]["receiptLineKey"] for row in available], list(keys))
+                self.assertEqual([row["choices"][0]["productId"] for row in available], list(products))
+                self.assertEqual([len(row["choices"]) for row in available], [1, 1])
+                self.assertTrue(all(row["viewerKey"] == SINGLE_RECEIVER for row in available))
+                self.assertTrue(all(set(row["choices"][0]) == {"receiptLineKey", "productId", "sku"} for row in available))
+                self.assertTrue(all(receipt.name not in repr(row) and supplier.name not in repr(row) for row in available))
+            self.assertEqual(counts(), before)
             previews = (forecast(0), forecast(1))
             self.assertEqual(tuple(map(observed, previews)), ((2, 2, 0), (3, 3, 0)))
             self.assertEqual([(preview["warehouseName"], preview["shelfCode"]) for preview in previews],

@@ -17,6 +17,7 @@ from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, v
 
 SOURCE_PROFILE = "smartstock_putaway_preview_sources"
 MAX_SAFE_UNITS = 9_007_199_254_740_991
+MAX_FIXTURE_SOURCES = 32
 
 
 def _unavailable():
@@ -59,19 +60,20 @@ def _expected_line(mapping):
     return ExpectedReceiptLine(mapping["product"], mapping["accepted_quantity"], rate)
 
 
-def putaway_fixture_preview(company_id, warehouse_id, product_id, location_id, *, source_key, review_key):
-    _fixture_only()
-    route = resolve_putaway_route(company_id, warehouse_id, product_id, location_id)
-    access = route.access
-    if access.erpnext_company != "Fixture Company A":
-        raise _unavailable()
-    source_key = public_uuid(source_key, "source_key")
-    review_key = public_uuid(review_key, "review_key")
-
+def _source_profile(access):
     def child(mapping, key):
         return mapping.get(key) if isinstance(mapping, dict) else None
 
-    configured = child(child(child(frappe.conf.get(SOURCE_PROFILE), access.company_id), access.warehouse_id), source_key)
+    if access.erpnext_company != "Fixture Company A":
+        raise _unavailable()
+    configured = child(child(frappe.conf.get(SOURCE_PROFILE), access.company_id), access.warehouse_id)
+    if not isinstance(configured, dict) or len(configured) > MAX_FIXTURE_SOURCES:
+        raise _unavailable()
+    return configured
+
+
+def _verified_source(route, configured):
+    access = route.access
     if (not isinstance(configured, dict) or configured.get("product") != access.product.product_id
         or not all(isinstance(configured.get(k), str) and configured[k].strip() for k in ("receipt", "detail", "supplier"))):
         raise _unavailable()
@@ -90,7 +92,47 @@ def putaway_fixture_preview(company_id, warehouse_id, product_id, location_id, *
                 and line.product_id == access.product.product_id]
     if len(selected) != 1:
         raise _unavailable()
-    source = selected[0]
+    return selected[0]
+
+
+def list_putaway_fixture_sources(company_id, warehouse_id, product_id, location_id):
+    """List selectable opaque keys for a private warehouse rehearsal, not available quantities.
+
+    A listed key is not authority to post. A fresh preview must still verify the
+    exact source, current native quantities, and destination when it is selected.
+    """
+    _fixture_only()
+    route = resolve_putaway_route(company_id, warehouse_id, product_id, location_id)
+    access = route.access
+    config = _source_profile(access)
+    choices = []
+    seen_native = set()
+    for key, configured in config.items():
+        if not isinstance(configured, dict) or not isinstance(configured.get("product"), str):
+            raise _unavailable()
+        if configured["product"] != access.product.product_id:
+            continue
+        source_key = public_uuid(key, "source_key")
+        if key != source_key:
+            raise _unavailable()
+        source = _verified_source(route, configured)
+        identity = (source.receipt, source.receipt_line_id)
+        if identity in seen_native:
+            raise _unavailable()
+        seen_native.add(identity)
+        choices.append({"receiptLineKey": source_key, "productId": access.product.product_id, "sku": access.product.sku})
+    return {"companyId": access.company_id, "warehouseId": access.warehouse_id, "locationId": route.location_id,
+            "viewerKey": access.actor, "choices": choices}
+
+
+def putaway_fixture_preview(company_id, warehouse_id, product_id, location_id, *, source_key, review_key):
+    _fixture_only()
+    route = resolve_putaway_route(company_id, warehouse_id, product_id, location_id)
+    access = route.access
+    source_key = public_uuid(source_key, "source_key")
+    review_key = public_uuid(review_key, "review_key")
+    configured = _source_profile(access).get(source_key)
+    source = _verified_source(route, configured)
     received = _units(source.quantity)
 
     saved = frappe.get_all(DOCTYPE, filters={"company": access.company_id, "source_receipt": source.receipt,
