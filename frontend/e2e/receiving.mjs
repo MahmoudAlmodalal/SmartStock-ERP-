@@ -468,6 +468,22 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.click('[data-test="nav-warehouse"]');
   await page.locator('[data-test="warehouse-shelf"]').first().waitFor();
   const shelfContents = url => url.pathname.endsWith(".list_shelf_contents");
+  const acceptedStock = page.locator('[data-test="warehouse-total-on-hand"]');
+  const priorStock = await acceptedStock.innerText();
+  await page.route(shelfContents, async route => {
+    const response = await route.fetch();
+    const { message } = await response.json();
+    await route.fulfill({ response, json: { message: { ...message, totals: { ...message.totals, on_hand: "" } } } });
+  }, { times: 1 });
+  await page.locator('[data-test="warehouse-refresh-stock"]').click();
+  const retryStock = page.locator('[data-test="warehouse-retry"]');
+  await retryStock.waitFor();
+  const hiddenBadStock = await acceptedStock.count() === 0 &&
+    await page.locator('[data-test="warehouse-shelf"]').count() === 0;
+  await retryStock.click();
+  await acceptedStock.waitFor();
+  check("warehouse refuses malformed quantities and only displays a fresh verified stock reply",
+    hiddenBadStock && await acceptedStock.innerText() === priorStock && await retryStock.count() === 0);
   const expiredReply = route => route.fulfill({ status: 401, json: {
     error: { code: "authentication_required", message: "Mock session ended" },
   } });

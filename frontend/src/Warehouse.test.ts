@@ -215,6 +215,34 @@ describe("warehouse shelf search", () => {
     expect(shownShelf()).toBe("A-01");
   });
 
+  it("does not show invalid stock as zero and refreshes the exact search on retry", async () => {
+    const empty = shelf("BAD-TOTAL");
+    empty.totals.on_hand = "";
+    const badItem = shelf("BAD-ITEM");
+    badItem.shelves[0]!.items = [{ product_id: null, sku: "RAM", name: "Memory", unit_code: "pcs",
+      quantity: "1", reserved_quantity: "wrong", available_quantity: "-1" }];
+    const good = shelf("ZERO");
+    good.shelves[0]!.items = [{ product_id: null, sku: "RAM", name: "Memory", unit_code: "pcs",
+      quantity: "0", reserved_quantity: "1.5", available_quantity: "-1.5" }];
+    const fetch = vi.spyOn(api, "shelfContents").mockResolvedValueOnce(shelf("FIRST"))
+      .mockResolvedValueOnce(empty).mockResolvedValueOnce(badItem).mockResolvedValueOnce(good);
+    mount("WH-A");
+    await finish();
+    search(" RAM ");
+    await vi.advanceTimersByTimeAsync(250);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(root.querySelector('[role="alert"]')).not.toBeNull();
+      expect(root.querySelector('[data-test="warehouse-total-on-hand"]')).toBeNull();
+      expect(shownShelf()).toBeUndefined();
+      root.querySelector<HTMLButtonElement>('[data-test="warehouse-retry"]')!.click();
+      await finish();
+    }
+    expect(fetch.mock.calls.slice(1)).toEqual(Array.from({ length: 3 }, () => ["company", "RAM", 1, "WH-A"]));
+    expect(shownShelf()).toBe("ZERO");
+    expect(root.querySelector('[data-test="warehouse-total-on-hand"]')?.textContent).toBe("0");
+    expect(root.querySelector('[data-test="warehouse-item"]')).not.toBeNull();
+  });
+
   it("refreshes the current search and mounted warehouse page once", async () => {
     const result = pending();
     const fetch = vi.spyOn(api, "shelfContents").mockResolvedValueOnce({ ...shelf("INITIAL"), total: 101 })

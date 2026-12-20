@@ -36,13 +36,32 @@ function submitSearch() {
 }
 
 
+function isQuantity(value: unknown): boolean {
+  // ERPNext returns formatted decimals. An empty string must not become a real zero.
+  return typeof value === "string" && value.length <= 64 && value.trim() === value &&
+    /^-?\d+(?:\.\d+)?$/.test(value);
+}
+
+function validTotals(value: ShelfContents["totals"] | ShelfContents["shelves"][number]["totals"] | undefined): boolean {
+  return !!value && [value.on_hand, value.reserved, value.available].every(isQuantity);
+}
+
+function validItems(items: ShelfContents["shelves"][number]["items"]): boolean {
+  return Array.isArray(items) && items.every(item => !!item &&
+    [item.quantity, item.reserved_quantity, item.available_quantity].every(isQuantity));
+}
+
 function verifyPage(result: ShelfContents, expectedPage: number, warehouse?: string, shelf?: string) {
   if (result?.page !== expectedPage || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
     !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.shelves) ||
+    !validTotals(result.totals) || !Number.isSafeInteger(result.totals.shelves) || result.totals.shelves < 0 ||
+    (result.totals.unavailable !== undefined && !isQuantity(result.totals.unavailable)) ||
+    result.shelves.some(row => !row || !validTotals(row.totals) || !validItems(row.items)) ||
+    (result.staging !== null && (!result.staging || !validTotals(result.staging.totals) || !validItems(result.staging.items))) ||
     (warehouse && (result.staging || result.shelves.some(row => row.warehouse_id !== warehouse))) ||
     (shelf && (result.staging || result.total > 1 || result.shelves.length > 1 ||
       result.shelves.some(row => row.location_id !== shelf)))) {
-    throw new ApiError("server", 502, "Warehouse shelves did not match the requested page or warehouse.");
+    throw new ApiError("server", 502, "Warehouse shelves or quantities did not match the requested stock view.");
   }
 }
 
@@ -133,7 +152,7 @@ const input = "field";
       </div>
       <p v-else-if="!loaded" role="status" class="mt-3 text-sm">{{ t("loading") }}</p>
       <template v-else-if="data">
-        <Pager :total="data.total" :page="data.page" @change="load"/>
+        <Pager :total="data.total" :page="data.page" :page-size="data.page_size" @change="load"/>
         <div v-if="filtered" class="mt-3 flex flex-wrap items-center gap-2">
           <p role="status" data-test="warehouse-filtered-totals">{{ t("warehouseFilteredTotals") }}</p>
           <button type="button" class="action" data-test="warehouse-clear-search" @click="clearSearch">
