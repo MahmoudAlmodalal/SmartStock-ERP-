@@ -11,6 +11,8 @@ from decimal import Decimal, InvalidOperation
 import frappe
 
 from smartstock.access import AccessError
+from smartstock.receipt_rules import batch_name
+from smartstock.tracked_putaway_match import IdentityReviewRequired, ReceiptIdentityEvidence, reviewed_quantity
 
 
 @dataclass(frozen=True)
@@ -110,3 +112,41 @@ def verified_native_receipt_lines(access, receipt_id, native_supplier, warehouse
     if posted != set(expected_movement):
         raise _unverified()
     return tuple(result)
+
+
+def read_current_native_receipt_serials(receipt: ReceiptIdentityEvidence) -> ReceiptIdentityEvidence:
+    """Read exact active serial cards still at the historically verified intake location.
+
+    A trusted caller supplies verified original receipt evidence and warehouse scope.
+    This does not authorize stock movements, lock quantity, or serve operator requests.
+    """
+    if type(receipt) is not ReceiptIdentityEvidence or receipt.mode not in ("serial", "serial_batch"):
+        raise IdentityReviewRequired()
+    scope = receipt.scope
+    reviewed_quantity(scope, receipt, receipt.rows)
+    company = frappe.db.get_value("SmartStock Company", scope.company, "company")
+    item = frappe.db.get_value("SmartStock Company Product", {"name": scope.product, "company": scope.company,
+                                                            "active": 1}, "item")
+    group = frappe.db.get_value("SmartStock Warehouse", {"name": scope.warehouse, "company": scope.company,
+                                                        "active": 1}, "warehouse")
+    hold = scope.source_location
+    if (not company or not item or not group or not frappe.db.exists(
+        "Warehouse", {"name": hold, "company": company, "parent_warehouse": group, "is_group": 0, "disabled": 0},
+    ) or frappe.db.exists("SmartStock Location", {"erpnext_warehouse": hold})):
+        raise IdentityReviewRequired()
+
+    expected = {row.serial: row for row in receipt.rows}
+    found = set()
+    rows = frappe.get_all(
+        "Serial No", {"name": ["in", list(expected)], "company": company, "item_code": item,
+                      "warehouse": hold, "status": "Active"},
+        ["name", "company", "item_code", "warehouse", "status", "batch_no"],
+    )
+    for row in rows:
+        original = expected.get(row.name)
+        if (original is None or row.name in found
+            or (row.company, row.item_code, row.warehouse, row.status) != (company, item, hold, "Active")
+            or (row.batch_no or None) != (batch_name(item, original.lot) if original.lot is not None else None)):
+            raise IdentityReviewRequired()
+        found.add(row.name)
+    return ReceiptIdentityEvidence(scope, receipt.mode, tuple(part for part in receipt.rows if part.serial in found))

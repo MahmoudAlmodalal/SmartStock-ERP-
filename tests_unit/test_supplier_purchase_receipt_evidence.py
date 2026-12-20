@@ -86,3 +86,55 @@ class TestProspectiveNativeSupplierReceiptEvidence(unittest.TestCase):
         self.item.has_serial_no = 1
         with self.assertRaises(evidence.AccessError):
             self.read()
+
+
+class TestTrackedHeldSerialCardRead(unittest.TestCase):
+    def setUp(self):
+        from smartstock.tracked_putaway_match import Identity, ReceiptIdentityEvidence, ReceiptLine
+
+        self.first = Identity("SER-01", "LOT-1", 1)
+        self.second = Identity("SER-02", "LOT-1", 1)
+        self.scope = ReceiptLine("smart-a", "zone-a", "native-hold", "receipt", "receipt-child", "product-a")
+        self.receipt = ReceiptIdentityEvidence(self.scope, "serial_batch", (self.first, self.second))
+        self.db = Mock()
+        self.db.get_value.side_effect = lambda kind, *_, **__: {
+            "SmartStock Company": "Native A", "SmartStock Company Product": "ITEM-A",
+            "SmartStock Warehouse": "Native group",
+        }[kind]
+        self.db.exists.side_effect = lambda kind, *_: kind == "Warehouse"
+        self.card = Row(name=self.second.serial, company="Native A", item_code="ITEM-A", warehouse="native-hold",
+                        status="Active", batch_no=evidence.batch_name("ITEM-A", self.second.lot))
+        self.cards = Mock(return_value=[self.card])
+        self.enterContext(patch.object(evidence.frappe, "db", self.db, create=True))
+        self.enterContext(patch.object(evidence.frappe, "get_all", self.cards, create=True))
+
+    def test_current_read_only_returns_serials_still_at_the_exact_unmapped_hold(self):
+        self.assertEqual(evidence.read_current_native_receipt_serials(self.receipt).rows, (self.second,))
+        self.cards.assert_called_once_with(
+            "Serial No", {"name": ["in", ["SER-01", "SER-02"]], "company": "Native A", "item_code": "ITEM-A",
+                          "warehouse": "native-hold", "status": "Active"},
+            ["name", "company", "item_code", "warehouse", "status", "batch_no"],
+        )
+        self.db.set_value.assert_not_called()
+        self.db.commit.assert_not_called()
+
+    def test_empty_is_not_replaced_by_a_receipt_or_batch_quantity(self):
+        self.cards.return_value = []
+        self.assertEqual(evidence.read_current_native_receipt_serials(self.receipt).rows, ())
+
+    def test_mapped_or_wrong_parent_hold_is_refused_before_reading_serials(self):
+        for exists in (lambda *_: False, lambda *_: True):
+            self.db.exists.side_effect = exists
+            with self.assertRaises(evidence.IdentityReviewRequired):
+                evidence.read_current_native_receipt_serials(self.receipt)
+        self.cards.assert_not_called()
+
+    def test_refuses_duplicate_or_conflicting_card_including_exact_native_batch_mismatch(self):
+        for key, value in (("name", "SER-03"), ("company", "Other Co"), ("warehouse", "Quarantine"),
+                           ("item_code", "OTHER"), ("batch_no", "LOT-1"), ("status", "Inactive")):
+            self.cards.return_value = [Row(**{**vars(self.card), key: value})]
+            with self.subTest(key=key), self.assertRaises(evidence.IdentityReviewRequired):
+                evidence.read_current_native_receipt_serials(self.receipt)
+        self.cards.return_value = [self.card, self.card]
+        with self.assertRaises(evidence.IdentityReviewRequired):
+            evidence.read_current_native_receipt_serials(self.receipt)

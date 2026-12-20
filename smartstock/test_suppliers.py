@@ -1063,6 +1063,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.putaway_route import ROUTE_PROFILE
         from smartstock.receipt_rules import batch_name
         from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.supplier_purchase_receipt_evidence import read_current_native_receipt_serials
         from smartstock.tracked_putaway_match import (
             Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine, reviewed_held_serial_quantity, reviewed_quantity,
         )
@@ -1227,12 +1228,8 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual((balance(hold), balance(shelf)), (2, shelf_before + 1))
         self.assertEqual(_allocate(item, 3, shelves, {}), ([(shelf, 1)], 2))
         for evidence, remaining in zip(original_evidence, (same_receipt, other_receipt), strict=True):
-            held_rows = tuple(part for part in evidence.rows if frappe.db.exists("Serial No", {
-                "name": part.serial, "company": company, "item_code": item, "warehouse": hold,
-                "status": "Active", "batch_no": batch_name(item, part.lot),
-            }))
-            self.assertEqual(held_rows, (remaining,))
-            held = ReceiptIdentityEvidence(evidence.scope, evidence.mode, held_rows)
+            held = read_current_native_receipt_serials(evidence)
+            self.assertEqual(held.rows, (remaining,))
             self.assertEqual(reviewed_held_serial_quantity(evidence.scope, evidence, held, (remaining,)), 1)
             with self.assertRaises(IdentityReviewRequired):
                 reviewed_held_serial_quantity(evidence.scope, evidence, held, (selected,))
@@ -1280,11 +1277,12 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual((balance(hold), balance(quarantine), balance(shelf)), (1, 1, shelf_before + 1))
         self.assertEqual(_allocate(item, 3, _shelves(COMPANY_A), {}), ([(shelf, 1)], 2))
         self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 2, before[3]))
-        first_receipt = original_evidence[0]
+        first_receipt, second_receipt = original_evidence
+        self.assertEqual(read_current_native_receipt_serials(second_receipt).rows, (other_receipt,))
+        first_held = read_current_native_receipt_serials(first_receipt)
+        self.assertEqual(first_held.rows, ())
         with self.assertRaises(IdentityReviewRequired):
-            reviewed_held_serial_quantity(first_receipt.scope, first_receipt,
-                                          ReceiptIdentityEvidence(first_receipt.scope, first_receipt.mode, ()),
-                                          (same_receipt,))
+            reviewed_held_serial_quantity(first_receipt.scope, first_receipt, first_held, (same_receipt,))
 
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
         import re
