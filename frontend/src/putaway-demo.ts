@@ -25,8 +25,93 @@ type Line = keyof typeof fixture;
 const isReceipt = (value: string): value is Receipt => Object.hasOwn(receipts, value);
 const isLine = (value: string): value is Line => Object.hasOwn(fixture, value);
 
+const trackedCopy = {
+  ar: {
+    title: "معاينة استلام القطع المتتبّعة", order: "أمر الشراء التجريبي",
+    primary: "الطلب الأول", secondary: "الطلب الثاني لنفس الصنف", stage: "مرحلة التحقق",
+    initial: "قبل التحقق من الرقم غير المقروء", identified: "بعد التحقق وقبل التسجيل", verified: "بعد تسجيل القطعة",
+    posted: "مسجّلة على الطلب", open: "متبقية على الطلب", missing: "لم تصل فعليًا",
+    unidentified: "وصلت ورقمها غير مقروء", unposted: "هويتها مؤكدة ولم تُسجَّل",
+    note: "القطعة ذات الرقم غير المقروء تبقى معزولة وغير متاحة للبيع.",
+  },
+  en: {
+    title: "Tracked receiving preview", order: "Sample purchase order",
+    primary: "First order", secondary: "Second order for the same product", stage: "Review stage",
+    initial: "Before verifying the unreadable serial", identified: "Identity verified, before recording",
+    verified: "After recording the unit",
+    posted: "Recorded against the order", open: "Still open on the order", missing: "Did not arrive",
+    unidentified: "Arrived with an unreadable serial", unposted: "Identity verified, not yet recorded",
+    note: "Keep the unit with the unreadable serial aside and unavailable for sale.",
+  },
+  de: {
+    title: "Vorschau für den Wareneingang mit Seriennummern", order: "Beispielbestellung",
+    primary: "Erste Bestellung", secondary: "Zweite Bestellung für denselben Artikel", stage: "Prüfstatus",
+    initial: "Vor Prüfung der unlesbaren Seriennummer", identified: "Identität geprüft, vor der Buchung",
+    verified: "Nach Buchung des Stücks",
+    posted: "Auf die Bestellung gebucht", open: "In der Bestellung noch offen", missing: "Nicht geliefert",
+    unidentified: "Geliefert, Seriennummer unlesbar", unposted: "Identität geprüft, noch nicht gebucht",
+    note: "Das Stück mit unlesbarer Seriennummer getrennt lagern und nicht zum Verkauf freigeben.",
+  },
+} as const;
+
+function mountTrackedDemo() {
+  const otherOrder = ref(false);
+  const stage = ref<"initial" | "identified" | "verified">("initial");
+  createApp({
+    setup: () => () => {
+      const labels = trackedCopy[locale.value];
+      const format = new Intl.NumberFormat(locale.value);
+      const posted = otherOrder.value ? 1 : stage.value === "verified" ? 8 : 7;
+      const physicallyPresent = otherOrder.value ? 1 : 8;
+      const ordered = otherOrder.value ? 1 : 10;
+      const identified = otherOrder.value ? 1 : stage.value === "initial" ? 7 : 8;
+      const unidentified = physicallyPresent - identified;
+      const counts = [
+        ["posted", labels.posted, posted], ["open", labels.open, ordered - posted],
+        ["missing", labels.missing, ordered - physicallyPresent],
+        ["unidentified", labels.unidentified, unidentified], ["unposted", labels.unposted, identified - posted],
+      ] as const;
+      return [
+        h("h1", labels.title),
+        h("p", { role: "note" }, copy[locale.value][1]),
+        h("label", [copy[locale.value][2], h("select", {
+          "data-test": "tracked-demo-language", value: locale.value,
+          onChange: (event: Event) => {
+            const value = (event.target as HTMLSelectElement).value as Locale;
+            if (LOCALES.some(item => item.code === value)) applyLocale(value);
+          },
+        }, LOCALES.map(entry => h("option", { value: entry.code }, entry.label)))]),
+        h("label", [labels.order, h("select", {
+          "data-test": "tracked-demo-order", value: otherOrder.value ? "second" : "first",
+          onChange: (event: Event) => { otherOrder.value = (event.target as HTMLSelectElement).value === "second"; },
+        }, [h("option", { value: "first" }, labels.primary), h("option", { value: "second" }, labels.secondary)])]),
+        otherOrder.value ? null : h("label", [labels.stage, h("select", {
+          "data-test": "tracked-demo-stage", value: stage.value,
+          onChange: (event: Event) => {
+            const value = (event.target as HTMLSelectElement).value;
+            if (value === "initial" || value === "identified" || value === "verified") stage.value = value;
+          },
+        }, [h("option", { value: "initial" }, labels.initial), h("option", { value: "identified" }, labels.identified),
+            h("option", { value: "verified" }, labels.verified)])]),
+        h("section", { "aria-label": labels.title, "aria-live": "polite" }, [
+          h("dl", counts.flatMap(([key, label, count]) => [
+            h("dt", { key: key + "-label" }, label),
+            h("dd", { key, "data-test": "tracked-demo-" + key }, format.format(count)),
+          ])),
+          unidentified ? h("p", { "data-test": "tracked-demo-hold" }, labels.note) : null,
+        ]),
+      ];
+    },
+  }).mount("#demo");
+}
+
 if (import.meta.env.DEV) {
   applyLocale("ar");
+  if (new URLSearchParams(location.search).has("tracked")) mountTrackedDemo();
+  else mountPutawayDemo();
+}
+
+function mountPutawayDemo() {
   const selected = ref<{ receipt: Receipt; line: Line }>({ receipt: "demo-a", line: "demo-a" });
   const showScopedPicker = new URLSearchParams(location.search).has("sources");
   const scopedFixtures = new Map(Object.entries({

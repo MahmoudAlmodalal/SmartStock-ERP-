@@ -107,6 +107,34 @@ try {
   assert.equal(await page.locator('form,button[type="submit"]').count(), 0);
   assert.deepEqual(outbound, []);
   console.log("PASS developer put-away source picker: identical SKUs stay distinct and changing scope clears choices without API or write");
+  assert.equal((await page.goto(new URL("putaway-demo.html?tracked", base).href))?.status(), 200);
+  const tracked = name => page.locator('[data-test="tracked-demo-' + name + '"]');
+  const counts = async () => Promise.all(["posted", "open", "missing", "unidentified", "unposted"].map(
+    name => tracked(name).textContent(),
+  ));
+  assert.equal(await page.locator("html").getAttribute("dir"), "rtl");
+  assert.match(await tracked("hold").textContent(), /غير متاحة للبيع/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await tracked("language").selectOption("en");
+  assert.deepEqual(await counts(), ["7", "3", "2", "1", "0"]);
+  await tracked("order").selectOption("second");
+  assert.deepEqual(await counts(), ["1", "0", "0", "0", "0"]);
+  assert.equal(await tracked("stage").count(), 0);
+  await tracked("order").selectOption("first");
+  assert.deepEqual(await counts(), ["7", "3", "2", "1", "0"]);
+  await tracked("stage").selectOption("identified");
+  assert.deepEqual(await counts(), ["7", "3", "2", "0", "1"]);
+  await tracked("stage").selectOption("verified");
+  assert.deepEqual(await counts(), ["8", "2", "2", "0", "0"]);
+  assert.equal(await tracked("hold").count(), 0);
+  await tracked("language").selectOption("de");
+  assert.equal(await page.locator("html").getAttribute("lang"), "de");
+  assert.equal(await page.locator("html").getAttribute("dir"), "ltr");
+  assert.equal(await page.getByText("Nicht geliefert", { exact: true }).count(), 1);
+  assert.deepEqual(await counts(), ["8", "2", "2", "0", "0"]);
+  assert.equal(await page.locator('form,button[type="submit"]').count(), 0);
+  assert.deepEqual(outbound, []);
+  console.log("PASS developer tracked receiving preview: Arabic phone, separate orders, German labels and no API or write");
 } finally {
   await browser.close();
 }
