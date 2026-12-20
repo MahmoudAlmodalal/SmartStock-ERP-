@@ -181,3 +181,16 @@ class TestOriginalNativeTrackedReceipt(unittest.TestCase):
             with self.subTest(field=field):
                 with patch.object(self.line, field, value), self.assertRaises(evidence.IdentityReviewRequired):
                     evidence.read_original_native_receipt_serials(self.scope, "vendor")
+
+    def test_combined_review_uses_fresh_current_evidence_and_no_writes(self):
+        self.assertEqual(evidence.review_native_incoming_serial_scan(self.scope, "vendor", (self.second,)), 1)
+        self.responses["Serial No"] = []
+        with self.assertRaises(evidence.IdentityReviewRequired):
+            evidence.review_native_incoming_serial_scan(self.scope, "vendor", (self.second,))
+        self.db.set_value.assert_not_called()
+        self.db.commit.assert_not_called()
+
+    def test_unrelated_scan_does_not_query_the_current_serial_cards(self):
+        with self.assertRaises(evidence.IdentityReviewRequired):
+            evidence.review_native_incoming_serial_scan(self.scope, "vendor", (self.first,))
+        self.assertNotIn("Serial No", [call.args[0] for call in self.cards.call_args_list])

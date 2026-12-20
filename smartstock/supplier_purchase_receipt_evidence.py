@@ -13,7 +13,8 @@ import frappe
 from smartstock.access import AccessError
 from smartstock.receipt_rules import batch_name
 from smartstock.tracked_putaway_match import (
-    MAX_ROWS, Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine, reviewed_quantity,
+    MAX_ROWS, Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine,
+    reviewed_held_serial_quantity, reviewed_quantity,
 )
 
 
@@ -225,3 +226,18 @@ def read_original_native_receipt_serials(scope: ReceiptLine, native_supplier: st
     result = ReceiptIdentityEvidence(scope, mode, tuple(identities))
     reviewed_quantity(scope, result, result.rows)
     return result
+
+
+def review_native_incoming_serial_scan(
+    scope: ReceiptLine, native_supplier: str, scans: tuple[Identity, ...],
+) -> int:
+    """Review one scoped receipt's scans in ERPNext without changing inventory.
+
+    The receipt scope and supplier must come from an already-authorized caller.
+    Returning a count does not reserve inventory or approve a stock movement.
+    """
+    receipt = read_original_native_receipt_serials(scope, native_supplier)
+    # Reject an unrelated scan before looking up current serial cards.
+    reviewed_quantity(scope, receipt, scans)
+    current = read_current_native_receipt_serials(receipt)
+    return reviewed_held_serial_quantity(scope, receipt, current, scans)

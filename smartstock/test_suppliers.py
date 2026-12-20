@@ -1065,6 +1065,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.supplier_purchase_receipt_evidence import (
             read_current_native_receipt_serials, read_original_native_receipt_serials,
+            review_native_incoming_serial_scan,
         )
         from smartstock.tracked_putaway_match import (
             Identity, IdentityReviewRequired, ReceiptLine, reviewed_held_serial_quantity, reviewed_quantity,
@@ -1289,6 +1290,15 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(first_held.rows, ())
         with self.assertRaises(IdentityReviewRequired):
             reviewed_held_serial_quantity(first_receipt.scope, first_receipt, first_held, (same_receipt,))
+        # Exercise a fresh combined receipt and current-state read, not an
+        # earlier page snapshot, through the internal review entry point.
+        self.assertEqual(review_native_incoming_serial_scan(second_receipt.scope, supplier, (other_receipt,)), 1)
+        for scope, scan in ((first_receipt.scope, same_receipt), (first_receipt.scope, selected),
+                            (second_receipt.scope, same_receipt)):
+            with self.assertRaises(IdentityReviewRequired):
+                review_native_incoming_serial_scan(scope, supplier, (scan,))
+        self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 2, before[3]))
+        self.assertEqual((balance(hold), balance(quarantine), balance(shelf)), (1, 1, shelf_before + 1))
 
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
         import re
