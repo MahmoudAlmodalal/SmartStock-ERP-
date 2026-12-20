@@ -1090,7 +1090,10 @@ createServer(async (req, res) => {
         current.credit_note = o.sales_invoice ? "ACC-SINV-MOCK-CR-" + returns.length : null;
         o.status = returnable.length ? "partially_returned" : "returned";
         o.credit_note = current.credit_note;
-        return send(res, 200, { message: { status: o.status, credit_note: o.credit_note } });
+        return send(res, 200, { message: {
+          status: o.status, order_id: order.order_id, return_id: current.return_id,
+          delivery_return: current.delivery_return, disposition: current.disposition, credit_note: o.credit_note,
+        } });
       }
       if (!o.sales_invoice) return fail(res, 404, "invoice_not_found", "No invoice.");
       if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, o.sales_invoice) } });

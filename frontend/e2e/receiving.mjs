@@ -2812,8 +2812,35 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("return history preserves both installment credit notes", (await history.locator("li").count()) === 2);
   await shot(admin, "erp-orders-returned");
   const plain = admin.locator('[data-test="order"]').filter({ hasText: "400-2" });
-  await plain.locator('[data-test="shipment-return"]').click();
-  await plain.locator('[data-test="return-scrap"]').click();
+  const plainReceipt = await fixturePostReply(admin, "return_shipment", () =>
+    plain.locator('[data-test="shipment-return"]').click());
+  const scrapPlain = plain.locator('[data-test="return-scrap"]');
+  await scrapPlain.waitFor();
+  let plainInspectionPosts = 0;
+  const watchPlainInspection = request => { if (isFixturePost(request, "inspect_return")) plainInspectionPosts++; };
+  const plainInspection = url => url.pathname.endsWith(".inspect_return");
+  await admin.route(plainInspection, async route => {
+    const real = await route.fetch();
+    const payload = await real.json();
+    assert.equal(real.ok(), true);
+    payload.message.delivery_return = "OTHER-QUARANTINE-VOUCHER";
+    await route.fulfill({ response: real, json: payload });
+  }, { times: 1 });
+  admin.on("request", watchPlainInspection);
+  try {
+    await scrapPlain.click();
+    const pending = admin.locator('[data-test="return-inspection-pending"]');
+    await pending.waitFor();
+    assert(await scrapPlain.isDisabled());
+    const readInspection = pending.locator('[data-test="return-inspection-recheck"]');
+    await readInspection.click();
+    await pending.waitFor({ state: "detached" });
+    const recorded = admin.locator('[data-test="return-inspection-recorded"]');
+    await recorded.waitFor();
+    check("a successful inspection reply for a different quarantine voucher requires read-back without a second approval",
+      plainInspectionPosts === 1 && (await recorded.innerText()).includes(plainReceipt.data.delivery_return)
+        && !(await recorded.innerText()).includes("OTHER-QUARANTINE-VOUCHER"));
+  } finally { admin.off("request", watchPlainInspection); }
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes("400-2") && e.querySelector('[data-status="returned"]')));
   check("an uninvoiced shipment returns without a credit note", (await plain.locator('[data-test="credit-note"]').count()) === 0);
   await admin.fill('[data-test="import-seller"]', importSeller);

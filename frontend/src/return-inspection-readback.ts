@@ -1,4 +1,4 @@
-import type { ShipmentReturn } from "./api";
+import type { ReturnInspectionAcknowledgement, ShipmentReturn } from "./api";
 
 export type ReturnInspectionScope = {
   company_id: string;
@@ -10,6 +10,17 @@ export type ReturnInspectionScope = {
 
 const reference = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= 140 && value.trim() === value;
+
+export function matchesReturnInspectionAcknowledgement(
+  scope: ReturnInspectionScope,
+  disposition: "restock" | "scrap",
+  reply: ReturnInspectionAcknowledgement | null | undefined,
+): boolean {
+  return !!reply && reference(scope.delivery_return)
+    && (reply.status === "partially_returned" || reply.status === "returned")
+    && reply.order_id === scope.order_id && reply.delivery_return === scope.delivery_return
+    && reply.return_id === scope.return_id && reply.disposition === disposition;
+}
 
 export function returnInspectionKey(company: string, login: string): string {
   return "smartstock:return-inspection-status:" + JSON.stringify([company, login]);

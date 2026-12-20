@@ -461,6 +461,10 @@ export interface ReturnOption {
   item_code: string; sku: string; quantity: number; tracking?: "serial" | "batch"; serial_numbers?: string[];
   batches?: { batch_id: string; batch_number: string; quantity: number }[];
 }
+export type ReturnInspectionAcknowledgement = {
+  status: string; order_id: string; return_id: string | null; delivery_return: string;
+  disposition: "restock" | "scrap"; credit_note: string | null;
+};
 export interface ShipmentReturn { return_id: string | null; delivery_return: string; posting_date: string; credit_note: string | null; disposition: "restock" | "scrap" | null; stock_entry: string | null; lines: { sku: string; quantity: number; serial_numbers?: string[]; batch_numbers?: string[] }[] }
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
 export interface Invoice { order_id: string; shipment_id?: string | null; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string; serial_numbers?: string[]; batch_numbers?: string[] }[] }
@@ -885,7 +889,7 @@ export const api = {
   returnLocations: (company_id: string) =>
     call<{ locations: Pick<Location, "location_id" | "location_code" | "warehouse_name">[] }>("GET", "return_locations", { company_id }).then((r) => r.data),
   inspectReturn: (body: { company_id: string; order_id: string; operation_reference: string; disposition: "restock" | "scrap"; location_id?: string; return_id?: string; shipment_id?: string }) =>
-    call<{ status: string; credit_note: string | null }>("POST", "inspect_return", body).then((r) => r.data),
+    call<ReturnInspectionAcknowledgement>("POST", "inspect_return", body).then((r) => r.data),
   datevBatches: (company_id: string, batch_id?: string) =>
     call<{ batches: DatevBatch[] }>("GET", "list_datev_batches", { company_id, batch_id }, "no-store").then((r) => r.data),
   createDatevBatch: (body: { company_id: string; period_start: string; period_end: string }) =>

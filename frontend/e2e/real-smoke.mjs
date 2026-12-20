@@ -2568,6 +2568,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     admin.on("request", watchApproval);
     const inspection = await fixturePostReply(admin, "inspect_return",
       () => ord.locator('[data-test="return-restock"]').click(), { loseReply: true });
+    assert.equal(inspection.data.order_id, initialReturn.body.order_id);
+    assert.equal(inspection.data.delivery_return, voucher);
+    assert.equal(inspection.data.return_id, recoveredReturn.data.return_id);
+    assert.equal(inspection.data.disposition, "restock");
     const pendingInspection = admin.locator('[data-test="return-inspection-pending"]');
     await pendingInspection.getByText(voucher, { exact: true }).waitFor();
     assert(await ord.locator('[data-test="return-restock"]').isDisabled());

@@ -4,7 +4,7 @@ import { wholeUnitQuantity } from "./unit-quantity";
 import { chosenShipmentQuantities, shipmentLimit, shipmentUnitQuantity, type ShipmentQuantityChoice } from "./shipment-quantity";
 import { chosenReturnQuantities, returnLotQuantity, type ReturnChoice } from "./return-quantity";
 import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
-import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
+import { matchesReturnInspectionAcknowledgement, readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
 import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold } from "./import-hold-marker";
 import { cancellationHoldKey, clearCancellationHold, readCancellationHolds, readOrderCancellation, rememberCancellationHold, type CancellationTarget, type RecordedCancellation } from "./cancel-order-readback";
 import { readOrderConfirmation } from "./confirm-order-readback";
@@ -748,6 +748,7 @@ const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: Or
     return_id: (shipment ? shipment.return_id : o.partial_return_id) ?? null,
     delivery_return: (shipment ? shipment.delivery_return : o.delivery_return) ?? "",
   };
+  if (!scope.delivery_return) throw new ApiError("server", 502, "Missing quarantine return reference.");
   const revision = ++inspectionRecoveryRevision;
   inspectionEvidence.value = null;
   inspectionReadState.value = null;
@@ -761,7 +762,9 @@ const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: Or
       disposition,
       location_id: disposition === "restock" ? selectedReturnShelf.value[shipment?.shipment_id ?? o.order_id] : undefined,
     });
-    if (!ack || !["partially_returned", "returned"].includes(ack.status)) throw new ApiError("server", 502, "Missing inspection acknowledgement.");
+    if (!matchesReturnInspectionAcknowledgement(scope, disposition, ack)) {
+      throw new ApiError("server", 502, "Could not verify the inspection for the selected quarantine receipt.");
+    }
   } catch (failure) {
     if (revision !== inspectionRecoveryRevision) return READ_ONLY_ORDER_ACTION;
     if (!(failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) || !scope.delivery_return) throw failure;
