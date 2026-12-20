@@ -2642,6 +2642,33 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
   const sold = admin.locator('[data-test="order"]').filter({ hasText: "400-1" });
   check("a dispatched order offers an invoice and a return but no print yet", (await sold.locator('[data-test="invoice-issue"]').count()) === 1 && (await sold.locator('[data-test="invoice-print"]').count()) === 0);
+  let accidentalReturnRequests = 0;
+  const watchAccidentalReturn = request => { if (isFixturePost(request, "return_shipment")) accidentalReturnRequests++; };
+  admin.on("request", watchAccidentalReturn);
+  const originalLanguage = await admin.locator('[data-test="locale"]').inputValue();
+  try {
+    const warned = [];
+    for (const [language, scope, finance, direction] of [
+      ["en", "whole uninvoiced shipment", "Finance", "ltr"],
+      ["ar", "كامل الشحنة غير المفوترة", "القسم المالي", "rtl"],
+      ["de", "gesamte noch nicht fakturierte Lieferung", "Buchhaltung", "ltr"],
+    ]) {
+      await admin.selectOption('[data-test="locale"]', language);
+      const warning = admin.waitForEvent("dialog");
+      const clickReturn = sold.locator('[data-test="shipment-return"]').click();
+      const dialog = await warning;
+      const message = dialog.message();
+      await dialog.dismiss();
+      await clickReturn;
+      warned.push(message.includes("400-1") && message.includes(scope) && message.includes(finance) &&
+        await admin.locator("html").getAttribute("dir") === direction);
+    }
+    check("an uninvoiced multi-unit return warns in three languages and cancellation posts nothing",
+      warned.every(Boolean) && accidentalReturnRequests === 0 && await sold.locator('[data-status="dispatched"]').count() === 1);
+  } finally {
+    await admin.selectOption('[data-test="locale"]', originalLanguage);
+    admin.off("request", watchAccidentalReturn);
+  }
   await sold.locator('[data-test="invoice-issue"]').click();
   await admin.waitForSelector('[data-test="invoice-panel"]');
   check("the invoice shows its number, total and that it waits for accounting", (await sold.locator('[data-test="invoice-panel"]').innerText()).includes("20.00") && (await sold.locator('[data-test="invoice-sync"]').innerText()).includes("Waiting"));

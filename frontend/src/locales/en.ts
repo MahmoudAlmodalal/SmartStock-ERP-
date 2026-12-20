@@ -855,6 +855,7 @@ export default {
   invoiceIssue: "Issue invoice",
   invoiceShow: "Show invoice",
   invoicePrint: "Print invoice",
+  confirmUninvoicedWholeReturn: "Receive the whole uninvoiced shipment ({reference}) into quarantine? Continue only if every unit is physically present. If only part has come back, cancel and refer it to the warehouse lead and Finance.",
   shipmentReturn: "Receive return into quarantine",
   statusReturnInspection: "In quarantine, awaiting inspection",
   statusPartiallyReturned: "Partially returned",

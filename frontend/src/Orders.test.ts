@@ -100,6 +100,27 @@ describe("order pick list selection", () => {
     expect(api.orders).not.toHaveBeenCalled();
   });
 
+  it("makes a whole uninvoiced multi-unit return deliberate and does not send after cancellation", async () => {
+    const sold = { ...order("UNINVOICED-ORDER"), status: "dispatched", sales_invoice: null };
+    vi.spyOn(api, "orders").mockResolvedValue({ orders: [sold], total: 1 });
+    const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const post = vi.spyOn(api, "returnShipment").mockResolvedValue({
+      order_id: sold.order_id, delivery_note: "DN-TEST", delivery_return: "RET-TEST",
+      status: "return_inspection", credit_note: null,
+    });
+    await mount();
+    const button = row(sold.order_id).querySelector<HTMLButtonElement>('[data-test="shipment-return"]')!;
+    button.click();
+    await flush();
+    expect(ask).toHaveBeenCalledExactlyOnceWith(t("confirmUninvoicedWholeReturn", { reference: sold.external_order_id }));
+    expect(post).not.toHaveBeenCalled();
+    button.click();
+    await flush();
+    expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      company_id: "fixture-company", order_id: sold.order_id, lines: undefined, shipment_id: undefined,
+    }));
+  });
+
   it("retries return lines without an unrelated order refresh or sending a return", async () => {
     const dispatched = { ...order("SOLD"), status: "dispatched", sales_invoice: "SI-SOLD", delivery_note: "DN-SOLD" };
     const list = vi.spyOn(api, "orders").mockResolvedValueOnce({ orders: [dispatched], total: 1 })

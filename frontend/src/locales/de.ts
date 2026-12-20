@@ -857,6 +857,7 @@ const de: typeof en = {
   invoiceIssue: "Rechnung erstellen",
   invoiceShow: "Rechnung anzeigen",
   invoicePrint: "Rechnung drucken",
+  confirmUninvoicedWholeReturn: "Die gesamte noch nicht fakturierte Lieferung ({reference}) in Quarantäne annehmen? Fahre nur fort, wenn alle Einheiten tatsächlich vorliegen. Ist nur ein Teil zurückgekommen, brich ab und wende dich an die Lagerleitung und die Buchhaltung.",
   shipmentReturn: "Rücksendung in Quarantäne annehmen",
   statusReturnInspection: "In Quarantäne, Prüfung ausstehend",
   statusPartiallyReturned: "Teilweise zurückgesendet",

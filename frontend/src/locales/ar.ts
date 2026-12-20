@@ -857,6 +857,7 @@ const ar: typeof en = {
   invoiceIssue: "إصدار فاتورة",
   invoiceShow: "عرض الفاتورة",
   invoicePrint: "طباعة الفاتورة",
+  confirmUninvoicedWholeReturn: "هل تريد استلام كامل الشحنة غير المفوترة ({reference}) في العزل؟ تابع فقط إذا وصلت كل القطع فعليًا. إذا عاد جزء منها فقط، ألغِ الاستلام وحوّل الحالة لمسؤول المستودع والقسم المالي.",
   shipmentReturn: "استلام المرتجع في العزل",
   statusReturnInspection: "في العزل بانتظار الفحص",
   statusPartiallyReturned: "مرتجع جزئي",
