@@ -241,7 +241,9 @@ This message confirms a draft-line change, not a stock posting. If the save itse
 
 If Shared Receiving says **Stock confirmation was acknowledged**, keep that delivery open and select **Retry**. Retry only checks the posted lines in that delivery. It does not confirm stock again, even if the previous list still showed a line as unposted. Wait for the notice to clear, then check the posted status, SKU, shelf and quantity. The **Receipt reference** appears next to the posted line. Use that reference to identify the stock movement when checking the receipt with your supervisor.
 
-If the notice stays or the original stock confirmation never received a reply, ask the authorized supervisor to reconcile this delivery against the stock movements before anyone confirms again. Do not recreate the line or retry stock confirmation in another tab.
+If SmartStock could not verify the confirmation, keep the original delivery open and use **Retry**. Retry only reads the recorded result; it does not confirm the uncertain line or the next line. A list that still shows the line unposted does not prove that the earlier request failed. Do not recreate the line or confirm it in another tab.
+
+If the result remains unclear, give the authorized supervisor this delivery ID and the **Pending operation reference** from the notice. The pending operation reference identifies the attempt; it is not the **Receipt reference** and does not prove a stock movement exists. Keep the original delivery and let the supervisor reconcile it with the stock movements before anyone confirms again. When the receipt appears and the notice clears, review the next unposted line separately before choosing whether to confirm it.
 
 ## Reopen a shared receiving line that changed during editing
 
