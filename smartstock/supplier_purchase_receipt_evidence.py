@@ -12,7 +12,9 @@ import frappe
 
 from smartstock.access import AccessError
 from smartstock.receipt_rules import batch_name
-from smartstock.tracked_putaway_match import IdentityReviewRequired, ReceiptIdentityEvidence, reviewed_quantity
+from smartstock.tracked_putaway_match import (
+    MAX_ROWS, Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine, reviewed_quantity,
+)
 
 
 @dataclass(frozen=True)
@@ -124,16 +126,7 @@ def read_current_native_receipt_serials(receipt: ReceiptIdentityEvidence) -> Rec
         raise IdentityReviewRequired()
     scope = receipt.scope
     reviewed_quantity(scope, receipt, receipt.rows)
-    company = frappe.db.get_value("SmartStock Company", scope.company, "company")
-    item = frappe.db.get_value("SmartStock Company Product", {"name": scope.product, "company": scope.company,
-                                                            "active": 1}, "item")
-    group = frappe.db.get_value("SmartStock Warehouse", {"name": scope.warehouse, "company": scope.company,
-                                                        "active": 1}, "warehouse")
-    hold = scope.source_location
-    if (not company or not item or not group or not frappe.db.exists(
-        "Warehouse", {"name": hold, "company": company, "parent_warehouse": group, "is_group": 0, "disabled": 0},
-    ) or frappe.db.exists("SmartStock Location", {"erpnext_warehouse": hold})):
-        raise IdentityReviewRequired()
+    company, item, hold = _native_serial_scope(scope)
 
     expected = {row.serial: row for row in receipt.rows}
     found = set()
@@ -150,3 +143,85 @@ def read_current_native_receipt_serials(receipt: ReceiptIdentityEvidence) -> Rec
             raise IdentityReviewRequired()
         found.add(row.name)
     return ReceiptIdentityEvidence(scope, receipt.mode, tuple(part for part in receipt.rows if part.serial in found))
+
+
+def _native_serial_scope(scope: ReceiptLine):
+    company = frappe.db.get_value("SmartStock Company", scope.company, "company")
+    item = frappe.db.get_value("SmartStock Company Product", {"name": scope.product, "company": scope.company,
+                                                            "active": 1}, "item")
+    group = frappe.db.get_value("SmartStock Warehouse", {"name": scope.warehouse, "company": scope.company,
+                                                        "active": 1}, "warehouse")
+    hold = scope.source_location
+    if (not company or not item or not group or not frappe.db.exists(
+        "Warehouse", {"name": hold, "company": company, "parent_warehouse": group, "is_group": 0, "disabled": 0},
+    ) or frappe.db.exists("SmartStock Location", {"erpnext_warehouse": hold})):
+        raise IdentityReviewRequired()
+
+    return company, item, hold
+
+
+def read_original_native_receipt_serials(scope: ReceiptLine, native_supplier: str) -> ReceiptIdentityEvidence:
+    """Recover an exact original accepted serial receipt line, not its current balance.
+
+    An already-authorized caller supplies the trusted hold route and expected supplier.
+    This is not an HTTP endpoint, and never lists unrelated serials or writes stock.
+    """
+    if type(scope) is not ReceiptLine or not all(isinstance(value, str) and value.strip() == value
+                                                and 0 < len(value) <= 140
+                                                for value in (*vars(scope).values(), native_supplier)):
+        raise IdentityReviewRequired()
+    company, item, hold = _native_serial_scope(scope)
+    header = frappe.db.exists("Purchase Receipt", {"name": scope.receipt, "company": company,
+                                                  "supplier": native_supplier, "docstatus": 1, "is_return": 0})
+    tracking = frappe.db.get_value("Item", {"name": item, "is_stock_item": 1},
+                                   ["has_serial_no", "has_batch_no"], as_dict=True)
+    if not header or not tracking or tracking.has_serial_no != 1 or tracking.has_batch_no not in (0, 1):
+        raise IdentityReviewRequired()
+    line = frappe.db.get_value(
+        "Purchase Receipt Item", {"name": scope.line, "parent": scope.receipt, "parenttype": "Purchase Receipt",
+                                  "parentfield": "items", "item_code": item, "warehouse": hold, "docstatus": 1},
+        ["qty", "received_qty", "stock_qty", "rejected_qty", "conversion_factor", "serial_and_batch_bundle"],
+        as_dict=True,
+    )
+    if not line or not line.serial_and_batch_bundle or line.conversion_factor != 1 or line.rejected_qty != 0:
+        raise IdentityReviewRequired()
+    try:
+        qty = Decimal(str(line.stock_qty))
+        if not qty.is_finite() or not 1 <= qty <= MAX_ROWS or qty != qty.to_integral_value():
+            raise IdentityReviewRequired()
+        if qty != Decimal(str(line.qty)) or qty != Decimal(str(line.received_qty)):
+            raise IdentityReviewRequired()
+    except (InvalidOperation, ValueError, TypeError):
+        raise IdentityReviewRequired() from None
+    bundle = line.serial_and_batch_bundle
+    movement = frappe.get_all(
+        "Stock Ledger Entry", {"company": company, "item_code": item, "voucher_type": "Purchase Receipt",
+                               "voucher_no": scope.receipt, "voucher_detail_no": scope.line, "is_cancelled": 0},
+        ["warehouse", "actual_qty", "serial_and_batch_bundle"], limit_page_length=2,
+    )
+    if (len(movement) != 1
+        or (movement[0].warehouse, movement[0].actual_qty, movement[0].serial_and_batch_bundle) != (hold, qty, bundle)
+        or not frappe.db.exists("Serial and Batch Bundle", {
+            "name": bundle, "company": company, "item_code": item, "warehouse": hold,
+            "voucher_type": "Purchase Receipt", "voucher_no": scope.receipt, "voucher_detail_no": scope.line,
+            "docstatus": 1, "is_cancelled": 0, "is_rejected": 0, "type_of_transaction": "Inward", "total_qty": qty,
+        })):
+        raise IdentityReviewRequired()
+
+    rows = frappe.get_all(
+        "Serial and Batch Entry", {"parent": bundle, "parenttype": "Serial and Batch Bundle",
+                                   "parentfield": "entries", "docstatus": 1},
+        ["serial_no", "batch_no", "qty"], limit_page_length=int(qty) + 1,
+    )
+    if len(rows) != qty:
+        raise IdentityReviewRequired()
+    prefix = batch_name(item, "")
+    mode = "serial_batch" if tracking.has_batch_no else "serial"
+    identities = []
+    for row in rows:
+        if row.qty != 1 or (mode == "serial_batch" and not (row.batch_no or "").startswith(prefix)):
+            raise IdentityReviewRequired()
+        identities.append(Identity(row.serial_no, row.batch_no.removeprefix(prefix) if row.batch_no else None, 1))
+    result = ReceiptIdentityEvidence(scope, mode, tuple(identities))
+    reviewed_quantity(scope, result, result.rows)
+    return result

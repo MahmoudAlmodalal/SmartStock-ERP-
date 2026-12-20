@@ -1063,9 +1063,11 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.putaway_route import ROUTE_PROFILE
         from smartstock.receipt_rules import batch_name
         from smartstock.restore_fixture import FIXTURE_SITE
-        from smartstock.supplier_purchase_receipt_evidence import read_current_native_receipt_serials
+        from smartstock.supplier_purchase_receipt_evidence import (
+            read_current_native_receipt_serials, read_original_native_receipt_serials,
+        )
         from smartstock.tracked_putaway_match import (
-            Identity, IdentityReviewRequired, ReceiptIdentityEvidence, ReceiptLine, reviewed_held_serial_quantity, reviewed_quantity,
+            Identity, IdentityReviewRequired, ReceiptLine, reviewed_held_serial_quantity, reviewed_quantity,
         )
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
@@ -1163,14 +1165,18 @@ class TestSupplierInvoice(IntegrationTestCase):
                                                               "item_code": item, "warehouse": hold, "status": "Active",
                                                               "batch_no": native.batch_no}))
             scope = ReceiptLine(COMPANY_A, WAREHOUSE_A1, hold, receipt, line, product)
-            identities = ReceiptIdentityEvidence(scope, "serial_batch", tuple(
-                Identity(native.serial_no, native.batch_no.removeprefix(batch_name(item, "")), 1) for native in linked
-            ))
+            identities = read_original_native_receipt_serials(scope, supplier)
+            self.assertCountEqual(identities.rows, expected)
             original_evidence.append(identities)
             self.assertEqual(reviewed_quantity(scope, identities, expected), len(expected))
             self.assertEqual(reviewed_quantity(scope, identities, expected[:1]), 1)
             with self.assertRaises(IdentityReviewRequired):
                 reviewed_quantity(scope, identities, manifest[1 - index][:1])
+
+        with self.assertRaises(IdentityReviewRequired):
+            read_original_native_receipt_serials(
+                ReceiptLine(COMPANY_A, WAREHOUSE_A1, hold, receipts[0][0], receipts[1][1], product), supplier,
+            )
 
         shelves = _shelves(COMPANY_A)
         self.assertIn(shelf, shelves)

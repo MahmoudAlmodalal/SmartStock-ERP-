@@ -138,3 +138,46 @@ class TestTrackedHeldSerialCardRead(unittest.TestCase):
         self.cards.return_value = [self.card, self.card]
         with self.assertRaises(evidence.IdentityReviewRequired):
             evidence.read_current_native_receipt_serials(self.receipt)
+
+
+class TestOriginalNativeTrackedReceipt(unittest.TestCase):
+    def setUp(self):
+        TestTrackedHeldSerialCardRead.setUp(self)
+        lookup = self.db.get_value.side_effect
+        self.line = Row(qty=1, received_qty=1, stock_qty=1, rejected_qty=0, conversion_factor=1,
+                        serial_and_batch_bundle="correct-bundle")
+        self.db.get_value.side_effect = lambda kind, *a, **kw: {
+            "Item": lambda: Row(has_serial_no=1, has_batch_no=1),
+            "Purchase Receipt Item": lambda: self.line,
+        }.get(kind, lambda: lookup(kind, *a, **kw))()
+        self.reciprocal = True
+        self.db.exists.side_effect = lambda kind, *_: kind in ("Warehouse", "Purchase Receipt") or (
+            kind == "Serial and Batch Bundle" and self.reciprocal
+        )
+        self.legs = [Row(warehouse="native-hold", actual_qty=1, serial_and_batch_bundle="correct-bundle")]
+        entry = Row(serial_no=self.second.serial, batch_no=self.card.batch_no, qty=1)
+        self.responses = {"Serial No": [self.card], "Stock Ledger Entry": self.legs, "Serial and Batch Entry": [entry]}
+        self.cards.side_effect = lambda kind, *_a, **_kw: self.responses[kind]
+
+    def test_historical_identity_comes_from_the_child_and_ledger_bundle(self):
+        record = evidence.read_original_native_receipt_serials(self.scope, "vendor")
+        self.assertEqual(record.rows, (self.second,))
+        self.assertEqual(record.scope, self.scope)
+        self.db.set_value.assert_not_called()
+        self.db.commit.assert_not_called()
+
+    def test_disagreed_child_bundle_or_cancelled_bundle_does_not_supply_proof(self):
+        self.legs[0].serial_and_batch_bundle = "other-receipt-bundle"
+        with self.assertRaises(evidence.IdentityReviewRequired):
+            evidence.read_original_native_receipt_serials(self.scope, "vendor")
+        self.legs[0].serial_and_batch_bundle = "correct-bundle"
+        self.reciprocal = False
+        with self.assertRaises(evidence.IdentityReviewRequired):
+            evidence.read_original_native_receipt_serials(self.scope, "vendor")
+
+    def test_unaccepted_or_ambiguous_receipt_item_does_not_supply_proof(self):
+        for field, value in (("conversion_factor", 2), ("rejected_qty", 1), ("stock_qty", "NaN"),
+                             ("qty", 2), ("serial_and_batch_bundle", None)):
+            with self.subTest(field=field):
+                with patch.object(self.line, field, value), self.assertRaises(evidence.IdentityReviewRequired):
+                    evidence.read_original_native_receipt_serials(self.scope, "vendor")
