@@ -1300,7 +1300,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 2, before[3]))
         self.assertEqual((balance(hold), balance(quarantine), balance(shelf)), (1, 1, shelf_before + 1))
 
-    def test_unreadable_ssd_and_other_order_never_reduce_the_wrong_shortage(self):
+    def test_tracked_ssd_shortages_exclude_other_orders_and_packaging_units(self):
         import re
         from uuid import uuid4
 
@@ -1485,6 +1485,38 @@ class TestSupplierInvoice(IntegrationTestCase):
                                                                "actual_qty": 1, "is_cancelled": 0}))
         self.assertEqual(documents(), (before[0] + 3, before[1], before[2]))
         self.assertEqual(_allocate(item, 9, shelves, {}), ([], 9))
+
+        # A real, unreceived packaging order is not evidence of stock units,
+        # even when the approved ERPNext conversion happens to be one-to-one.
+        carton = f"Synthetic SSD Carton {nonce}"
+        with _as_erpnext():
+            frappe.get_doc({"doctype": "UOM", "uom_name": carton, "must_be_whole_number": 1
+                             }).insert(ignore_permissions=True)
+            item_doc = frappe.get_doc("Item", item)
+            item_doc.append("uoms", {"uom": carton, "conversion_factor": 1})
+            item_doc.save(ignore_permissions=True)
+            carton_po = frappe.get_doc({
+                "doctype": "Purchase Order", "company": company, "supplier": supplier, "currency": currency,
+                "conversion_rate": 1, "schedule_date": day, "items": [
+                    {"item_code": item, "qty": 1, "rate": 10, "warehouse": hold, "schedule_date": day,
+                     "uom": carton, "stock_uom": unit, "conversion_factor": 1},
+                ],
+            })
+            carton_po.flags.ignore_permissions = True
+            carton_po.insert()
+            carton_po.submit()
+        carton_line = frappe.db.get_value("Purchase Order Item", carton_po.items[0].name,
+                                          ["uom", "stock_uom", "conversion_factor", "received_qty"], as_dict=True)
+        self.assertEqual((carton_line.uom, carton_line.stock_uom, carton_line.conversion_factor,
+                          carton_line.received_qty), (carton, unit, 1, 0))
+        carton_scope = TrackedPurchaseOrderLine(COMPANY_A, WAREHOUSE_A1, hold, carton_po.name,
+                                               carton_po.items[0].name, product)
+        with self.assertRaises(IdentityReviewRequired):
+            read_posted_native_order_serials(carton_scope, supplier)
+        self.assertEqual(documents(), (before[0] + 3, before[1], before[2]))
+        expected_order, posted_here = read_posted_native_order_serials(scope, supplier)
+        self.assertEqual(review_serial_receiving_counts(expected_order, physical, verified_after, posted_here),
+                         SerialReceivingCounts(2, 2, 0, 0))
 
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
         import re
