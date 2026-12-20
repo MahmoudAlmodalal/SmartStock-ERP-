@@ -561,11 +561,12 @@ class TestInvoice(IntegrationTestCase):
     def test_internal_buyer_scope_matches_one_approved_retained_freight_line_per_invoice(self):
         import re
 
+        from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
         from erpnext.accounts.doctype.sales_invoice.sales_invoice import SalesInvoice
         from erpnext.selling.doctype.sales_order import sales_order
         from smartstock.operations_report import (
             ORDER_COST_SCOPE_REHEARSAL_PROFILE, _split_buyer_invoice_scope,
-            _split_buyer_posted_revenue, _split_order_gross_profit,
+            _split_buyer_posted_revenue, _split_order_contribution, _split_order_gross_profit,
         )
         from smartstock.orders import _as_erpnext
         from smartstock.restore_fixture import FIXTURE_SITE
@@ -720,6 +721,78 @@ class TestInvoice(IntegrationTestCase):
                     self.assertEqual((missing_revenue["gross_profit"], missing_revenue["gross_profit_pct"],
                                       missing_revenue["missing_revenue_vouchers"]), (None, None, (bills[0],)))
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
+
+            expense_root = frappe.db.get_value("Account", {"company": company, "root_type": "Expense", "is_group": 1,
+                                                           "parent_account": ["is", "not set"]}, "name")
+            payable = frappe.db.get_value("Company", company, "default_payable_account")
+            supplier_group = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+            self.assertTrue(expense_root and payable and supplier_group)
+            today = frappe.utils.today()
+            before_carrier_stock = ledger()
+            with _as_erpnext():
+                carrier_expense = frappe.get_doc({"doctype": "Account", "company": company, "parent_account": expense_root,
+                    "account_name": f"Fixture split carrier expense {seed}", "is_group": 0, "account_currency": "EUR",
+                }).insert(ignore_permissions=True).name
+                carrier = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"Fixture split carrier {seed}",
+                    "supplier_group": supplier_group, "supplier_type": "Company",
+                }).insert(ignore_permissions=True).name
+                carrier_item = frappe.get_doc({"doctype": "Item", "item_code": f"SYNTH-SPLIT-CARRIER-{seed}",
+                    "item_group": group, "stock_uom": unit, "is_stock_item": 0, "is_sales_item": 0, "is_purchase_item": 1,
+                    "has_serial_no": 0, "has_batch_no": 0,
+                }).insert(ignore_permissions=True).name
+
+                def carrier_bill(label, amount):
+                    bill = frappe.get_doc({"doctype": "Purchase Invoice", "company": company, "supplier": carrier,
+                        "currency": "EUR", "conversion_rate": 1, "update_stock": 0, "credit_to": payable,
+                        "posting_date": today, "bill_date": today, "due_date": today, "bill_no": f"FIXTURE-{seed}-{label}",
+                        "items": [{"item_code": carrier_item, "qty": 1, "rate": amount, "expense_account": carrier_expense,
+                                   "cost_center": center}],
+                    })
+                    bill.flags.ignore_permissions = True
+                    bill.insert()
+                    bill.submit()
+                    return bill
+
+                carrier_a, carrier_b, carrier_r = (carrier_bill(label, amount) for label, amount in
+                                                    (("out-a", 8), ("out-b", 6), ("return", 2)))
+                debit = make_debit_note(carrier_r.name)
+                debit.update({"posting_date": today, "bill_date": today, "bill_no": f"FIXTURE-{seed}-credit",
+                              "update_stock": 0, "update_outstanding_for_self": 1, "ignore_pricing_rule": 1})
+                debit.flags.ignore_permissions = True
+                debit.insert()
+                debit.submit()
+            self.assertEqual(ledger(), before_carrier_stock)
+            claims = {movement: (bill.name, bill.items[0].name, carrier) for movement, bill in
+                      ((first["delivery_note"], carrier_a), (second["delivery_note"], carrier_b),
+                       (returned["delivery_return"], carrier_r))}
+            linked = {carrier_r.name: [(debit.name, debit.items[0].name)]}
+            kinds = (*kinds, "Purchase Invoice")
+            counts = tuple(frappe.db.count(kind) for kind in kinds)
+
+            def contribution():
+                return _split_order_contribution(COMPANY_A, order, returned["return_id"],
+                    approved_freight=(freight_item, freight_account),
+                    approved_carrier=(carrier, carrier_item, carrier_expense, payable),
+                    bills_by_movement=claims, credits_by_original=linked)
+
+            def missing_expense(kind, *args, **kwargs):
+                rows = real(kind, *args, **kwargs)
+                if kind == "GL Entry" and args[0]["voucher_no"] == debit.name:
+                    return [row for row in rows if row.account != carrier_expense]
+                return rows
+
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                result = contribution()
+                self.assertEqual(tuple(Decimal(result[key]) for key in ("gross_profit", "net_carrier_cost",
+                                                                         "contribution_after_freight", "contribution_pct")),
+                                 (Decimal("20"), Decimal("14"), Decimal("6"), Decimal("15")))
+                with patch.object(frappe, "get_all", side_effect=missing_expense):
+                    result = contribution()
+                    self.assertEqual(Decimal(result["gross_profit"]), Decimal("20"))
+                    self.assertEqual((result["net_carrier_cost"], result["contribution_after_freight"],
+                                      result["missing_carrier_vouchers"]), (None, None, (debit.name,)))
+            self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), counts)
+        print("PASS verified same-order contribution is 6 at 15 percent; missing carrier-credit GL withholds contribution", flush=True)
         print("PASS buyer scope matches explicitly mapped retained freight without reading money", flush=True)
         print("PASS posted buyer revenue includes 20 retained freight and excludes 4 tax; misclassified freight withholds totals", flush=True)
         print("PASS exact split gross profit 20 at 50 percent; missing cost or revenue withholds profit", flush=True)

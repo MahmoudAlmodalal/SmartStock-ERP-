@@ -1269,6 +1269,144 @@ def _split_order_gross_profit(company_id, order_id, return_id, *, approved_freig
             "gross_profit_pct": None if percentage is None else format(percentage, "f")}
 
 
+def _split_order_posted_carrier_expense(company_id, order_id, return_id, *, approved_carrier,
+                                       bills_by_movement, credits_by_original):
+    """Read verified carrier bill and debit-note lines only in a disposable fixture."""
+    from decimal import localcontext
+
+    from smartstock.profitability import PostedCarrierChargeEvidence, match_order_carrier_cost
+
+    accepted = _restocked_installment_sources(company_id, order_id, return_id)
+    split = _split_dispatch_sources(company_id, order_id, approved_return=accepted)
+    company, order, currency = (split[key] for key in ("native_company", "order_id", "currency"))
+
+    def unverified():
+        return AccessError("carrier_expense_unverified", 409, "Review the exact carrier bills and debit notes for this order.")
+
+    if (accepted["currency"] != currency or not isinstance(approved_carrier, tuple) or len(approved_carrier) != 4
+            or any(not isinstance(value, str) or not value.strip() or value.strip() != value for value in approved_carrier)):
+        raise unverified()
+    supplier, service, expense, payable = approved_carrier
+    if expense == payable:
+        raise unverified()
+    mapping = {"shipments": tuple(split["deliveries"]), "original_by_return": accepted["return_to_original"],
+               "bills_by_movement": bills_by_movement, "credits_by_original": credits_by_original}
+
+    def amount(value):
+        number = Decimal(str(value))
+        if not number.is_finite():
+            raise unverified()
+        return abs(number) if number.is_zero() else number
+
+    def project(movement, voucher, claim_line, original=None, original_line=None):
+        scope = {"name": voucher, "company": company, "docstatus": 1, "currency": currency,
+                 "supplier": supplier, "update_stock": 0, "is_return": int(original is not None)}
+        if original is not None:
+            scope["return_against"] = original
+        if not frappe.db.exists("Purchase Invoice", scope):
+            return None
+        doc = frappe.get_doc("Purchase Invoice", voucher)
+        if ((doc.name, doc.company, doc.currency, doc.supplier, doc.docstatus, doc.update_stock, bool(doc.is_return))
+                != (voucher, company, currency, supplier, 1, 0, bool(original))
+                or doc.credit_to != payable or (doc.return_against or None) != original
+                or len(doc.items) != 1 or doc.taxes or amount(doc.conversion_rate) != 1
+                or amount(doc.rounding_adjustment or 0) != 0):
+            raise unverified()
+        line = doc.items[0]
+        if ((line.name, line.item_code, line.expense_account, line.purchase_invoice_item or None)
+                != (claim_line, service, expense, original_line)
+                or amount(line.conversion_factor) != 1 or amount(line.qty) != (-1 if original else 1)):
+            raise unverified()
+        charged = amount(line.net_amount)
+        if any(amount(total) != charged for total in (doc.net_total, doc.base_net_total,
+                                                       doc.grand_total, doc.base_grand_total)):
+            raise unverified()
+        rows = frappe.get_all("GL Entry", {"company": company, "voucher_type": "Purchase Invoice",
+                                          "voucher_no": voucher, "is_cancelled": 0},
+                              ["name", "company", "voucher_no", "account_currency", "account", "party_type",
+                               "party", "debit", "credit"], order_by="name asc", limit_page_length=101)
+        if len(rows) > 100:
+            raise unverified()
+        used, accounts = set(), set()
+        cost = debt = Decimal(0)
+        for row in rows:
+            if (not row.name or row.name in used
+                    or (row.company, row.voucher_no, row.account_currency) != (company, voucher, currency)):
+                raise unverified()
+            used.add(row.name)
+            accounts.add(row.account)
+            debit, credit = amount(row.debit), amount(row.credit)
+            if debit < 0 or credit < 0 or bool(debit) == bool(credit):
+                raise unverified()
+            if row.account == expense and not row.party_type and not row.party:
+                cost += debit - credit
+            elif row.account == payable and (row.party_type, row.party) == ("Supplier", supplier):
+                debt += credit - debit
+            else:
+                raise unverified()
+        if accounts != {expense, payable}:
+            return None
+        return PostedCarrierChargeEvidence(company, order, currency, movement, voucher, claim_line, supplier,
+                                           original, original_line, format(charged, "f"), format(cost, "f"), format(debt, "f"))
+
+    try:
+        match_order_carrier_cost(company, order, currency, **mapping, entries=[])
+        if (not frappe.db.exists("Supplier", {"name": supplier, "disabled": 0})
+                or not frappe.db.exists("Item", {"name": service, "is_stock_item": 0, "is_purchase_item": 1,
+                                                  "has_serial_no": 0, "has_batch_no": 0, "disabled": 0})):
+            raise unverified()
+        for account, fields in ((expense, {"root_type": "Expense"}), (payable, {"account_type": "Payable"})):
+            if not frappe.db.exists("Account", {"name": account, "company": company, "account_currency": currency,
+                                                "disabled": 0, "is_group": 0, **fields}):
+                raise unverified()
+        if any(claim[2] != supplier for claim in bills_by_movement.values()):
+            raise unverified()
+        originals = {voucher: (movement, line) for movement, (voucher, line, _) in bills_by_movement.items()}
+        approved_links = {(credit, original) for original, claims in credits_by_original.items() for credit, _ in claims}
+        actual = frappe.get_all("Purchase Invoice", {"company": company, "docstatus": 1, "is_return": 1,
+                                                     "return_against": ["in", sorted(originals)]},
+                                ["name", "return_against"], order_by="name asc", limit_page_length=101)
+        actual_links = {(row.name, row.return_against) for row in actual}
+        if len(actual) > 100 or len(actual_links) != len(actual) or not actual_links <= approved_links:
+            raise unverified()
+        with localcontext() as ctx:
+            ctx.prec = 80
+            rows = [project(movement, voucher, line) for voucher, (movement, line) in originals.items()]
+            rows.extend(project(originals[original][0], credit, credit_line, original, originals[original][1])
+                        for original, claims in credits_by_original.items() for credit, credit_line in claims)
+            result = match_order_carrier_cost(company, order, currency, **mapping,
+                                              entries=[row for row in rows if row is not None])
+    except (InvalidOperation, ValueError) as error:
+        raise unverified() from error
+    return {"company_id": split["company_id"], "order_id": order, "currency": currency, **result}
+
+
+def _split_order_contribution(company_id, order_id, return_id, *, approved_carrier, bills_by_movement,
+                              credits_by_original, approved_freight=None):
+    """Compose the exact fixture order's verified gross profit and net carrier expense."""
+    from decimal import localcontext
+
+    from smartstock.profitability import _percentage
+
+    gross = _split_order_gross_profit(company_id, order_id, return_id, approved_freight=approved_freight)
+    carrier = _split_order_posted_carrier_expense(company_id, order_id, return_id, approved_carrier=approved_carrier,
+                                                 bills_by_movement=bills_by_movement, credits_by_original=credits_by_original)
+    keys = ("company_id", "order_id", "currency")
+    if tuple(gross[key] for key in keys) != tuple(carrier[key] for key in keys):
+        raise AccessError("split_contribution_unverified", 409, "Review the carrier and margin evidence for this order.")
+    result = {**gross, "net_carrier_cost": carrier["net_carrier_cost"],
+              "missing_carrier_vouchers": carrier["missing_vouchers"], "contribution_pct": None}
+    if (gross["gross_profit"] is None or gross["missing_cogs_vouchers"] or gross["missing_revenue_vouchers"]
+            or result["net_carrier_cost"] is None or result["missing_carrier_vouchers"]):
+        return result
+    with localcontext() as ctx:
+        ctx.prec = 80
+        contribution = Decimal(gross["gross_profit"]) - Decimal(result["net_carrier_cost"])
+        percent = _percentage(contribution, Decimal(gross["net_revenue"]))
+    return {**result, "contribution_after_freight": format(contribution, "f"),
+            "contribution_pct": None if percent is None else format(percent, "f")}
+
+
 def audit(company_id, page=None, page_size=None):
     access = _access(company_id)
     page, size, offset = page_window(page, page_size)
