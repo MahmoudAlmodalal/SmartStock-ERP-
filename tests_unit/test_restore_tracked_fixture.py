@@ -19,7 +19,10 @@ class TestRestoreTrackedFixture(unittest.TestCase):
         self.entries = {}
         self.vouchers = {}
         self.details = {}
-        self.db.exists.side_effect = self.find_detail
+        self.detail_bundles = {}
+        self.bundles = {}
+        self.cards = {}
+        self.db.exists.side_effect = self.exists
         for index, (serial, lot, ref) in enumerate(fixture.PAIRS):
             bundle = f"bundle-{index}"
             voucher, detail = f"receipt-{index}", f"detail-{index}"
@@ -28,7 +31,15 @@ class TestRestoreTrackedFixture(unittest.TestCase):
             self.ledger.append(Row(name=f"ledger-{index}", voucher_no=voucher, voucher_type="Stock Entry",
                                    voucher_detail_no=detail, warehouse="shelf", actual_qty=1,
                                    stock_value_difference=10, serial_and_batch_bundle=bundle))
-            self.entries[bundle] = Row(serial_no=serial, batch_no=fixture.batch_name("item", lot), qty=1)
+            native_lot = fixture.batch_name("item", lot)
+            self.entries[bundle] = Row(serial_no=serial, batch_no=native_lot, qty=1)
+            self.detail_bundles[detail] = bundle
+            self.bundles[bundle] = {"name": bundle, "company": "Fixture Company A", "item_code": "item",
+                                    "warehouse": "shelf", "voucher_type": "Stock Entry", "voucher_no": voucher,
+                                    "voucher_detail_no": detail, "type_of_transaction": "Inward",
+                                    "docstatus": 1, "is_cancelled": 0, "is_rejected": 0, "total_qty": 1}
+            self.cards[serial] = {"name": serial, "company": "Fixture Company A", "item_code": "item",
+                                  "warehouse": "shelf", "status": "Active", "batch_no": native_lot}
         for name, value in (("local", self.local), ("db", self.db), ("get_all", self.get_all)):
             self.enterContext(patch.object(fixture.frappe, name, value, create=True))
 
@@ -56,8 +67,16 @@ class TestRestoreTrackedFixture(unittest.TestCase):
             return Row(expiry_date=fixture.EXPIRY)
         self.fail(f"Unexpected fixture query: {doctype}")
 
-    def find_detail(self, doctype, filters):
+    def exists(self, doctype, filters):
+        name = filters["name"]
+        if doctype == "Serial and Batch Bundle":
+            return bool(self.bundles.get(name)) and self.bundles[name] == filters
+        if doctype == "Serial No":
+            return bool(self.cards.get(name)) and self.cards[name] == filters
         self.assertEqual(doctype, "Stock Entry Detail")
+        if "serial_and_batch_bundle" in filters:
+            self.assertEqual(set(filters), {"name", "serial_and_batch_bundle"})
+            return self.detail_bundles.get(name) == filters["serial_and_batch_bundle"]
         self.assertEqual(filters, {"name": filters["name"], "parent": filters["parent"], "parenttype": "Stock Entry",
                                    "parentfield": "items", "item_code": "item", "t_warehouse": "shelf"})
         return self.details.get(filters["name"]) == filters["parent"]
@@ -67,7 +86,8 @@ class TestRestoreTrackedFixture(unittest.TestCase):
             self.assertEqual(filters, {"company": "Fixture Company A", "item_code": "item", "is_cancelled": 0})
             return self.ledger
         self.assertEqual(doctype, "Serial and Batch Entry")
-        self.assertEqual(filters["parenttype"], "Serial and Batch Bundle")
+        self.assertEqual(filters, {"parent": filters["parent"], "parenttype": "Serial and Batch Bundle",
+                                   "parentfield": "entries", "docstatus": 1})
         return [self.entries[filters["parent"]]]
 
     def test_same_quantity_and_lots_but_swapped_pair_is_refused(self):
@@ -88,6 +108,7 @@ class TestRestoreTrackedFixture(unittest.TestCase):
             fixture.tracked_snapshot()
         self.vouchers[fixture.PAIRS[0][2]] = "replacement-voucher"
         self.details[self.ledger[0].voucher_detail_no] = "replacement-voucher"
+        self.bundles[self.ledger[0].serial_and_batch_bundle]["voucher_no"] = "replacement-voucher"
         target = fixture.tracked_snapshot()
         self.assertEqual(source["count"], target["count"])
         self.assertNotEqual(source["sha256"], target["sha256"])
@@ -109,6 +130,27 @@ class TestRestoreTrackedFixture(unittest.TestCase):
         first.batch_no = fixture.PAIRS[0][1]
         with self.assertRaisesRegex(ValueError, "native namespace"):
             fixture.tracked_snapshot()
+
+    def test_matching_entries_do_not_pass_if_bundle_is_cancelled_or_points_to_another_line(self):
+        bundle = self.bundles[self.ledger[0].serial_and_batch_bundle]
+        for field, value in (("is_cancelled", 1), ("docstatus", 0), ("voucher_detail_no", "detail-1"),
+                             ("type_of_transaction", "Outward"), ("is_rejected", 1), ("total_qty", 2)):
+            with self.subTest(field=field), patch.dict(bundle, {field: value}):
+                with self.assertRaisesRegex(ValueError, "submitted for this exact inbound receipt line"):
+                    fixture.tracked_snapshot()
+
+    def test_requires_native_receipt_to_link_back_to_the_same_bundle(self):
+        self.detail_bundles["detail-0"] = "bundle-1"
+        with self.assertRaisesRegex(ValueError, "link back to the ledger bundle"):
+            fixture.tracked_snapshot()
+
+    def test_requires_serial_card_in_same_shelf_and_lot_and_active(self):
+        card = self.cards[fixture.PAIRS[0][0]]
+        for field, value in (("status", "Delivered"), ("warehouse", "quarantine"), ("batch_no", "other-lot"),
+                             ("company", "another company")):
+            with self.subTest(field=field), patch.dict(card, {field: value}):
+                with self.assertRaisesRegex(ValueError, "active at this shelf in the matching lot"):
+                    fixture.tracked_snapshot()
 
     def test_refuses_other_sites_before_any_reads_and_never_seeds_a_restore(self):
         self.local.site = "production.example.invalid"

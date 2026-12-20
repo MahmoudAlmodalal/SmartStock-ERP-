@@ -97,7 +97,8 @@ def tracked_snapshot():
             raise ValueError("Unexpected synthetic tracked ledger scope or quantity.")
         identity = frappe.get_all(
             "Serial and Batch Entry",
-            filters={"parent": movement.serial_and_batch_bundle, "parenttype": "Serial and Batch Bundle"},
+            filters={"parent": movement.serial_and_batch_bundle, "parenttype": "Serial and Batch Bundle",
+                     "parentfield": "entries", "docstatus": 1},
             fields=["serial_no", "batch_no", "qty"])
         if len(identity) != 1 or identity[0].qty != 1 or not identity[0].serial_no or not identity[0].batch_no:
             raise ValueError("Expected exactly one linked serial and lot per synthetic movement.")
@@ -114,6 +115,22 @@ def tracked_snapshot():
         actual = Identity(evidence.serial_no, evidence.batch_no.removeprefix(batch_name(product.item, "")), 1)
         if reviewed_quantity(scope, ReceiptIdentityEvidence(scope, "serial_batch", (expected_identity,)), (actual,)) != 1:
             raise ValueError("The tracked identity must match its own receipt line.")
+        # Neither a foreign bundle nor a stale serial card is valid shelf evidence,
+        # even if the bundle children still repeat the expected serial and lot.
+        bundle = movement.serial_and_batch_bundle
+        if not frappe.db.exists("Serial and Batch Bundle", {
+            "name": bundle, "company": company, "item_code": product.item, "warehouse": shelf,
+            "voucher_type": movement.voucher_type, "voucher_no": movement.voucher_no,
+            "voucher_detail_no": movement.voucher_detail_no, "type_of_transaction": "Inward",
+            "docstatus": 1, "is_cancelled": 0, "is_rejected": 0, "total_qty": movement.actual_qty,
+        }):
+            raise ValueError("The native bundle must be submitted for this exact inbound receipt line.")
+        if not frappe.db.exists("Stock Entry Detail", {"name": movement.voucher_detail_no,
+                                                       "serial_and_batch_bundle": bundle}):
+            raise ValueError("The native receipt line must link back to the ledger bundle.")
+        if not frappe.db.exists("Serial No", {"name": evidence.serial_no, "company": company, "item_code": product.item,
+                                               "warehouse": shelf, "status": "Active", "batch_no": evidence.batch_no}):
+            raise ValueError("The native serial card must be active at this shelf in the matching lot.")
         native_batch = frappe.db.get_value("Batch", {"name": evidence.batch_no, "item": product.item},
                                            ["expiry_date"], as_dict=True)
         if not native_batch or not native_batch.expiry_date:
