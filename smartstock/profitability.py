@@ -635,3 +635,104 @@ def match_order_revenue(company, order, currency, *, invoice_by_delivery, origin
         tax = sum((row[2] for row in verified.values()), Decimal(0))
         return {"net_revenue": format(goods + freight, "f"), "net_goods": format(goods, "f"),
                 "net_billed_freight": format(freight, "f"), "sales_tax": format(tax, "f"), "missing_vouchers": ()}
+
+
+@dataclass(frozen=True)
+class PostedCarrierChargeEvidence:
+    """One reviewed carrier invoice or non-stock debit note, independently matched to GL."""
+
+    company: str
+    order: str
+    currency: str
+    movement: str
+    voucher: str
+    line: str
+    supplier: str
+    original: str | None
+    original_line: str | None
+    signed_line_cost: str
+    expense_debit_less_credit: str
+    payable_credit_less_debit: str
+
+
+def match_order_carrier_cost(company, order, currency, *, shipments, original_by_return,
+                             bills_by_movement, credits_by_original, entries):
+    """Match posted carrier expense to every reviewed movement and credit.
+
+    Deliberately narrow: one non-stock same-currency untaxed bill line per
+    movement, and bounded reviewed debit notes. The caller proves all exact
+    movement/voucher/line links and rejects unlisted credits. This helper
+    reads nothing and does not infer charges from a label, quote, or buyer
+    invoice. Missing any evidence withholds the entire result.
+    """
+    def key(value):
+        return isinstance(value, str) and bool(value) and value == value.strip()
+
+    if (not key(company) or not key(order) or not isinstance(currency, str)
+            or re.fullmatch(r"[A-Z]{3}", currency) is None
+            or not isinstance(shipments, (tuple, list)) or not 1 <= len(shipments) <= 20
+            or not all(map(key, shipments)) or len(set(shipments)) != len(shipments)
+            or not isinstance(original_by_return, dict) or len(original_by_return) > 20
+            or not isinstance(bills_by_movement, dict) or not isinstance(credits_by_original, dict)
+            or not isinstance(entries, (tuple, list)) or len(entries) > 100):
+        raise ValueError("Provide a bounded reviewed shipment and carrier evidence scope.")
+    outbound = set(shipments)
+    if any(not key(ret) or ret in outbound or not key(parent) or parent not in outbound
+           for ret, parent in original_by_return.items()):
+        raise ValueError("Each carrier return must link to a known outbound movement.")
+    if set(bills_by_movement) != outbound | set(original_by_return):
+        raise ValueError("Review one mapped carrier bill for every authorized movement.")
+
+    expected, used_lines, originals = {}, set(), {}
+    def register(voucher, line, supplier, movement, original=None, original_line=None):
+        if (not all(map(key, (voucher, line, supplier))) or voucher in expected or line in used_lines
+                or len(expected) >= 100):
+            raise ValueError("Each mapped carrier posting needs a distinct exact voucher and line.")
+        expected[voucher] = (movement, line, supplier, original, original_line)
+        used_lines.add(line)
+
+    for movement, claim in bills_by_movement.items():
+        if not isinstance(claim, tuple) or len(claim) != 3:
+            raise ValueError("Review each carrier bill and original line.")
+        voucher, line, supplier = claim
+        register(voucher, line, supplier, movement)
+        originals[voucher] = movement, line, supplier
+    if any(not key(voucher) or voucher not in originals for voucher in credits_by_original):
+        raise ValueError("A carrier credit must point to an authorized original bill.")
+    for original, credits in credits_by_original.items():
+        movement, source_line, supplier = originals[original]
+        if not isinstance(credits, (tuple, list)) or not 1 <= len(credits) <= 20:
+            raise ValueError("Review the exact linked carrier credit lines.")
+        for credit in credits:
+            if not isinstance(credit, tuple) or len(credit) != 2:
+                raise ValueError("Each carrier credit needs a voucher and line.")
+            register(*credit, supplier, movement, original, source_line)
+
+    values, credits_total = {}, {}
+    with localcontext() as ctx:
+        ctx.prec = 80
+        for row in entries:
+            if (not isinstance(row, PostedCarrierChargeEvidence) or not key(row.voucher)
+                    or (row.company, row.order, row.currency) != (company, order, currency)
+                    or row.voucher not in expected or row.voucher in values
+                    or (row.movement, row.line, row.supplier, row.original, row.original_line) != expected[row.voucher]):
+                raise ValueError("Carrier evidence does not match the reviewed movement, invoice and line.")
+            charge, expense, payable = map(_signed_amount, (row.signed_line_cost, row.expense_debit_less_credit,
+                                                           row.payable_credit_less_debit))
+            if charge != expense or charge != payable or (charge >= 0 if row.original else charge <= 0):
+                raise ValueError("Carrier line, expense and payable signs and amounts must reconcile.")
+            values[row.voucher] = charge
+            if row.original:
+                credits_total[row.original] = credits_total.get(row.original, Decimal(0)) - charge
+        if any(original in values and offset > values[original] for original, offset in credits_total.items()):
+            raise ValueError("Posted carrier credits exceed their original carrier line.")
+        missing = tuple(sorted(set(expected) - set(values)))
+        if missing:
+            return {"outbound_carrier": None, "return_carrier": None, "carrier_credits": None,
+                    "net_carrier_cost": None, "missing_vouchers": missing}
+        sent = sum((values[v] for v, (movement, _, _) in originals.items() if movement in outbound), Decimal(0))
+        returned = sum((values[v] for v, (movement, _, _) in originals.items() if movement not in outbound), Decimal(0))
+        credited = sum(credits_total.values(), Decimal(0))
+        return {"outbound_carrier": format(sent, "f"), "return_carrier": format(returned, "f"),
+                "carrier_credits": format(credited, "f"), "net_carrier_cost": format(sent + returned - credited, "f"),
+                "missing_vouchers": ()}

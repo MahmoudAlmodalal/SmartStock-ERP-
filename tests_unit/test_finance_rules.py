@@ -709,3 +709,67 @@ class OrderRevenueProjectionTests(unittest.TestCase):
                         posted_revenue="-100.01", posted_receivable="-110.01")
         with self.assertRaises(ValueError):
             self.match(entries=[*self.entries,extra], original_by_credit={"CREDIT-A":"INV-A","CREDIT-A2":"INV-A"})
+
+
+class PostedCarrierExpenseTests(unittest.TestCase):
+    def setUp(self):
+        from smartstock.profitability import PostedCarrierChargeEvidence
+
+        self.bills = {"DN-A": ("PI-A", "LINE-A", "PARCEL"), "DN-B": ("PI-B", "LINE-B", "PARCEL"),
+                      "RET": ("PI-R", "LINE-R", "PARCEL")}
+        self.credits = {"PI-R": [("DEBIT-R", "CREDIT-LINE")]}
+        def entry(movement, voucher, line, charge, original=None, original_line=None):
+            return PostedCarrierChargeEvidence("ERP", "ORD", "EUR", movement, voucher, line, "PARCEL",
+                                               original, original_line, charge, charge, charge)
+        self.rows = [entry("DN-A", "PI-A", "LINE-A", "8.00"), entry("DN-B", "PI-B", "LINE-B", "6.00"),
+                     entry("RET", "PI-R", "LINE-R", "2.00"),
+                     entry("RET", "DEBIT-R", "CREDIT-LINE", "-2.00", "PI-R", "LINE-R")]
+
+    def match(self, **changes):
+        from smartstock.profitability import match_order_carrier_cost
+
+        args = {"shipments": ("DN-A", "DN-B"), "original_by_return": {"RET": "DN-A"},
+                "bills_by_movement": self.bills, "credits_by_original": self.credits, "entries": self.rows}
+        return match_order_carrier_cost("ERP", "ORD", "EUR", **{**args, **changes})
+
+    def test_exact_linked_supplier_credit_reduces_only_carrier_cost(self):
+        self.assertEqual(self.match(entries=self.rows[::-1]),
+                         {"outbound_carrier": "14.00", "return_carrier": "2.00", "carrier_credits": "2.00",
+                          "net_carrier_cost": "14.00", "missing_vouchers": ()})
+        self.assertEqual(self.match(credits_by_original={}, entries=self.rows[:-1])["net_carrier_cost"], "16.00")
+
+    def test_unknown_carrier_cost_is_not_zero_or_partial_when_a_required_row_is_absent(self):
+        for i, row in enumerate(self.rows):
+            with self.subTest(voucher=row.voucher):
+                self.assertEqual(self.match(entries=self.rows[:i] + self.rows[i + 1:]),
+                                 {"outbound_carrier": None, "return_carrier": None, "carrier_credits": None,
+                                  "net_carrier_cost": None, "missing_vouchers": (row.voucher,)})
+
+    def test_other_invoice_supplier_scope_or_wrong_ledger_never_reduces_charge(self):
+        from dataclasses import replace
+
+        for change in ({"original": "PI-A"}, {"original_line": "LINE-A"}, {"supplier": "OTHER"},
+                       {"company": "OTHER"}, {"order": "OTHER"}, {"currency": "USD"},
+                       {"voucher": "PAYMENT"}, {"movement": "DN-B"}, {"line": "OTHER"},
+                       {"expense_debit_less_credit": "2.00"}, {"payable_credit_less_debit": "-1.00"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.match(entries=[*self.rows[:-1], replace(self.rows[-1], **change)])
+        with self.assertRaises(ValueError):
+            self.match(entries=[*self.rows, self.rows[-1]])
+
+    def test_linked_credits_cannot_exceed_original_even_when_order_total_remains_positive(self):
+        from dataclasses import replace
+
+        excess = replace(self.rows[-1], voucher="DEBIT-EXCESS", line="OTHER-CREDIT",
+                         signed_line_cost="-0.01", expense_debit_less_credit="-0.01", payable_credit_less_debit="-0.01")
+        with self.assertRaises(ValueError):
+            self.match(entries=[*self.rows, excess], credits_by_original={"PI-R": [
+                ("DEBIT-R", "CREDIT-LINE"), ("DEBIT-EXCESS", "OTHER-CREDIT")]})
+
+    def test_missing_mapping_duplicate_bill_and_foreign_return_are_refused(self):
+        for change in ({"bills_by_movement": {"DN-A": self.bills["DN-A"]}},
+                       {"bills_by_movement": {**self.bills, "DN-B": self.bills["DN-A"]}},
+                       {"original_by_return": {"RET": "OTHER"}},
+                       {"credits_by_original": {"OTHER": [("DEBIT-R", "CREDIT-LINE")]}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.match(**change)
