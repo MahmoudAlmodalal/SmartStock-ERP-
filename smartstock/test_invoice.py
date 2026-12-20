@@ -21,7 +21,7 @@ from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_in
 from smartstock.operations_report import summary
 from smartstock.orders import cancel_order
 from smartstock.orders import list_orders
-from smartstock.picking import confirm_pick, dispatch_order, print_delivery_note, shipment_options
+from smartstock.picking import confirm_pick, dispatch_order, dispatch_result, print_delivery_note, shipment_options
 from smartstock.quotes import CUSTOMER, convert_quote, create_customer, create_quote
 from smartstock.stock_report import stock_report
 from smartstock.test_assembly import make_bom
@@ -1776,8 +1776,17 @@ class TestReturn(IntegrationTestCase):
             options = shipment_options(COMPANY_A, order)
             self.assertEqual((options["company_id"], options["order_id"], options["lines"]), (COMPANY_A, order, [line]))
             self.assertEqual(ledger(), before)
+            read_scope = {**base, "operation_reference": first["operation_reference"]}
+            self.assertEqual(dispatch_result(**read_scope), {**read_scope, "status": "unconfirmed"})
+            self.assertEqual(ledger(), before)
             dispatched = dispatch_order(first)
             self.assertEqual(dispatched["status"], "partially_dispatched")
+            after_dispatch = ledger()
+            self.assertEqual(dispatch_result(**read_scope), {**read_scope, "status": "recorded",
+                "shipment_id": dispatched["shipment_id"], "delivery_note": dispatched["delivery_note"]})
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: dispatch_result(**read_scope)), "permission_denied")
+            self.assertEqual(ledger(), after_dispatch)
             self.assertEqual(dispatch_order(first)["shipment_id"], dispatched["shipment_id"])
             self.assertEqual(shipment_options(COMPANY_A, order)["lines"][0]["quantity"], 1)
             too_many = {**first, "operation_reference": str(uuid4())}

@@ -963,6 +963,19 @@ export const api = {
     call<CarrierLabel>("POST", "purchase_carrier_label", body).then((r) => r.data),
   reconcileCarrierLabel: (body: ShipmentScope & { transaction_id?: string }) =>
     call<CarrierLabel & { label_url: string | null }>("POST", "reconcile_carrier_label", body).then((r) => r.data),
+  dispatchResult: (company_id: string, order_id: string, operation_reference: string) =>
+    call<{ company_id: string; order_id: string; operation_reference: string } &
+      ({ status: "unconfirmed" } | { status: "recorded"; shipment_id: string; delivery_note: string })>(
+      "GET", "dispatch_result", { company_id, order_id, operation_reference }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.order_id !== order_id || data.operation_reference !== operation_reference ||
+          (data.status !== "unconfirmed" && !(data.status === "recorded" &&
+            typeof data.shipment_id === "string" && data.shipment_id.trim() &&
+            typeof data.delivery_note === "string" && data.delivery_note.trim()))) {
+        throw new ApiError("server", 502, "Could not verify the shipment confirmation.");
+      }
+      return data;
+    }),
   dispatchOrder: (body: { company_id: string; order_id: string; operation_reference?: string; lines?: ReturnLine[] }) =>
     call<{ status: string; delivery_note: string; company_id?: string; order_id?: string;
       operation_reference?: string; shipment_id?: string }>("POST", "dispatch_order", body).then(({ data }) => {

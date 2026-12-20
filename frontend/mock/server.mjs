@@ -1118,6 +1118,18 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       return send(res, 200, { message: { document: m[1], html: m[1] === "print_pick_list" ? printPage(q, { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" }, "A-01 RAM-001") : printPage(q, { de: "Lieferschein", en: "Delivery note", ar: "إشعار التسليم" }, "RAM-001") } });
     }
+    case "dispatch_result": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      const order = state.orders.find((x) => x.order_id === q.get("order_id"));
+      if (!order) return fail(res, 404, "order_not_found", "Not found.");
+      const reference = q.get("operation_reference");
+      const scope = { company_id: companyId, order_id: order.order_id, operation_reference: reference };
+      const prior = order.shipments?.find(shipment => shipment.reference === reference);
+      return send(res, 200, { message: prior?.delivery_note
+        ? { ...scope, status: "recorded", shipment_id: prior.shipment_id, delivery_note: prior.delivery_note }
+        : { ...scope, status: "unconfirmed" } });
+    }
     case "shipment_options": {
       if (company(companyId) !== true) return;
       const order = state.orders.find((x) => x.order_id === q.get("order_id"));

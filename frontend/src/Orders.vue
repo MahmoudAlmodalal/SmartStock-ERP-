@@ -1110,6 +1110,10 @@ type DispatchAttempt = {
 const shipmentKey = "smartstock:pending-shipment:" + JSON.stringify([props.companyId, props.userLogin]);
 const pendingShipment = ref<DispatchAttempt | null>(readPendingShipment());
 const shipmentStorageError = ref(false);
+const shipmentStatusUnconfirmed = ref(false);
+const verifiedShipmentNote = ref("");
+let shipmentReadRevision = 0;
+onBeforeUnmount(() => { ++shipmentReadRevision; });
 const dispatchSelection = ref<{ orderId: string; lines: QuantityChoice[] } | null>(null);
 const selectedShipmentLines = computed(() => chosenShipmentQuantities(dispatchSelection.value?.lines ?? []));
 function submitSelectedShipment(o: Order) {
@@ -1150,9 +1154,30 @@ function discardShipment() {
   if (!shipmentStorageError.value) {
     pendingShipment.value = null;
     dispatchSelection.value = null;
+    shipmentStatusUnconfirmed.value = false;
     error.value = null;
   }
 }
+const checkShipment = () => runOrderRead(async () => {
+  const attempt = pendingShipment.value;
+  if (!attempt) return;
+  shipmentStatusUnconfirmed.value = false;
+  shipmentStorageError.value = false;
+  const revision = ++shipmentReadRevision;
+  const { company_id, order_id, operation_reference } = attempt.request;
+  const result = await api.dispatchResult(company_id, order_id, operation_reference);
+  if (revision !== shipmentReadRevision || attempt !== pendingShipment.value) return;
+  if (result.status === "unconfirmed") {
+    shipmentStatusUnconfirmed.value = true;
+    return;
+  }
+  verifiedShipmentNote.value = result.delivery_note;
+  shipmentStorageError.value = !clearShipment(attempt);
+  if (!shipmentStorageError.value) {
+    pendingShipment.value = null;
+    dispatchSelection.value = null;
+  }
+});
 async function reviewDispatchInspection(orderId: string, event: Event) {
   const row = (event.currentTarget as HTMLElement).closest('[data-test="order"]');
   inspectionTarget.value = orderId;
@@ -1185,6 +1210,7 @@ async function postShipment(attempt: DispatchAttempt, retry: boolean) {
 }
 const retryShipment = () => run(async () => {
   shipmentStorageError.value = false;
+  shipmentStatusUnconfirmed.value = false;
   if (pendingShipment.value) await postShipment(pendingShipment.value, true);
 });
 const dispatch = (o: Order) => run(async () => {
@@ -1222,6 +1248,8 @@ const dispatchShipment = (o: Order, lines?: ShipmentLine[]) => run(async () => {
     return;
   }
   pendingShipment.value = attempt;
+  verifiedShipmentNote.value = "";
+  shipmentStatusUnconfirmed.value = false;
   await postShipment(attempt, false);
 });
 const giveBack = (o: Order) => run(() => api.confirmReturn({ company_id: props.companyId, order_id: o.order_id }));
@@ -1273,9 +1301,14 @@ onMounted(() => {
         {{ t("invoiceIssueRecovered", { invoice: recoveredInvoiceNumber }) }}
       </p>
       <p v-if="shipmentStorageError" role="alert" data-test="shipment-storage-error">{{ t("shipmentStorageError") }}</p>
+      <p v-if="verifiedShipmentNote" role="status" data-test="shipment-recorded">
+        {{ t("shipmentRecorded", { note: verifiedShipmentNote }) }}
+      </p>
       <div v-if="pendingShipment" :class="[card, 'space-y-2 border-amber-600']" data-test="shipment-pending">
         <p role="alert">{{ t("shipmentPending", { order: pendingShipment.orderLabel }) }}</p>
-        <button type="button" :class="[button, 'me-2 border border-slate-500']" :disabled="actionsBlocked" data-test="shipment-retry" @click="retryShipment">{{ t("shipmentRetry") }}</button>
+        <p v-if="shipmentStatusUnconfirmed" role="status" data-test="shipment-unconfirmed">{{ t("shipmentUnconfirmed") }}</p>
+        <button type="button" :class="[button, 'me-2 border border-slate-500']" :disabled="actionsBlocked" data-test="shipment-check" @click="checkShipment">{{ t("shipmentCheck") }}</button>
+        <button type="button" :class="[button, 'me-2 border border-slate-500']" :disabled="actionsBlocked || !!verifiedShipmentNote" data-test="shipment-retry" @click="retryShipment">{{ t("shipmentRetry") }}</button>
         <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="discardShipment">{{ t("shipmentDiscard") }}</button>
       </div>
       <SectionLinks :sections="['ordersTitle', 'importTitle']" />

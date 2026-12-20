@@ -121,6 +121,37 @@ describe("split dispatch acknowledgement", () => {
   });
 });
 
+describe("split dispatch read-back", () => {
+  it("requires an uncached exact company, order and operation reference for both result states", async () => {
+    const scope = { company_id: "company", order_id: "order", operation_reference: "dispatch" };
+    const recorded = { ...scope, status: "recorded", shipment_id: "shipment", delivery_note: "DN-3" };
+    const unconfirmed = { ...scope, status: "unconfirmed" };
+    const wrong = [
+      { ...unconfirmed, company_id: "another-company" },
+      { ...recorded, order_id: "another-order" },
+      { ...recorded, operation_reference: "another-reference" },
+      { ...recorded, delivery_note: "" },
+      { ...recorded, status: "sent" },
+    ];
+    const read = vi.fn();
+    for (const message of [...wrong, unconfirmed, recorded]) {
+      read.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ message }) });
+    }
+    vi.stubGlobal("fetch", read);
+    try {
+      for (const _ of wrong) {
+        await expect(api.dispatchResult("company", "order", "dispatch")).rejects.toMatchObject({ code: "server", status: 502 });
+      }
+      await expect(api.dispatchResult("company", "order", "dispatch")).resolves.toEqual(unconfirmed);
+      await expect(api.dispatchResult("company", "order", "dispatch")).resolves.toEqual(recorded);
+      expect(read).toHaveBeenLastCalledWith(
+        "/api/method/smartstock.api.v1.dispatch_result?company_id=company&order_id=order&operation_reference=dispatch",
+        expect.objectContaining({ method: "GET", cache: "no-store", body: undefined }),
+      );
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
 describe("returnable item scope", () => {
   it("requires the current company, order and exact shipment in an uncached return read", async () => {
     const lines = [{ item_code: "RAM", sku: "RAM-001", quantity: 1 }];

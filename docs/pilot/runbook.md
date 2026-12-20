@@ -165,6 +165,12 @@ If the result spans multiple pages, use **Previous** or **Next** above or below 
 
 Only use the direct entry where company policy permits it. Select the exact SKU and shelf, then type the physically observed whole number from 0 to 1,000,000. `٤٩٩` means 499; an explicit `٠` means zero stock observed. A blank field, fraction, thousands separator, or above-limit number cannot be submitted. If a reply is interrupted, retry the existing count rather than creating another. The supervised blind-count and recount requirements do not change.
 
+## Check a pending split shipment without sending another dispatch
+
+If a split shipment was submitted but you did not receive a confirmation, reopen **Orders** in the same tab and choose **Check shipment status** on the pending notice. Compare the returned delivery note to the physical shipment. The check only reads the saved reference for that order; it does not send a dispatch or move stock.
+
+If the shipment is still unconfirmed or the check fails, keep the reference. That result does not establish that the first dispatch failed. Check again, or use **Retry shipment** to send the original reference and quantities. Do not discard the reference and start a new dispatch just because a response is missing.
+
 ## Reopen return items for the correct shipment
 
 In **Orders**, open **Select items to return** on the shipment that delivered the goods. For an order sent in installments, compare the delivery note on the form with the original delivery note. The other shipment may contain the same SKU. If you switch shipments, enter the quantities or select the labels again on the new form; a selection does not carry across shipments.

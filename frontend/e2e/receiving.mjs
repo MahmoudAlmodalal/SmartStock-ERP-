@@ -2891,9 +2891,47 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await shipmentQuantity.fill("١٫٥");
   assert(await submitShipment.isDisabled());
   await shipmentQuantity.fill("۱");
-  const splitShipment = await fixturePostReply(admin, "dispatch_order", () => submitShipment.click());
+  const splitShipment = await fixturePostReply(admin, "dispatch_order", () => submitShipment.click(), { loseReply: true });
   assert.deepEqual(splitShipment.body.lines.map(line => line.quantity), [1]);
   await split.locator('[data-test="order-status"][data-status="partially_dispatched"]').waitFor();
+  const pendingFirstShipment = admin.locator('[data-test="shipment-pending"]');
+  await pendingFirstShipment.waitFor();
+  await admin.reload();
+  await pendingFirstShipment.waitFor();
+  const dispatchResultRoute = url => url.pathname.endsWith(".dispatch_result");
+  const verifyFirstShipment = admin.locator('[data-test="shipment-check"]');
+  const dispatchReadScope = {
+    company_id: splitShipment.body.company_id, order_id: splitShipment.body.order_id,
+    operation_reference: splitShipment.body.operation_reference,
+  };
+  const readOps = [];
+  const observeShipmentReadback = req => {
+    if (req.method() === "POST" || dispatchResultRoute(new URL(req.url()))) readOps.push(req);
+  };
+  admin.on("request", observeShipmentReadback);
+  try {
+    await admin.route(dispatchResultRoute, route => route.fulfill({
+      status: 200, json: { message: { ...dispatchReadScope, status: "unconfirmed" } },
+    }), { times: 1 });
+    await verifyFirstShipment.click();
+    await admin.locator('[data-test="shipment-unconfirmed"]').waitFor();
+    assert.equal(await pendingFirstShipment.count(), 1);
+    await admin.route(dispatchResultRoute, async route => {
+      const real = await route.fetch();
+      const data = await real.json();
+      await route.fulfill({ response: real, json: { message: { ...data.message, order_id: "WRONG-ORDER" } } });
+    }, { times: 1 });
+    await verifyFirstShipment.click();
+    await admin.locator('[data-test="orders-error"]').waitFor();
+    assert.equal(await pendingFirstShipment.count(), 1);
+    await verifyFirstShipment.click();
+    await admin.locator('[data-test="shipment-recorded"]').getByText(new RegExp(splitShipment.data.delivery_note)).waitFor();
+    await pendingFirstShipment.waitFor({ state: "detached" });
+    check("checking a pending split shipment retains its reference until the exact recorded delivery is read without a POST",
+      readOps.length === 3 && readOps.every(req => req.method() === "GET" &&
+        JSON.stringify(Object.fromEntries(new URL(req.url()).searchParams)) === JSON.stringify(dispatchReadScope)) &&
+      (await split.locator('[data-test="order-shipment"]').count()) === 1);
+  } finally { admin.off("request", observeShipmentReadback); }
   const firstShipment = split.locator('[data-test="order-shipment"]').first();
   let blockedIssueRequests = 0;
   const observeBlockedInvoice = request => {

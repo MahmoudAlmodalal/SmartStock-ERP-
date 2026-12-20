@@ -258,6 +258,23 @@ def shipment_options(company_id, order_id):
             "lines": shipments.lines(access.company_id, shipments.pending(reservations, "item_code"))}
 
 
+def dispatch_result(company_id: str, order_id: str, operation_reference: str) -> dict[str, Any]:
+    """Read back the exact historical shipment; an absent row is not a definitive refusal."""
+    access = _manager(public_uuid(company_id, "company_id"))
+    order_id = public_uuid(order_id, "order_id")
+    reference = public_uuid(operation_reference, "operation_reference")
+    if not frappe.db.exists(ORDER, {"name": order_id, "company": access.company_id}):
+        raise AccessError("order_not_found", 404, "The order was not found in this company.")
+    result = {"company_id": access.company_id, "order_id": order_id, "operation_reference": reference}
+    row = frappe.db.get_value(
+        shipments.SHIPMENT, {"company": access.company_id, "order": order_id, "reference": reference},
+        ["name", "delivery_note"], as_dict=True,
+    )
+    if not row or not row.delivery_note:
+        return {**result, "status": "unconfirmed"}
+    return {**result, "status": "recorded", "shipment_id": row.name, "delivery_note": row.delivery_note}
+
+
 def _shipment_dispatch_result(shipment, order_status):
     return {**shipments.public(shipment), "company_id": shipment.company, "order_id": shipment.order,
             "operation_reference": shipment.reference, "status": order_status}

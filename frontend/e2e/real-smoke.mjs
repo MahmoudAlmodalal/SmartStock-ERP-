@@ -2642,19 +2642,25 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const remaining = split.locator('[data-test="shipment-dispatch-remaining"]');
     check("real: an unconfirmed split shipment survives reload and blocks dispatch of the remainder",
       await remaining.isDisabled() && (await split.locator('[data-test="order-shipment"]').count()) === 1);
-    const replayed = await fixturePostReply(admin, "dispatch_order",
-      () => admin.locator('[data-test="shipment-retry"]').click());
-    await admin.locator('[data-test="shipment-pending"]').waitFor({ state: "hidden" });
+    const readBack = admin.waitForResponse(response => response.request().method() === "GET" &&
+      new URL(response.url()).pathname.endsWith(".dispatch_result") && response.ok());
+    let firstRecoveryPosts = 0;
+    const observeRecovery = req => { if (isFixturePost(req, "dispatch_order")) firstRecoveryPosts++; };
+    admin.on("request", observeRecovery);
+    try {
+      await admin.locator('[data-test="shipment-check"]').click();
+      const saved = (await (await readBack).json()).message;
+      await admin.locator('[data-test="shipment-pending"]').waitFor({ state: "hidden" });
+      const shipmentRows = split.locator('[data-test="order-shipment"]');
+      check("real: Arabic keypad shipped one unit and a read-only check recovered the exact delivery note",
+        firstRecoveryPosts === 0 && sent.body.lines.length === 1 && sent.body.lines[0].quantity === 1 &&
+        saved.status === "recorded" && saved.shipment_id === sent.data.shipment_id &&
+        saved.delivery_note === sent.data.delivery_note && (await shipmentRows.count()) === 1);
+      assert.equal(saved.company_id, sent.body.company_id);
+      assert.equal(saved.order_id, sent.body.order_id);
+      assert.equal(saved.operation_reference, sent.body.operation_reference);
+    } finally { admin.off("request", observeRecovery); }
     const shipmentRows = split.locator('[data-test="order-shipment"]');
-    check("real: Arabic keypad split shipment sends one unit and replay returns the same delivery note",
-      sent.body.lines.length === 1 && sent.body.lines[0].quantity === 1 && !!sent.data.shipment_id && replayed.data.shipment_id === sent.data.shipment_id &&
-      replayed.data.delivery_note === sent.data.delivery_note && (await shipmentRows.count()) === 1);
-    assert.deepEqual(replayed.body, sent.body);
-    for (const dispatch of [sent, replayed]) {
-      assert.equal(dispatch.data.company_id, sent.body.company_id);
-      assert.equal(dispatch.data.order_id, sent.body.order_id);
-      assert.equal(dispatch.data.operation_reference, sent.body.operation_reference);
-    }
     const remainingRead = admin.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname.endsWith(".shipment_options") && url.searchParams.get("order_id") === sent.body.order_id
