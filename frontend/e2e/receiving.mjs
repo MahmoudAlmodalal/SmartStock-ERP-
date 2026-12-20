@@ -364,6 +364,21 @@ async function receive(page, shelfSearch, shelfText, qty) {
     page.off("request", record);
     await page.unroute(currentBalance, interruptOnce);
   }
+  await page.route(currentBalance, async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    assert.ok(body.message.balances.length);
+    body.message.balances[0].available_quantity = "";
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+  await page.locator('[data-test="stock-refresh"]').click();
+  const retryBalance = page.locator('[data-test="stock-read-retry"]');
+  await retryBalance.waitFor();
+  const noFalseZero = await page.locator('[data-test="balance"]').count() === 0;
+  await retryBalance.click();
+  await page.locator('[data-test="balance"]').first().waitFor();
+  check("Stock refuses a blank available quantity instead of showing a false zero",
+    noFalseZero && await retryBalance.count() === 0 && await page.locator('[data-test="stock-filter"]').inputValue() === "B-03");
   await page.fill('[data-test="stock-filter"]', "A-01");
   await page.locator('[data-test="balance"]').first().waitFor();
   const [download] = await Promise.all([page.waitForEvent("download"), page.click('[data-test="report-download"]')]);

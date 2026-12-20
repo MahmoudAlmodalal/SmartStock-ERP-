@@ -1276,9 +1276,9 @@ const movementColumns=computed(()=>[
           <label v-if="view === 'stock'" class="stock-filter"><Search :size="18"/><input type="search" v-model="filter" @input="searchStock()" @keydown.enter.prevent="submitStockSearch" data-test="stock-filter" :aria-label="t('stockQuery')" :placeholder="t('stockQuery')" /></label>
           <p v-if="view === 'stock' && stockUpdating" role="status" class="subtle" data-test="stock-updating">{{ t("loading") }}</p>
           <Pager v-if="view === 'stock' && !stockUpdating && !stockFailed" :total="balanceTotal" :page="stockPage" @change="searchStock" />
-          <p v-if="balances.length < balanceTotal && (view !== 'stock' || (!stockUpdating && !stockFailed))" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
+          <p v-if="!stockFailed && balances.length < balanceTotal && (view !== 'stock' || !stockUpdating)" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
           <p v-if="!stockFailed && (view !== 'stock' || !stockUpdating) && !balances.length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
-          <div v-for="b in (view === 'stock' && (stockUpdating || stockFailed) ? [] : balances)" :key="b.product_id" class="mb-3" data-test="balance">
+          <div v-for="b in (stockFailed || (view === 'stock' && stockUpdating) ? [] : balances)" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="balance-line"><span class="code">{{ b.sku }}</span><span>{{ t("statAvailable") }} <strong class="num">{{ fmt(b.available_quantity) }}</strong></span>
               <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</span>
               <button v-if="view === 'stock'" type="button" class="action" :disabled="expired || offline"

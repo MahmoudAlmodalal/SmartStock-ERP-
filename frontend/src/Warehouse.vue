@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Pager from "./Pager.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { api, ApiError, type ShelfContents } from "./api";
+import { api, ApiError, isStockQuantity, type ShelfContents } from "./api";
 import { numberFormat, t } from "./i18n";
 import { formatRoute } from "./route";
 
@@ -38,26 +38,20 @@ function submitSearch() {
 }
 
 
-function isQuantity(value: unknown): boolean {
-  // ERPNext returns formatted decimals. An empty string must not become a real zero.
-  return typeof value === "string" && value.length <= 64 && value.trim() === value &&
-    /^-?\d+(?:\.\d+)?$/.test(value);
-}
-
 function validTotals(value: ShelfContents["totals"] | ShelfContents["shelves"][number]["totals"] | undefined): boolean {
-  return !!value && [value.on_hand, value.reserved, value.available].every(isQuantity);
+  return !!value && [value.on_hand, value.reserved, value.available].every(isStockQuantity);
 }
 
 function validItems(items: ShelfContents["shelves"][number]["items"]): boolean {
   return Array.isArray(items) && items.every(item => !!item &&
-    [item.quantity, item.reserved_quantity, item.available_quantity].every(isQuantity));
+    [item.quantity, item.reserved_quantity, item.available_quantity].every(isStockQuantity));
 }
 
 function verifyPage(result: ShelfContents, expectedPage: number, warehouse?: string, shelf?: string) {
   if (result?.page !== expectedPage || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
     !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.shelves) ||
     !validTotals(result.totals) || !Number.isSafeInteger(result.totals.shelves) || result.totals.shelves < 0 ||
-    (result.totals.unavailable !== undefined && !isQuantity(result.totals.unavailable)) ||
+    (result.totals.unavailable !== undefined && !isStockQuantity(result.totals.unavailable)) ||
     result.shelves.some(row => !row || !validTotals(row.totals) || !validItems(row.items)) ||
     (result.staging !== null && (!result.staging || !validTotals(result.staging.totals) || !validItems(result.staging.items))) ||
     (warehouse && (result.staging || result.shelves.some(row => row.warehouse_id !== warehouse))) ||

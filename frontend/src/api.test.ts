@@ -23,6 +23,30 @@ describe("API error normalization", () => {
   });
 });
 
+describe("stock balance response", () => {
+  it("rejects incomplete product and shelf quantities while accepting valid zero and negative availability", async () => {
+    const row = { product_id: "product", sku: "RAM", unit_code: "pcs", total_quantity: "0", reserved_quantity: "1.5",
+      available_quantity: "-1.5", locations: [{ location_id: "shelf", warehouse_id: "warehouse", location_code: "A-01", quantity: "0" }] };
+    const page = { balances: [row], page: 2, page_size: 100, total: 101 };
+    const read = vi.fn();
+    const reply = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    read.mockResolvedValueOnce(reply({ ...page, balances: [{ ...row, available_quantity: "" }] }))
+      .mockResolvedValueOnce(reply({ ...page, balances: [{ ...row, locations: [{ ...row.locations[0], quantity: null }] }] }))
+      .mockResolvedValueOnce(reply({ ...page, page: 3 }))
+      .mockResolvedValueOnce(reply(page));
+    vi.stubGlobal("fetch", read);
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await expect(api.balances("company", "RAM", 2)).rejects.toMatchObject({ code: "server", status: 502 });
+      }
+      await expect(api.balances("company", "RAM", 2)).resolves.toEqual(page);
+      expect(read).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("blind count workspace API", () => {
   it("checks the current timing without a POST or a cached response", async () => {
     const fetchStatus = vi.fn().mockResolvedValue({
@@ -162,8 +186,9 @@ describe("live verification reads", () => {
       query: { company_id: "company", location_id: "shelf", product_id: "sku" },
     },
   ])("uses a new read-only request for each $endpoint recheck", async ({ endpoint, read, query }) => {
+    const message = endpoint === "list_balances" ? { page: Number(query.page), page_size: 100, total: 0, balances: [] } : {};
     const fetchRead = vi.fn().mockResolvedValue({
-      ok: true, status: 200, json: async () => ({ message: {} }),
+      ok: true, status: 200, json: async () => ({ message }),
     });
     vi.stubGlobal("fetch", fetchRead);
     try {

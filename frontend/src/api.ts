@@ -538,6 +538,25 @@ export interface Balance {
   product_id: string; sku: string; unit_code: string; name?: string; total_quantity: string; reserved_quantity: string; available_quantity: string;
   locations: { location_id: string; warehouse_id: string; location_code: string; quantity: string }[];
 }
+type BalancePage = { balances: Balance[]; page: number; page_size: number; total: number };
+
+export function isStockQuantity(value: unknown): boolean {
+  // ERPNext emits decimal text. Never let a blank string become a real zero.
+  return typeof value === "string" && value.length <= 64 && value.trim() === value &&
+    /^-?\d+(?:\.\d+)?$/.test(value);
+}
+
+function verifiedBalancePage(result: BalancePage, requestedPage: number): BalancePage {
+  if (result?.page !== requestedPage || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
+      !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.balances) ||
+      !result.balances.every(balance => !!balance &&
+        [balance.total_quantity, balance.reserved_quantity, balance.available_quantity].every(isStockQuantity) &&
+        Array.isArray(balance.locations) && balance.locations.every(location => !!location && isStockQuantity(location.quantity)))) {
+    throw new ApiError("server", 502, "Product balances did not match the requested page or quantity format.");
+  }
+  return result;
+}
+
 export interface ShelfItem {
   product_id: string | null; sku: string; name: string; unit_code: string;
   quantity: string; reserved_quantity: string; available_quantity: string;
@@ -696,7 +715,8 @@ export const api = {
   locations: (company_id: string, search?: string, page=1) =>
     call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page, page_size: 100 }).then((r) => r.data),
   balances: (company_id: string, search?: string, page = 1) =>
-    call<{ balances: Balance[]; page: number; page_size: number; total: number }>("GET", "list_balances", { company_id, search, page, page_size: 100 }, "no-store").then((r) => r.data),
+    call<BalancePage>("GET", "list_balances", { company_id, search, page, page_size: 100 }, "no-store")
+      .then(r => verifiedBalancePage(r.data, page)),
   shelfContents: (company_id: string, search?: string, page=1,warehouse_id?:string, location_id?: string) =>
     call<ShelfContents>("GET", "list_shelf_contents", { company_id, warehouse_id, location_id, search, page, page_size: 100 }, "no-store").then((r) => r.data),
   movements: (company_id: string, page = 1, product_id?: string) =>
