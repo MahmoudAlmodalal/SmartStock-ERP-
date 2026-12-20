@@ -1051,7 +1051,7 @@ class TestSupplierInvoice(IntegrationTestCase):
                     *scope, source_key=str(uuid4()), review_key=str(uuid4()))), "putaway_identity_review_required")
         self.assertEqual(counts(), snapshot)
 
-    def test_native_tracked_incoming_hold_moves_only_the_selected_serial_lot_pair(self):
+    def test_native_tracked_partial_putaway_preserves_unmoved_identities_on_both_receipts(self):
         import re
         from uuid import uuid4
 
@@ -1097,7 +1097,10 @@ class TestSupplierInvoice(IntegrationTestCase):
 
         before = counts()
         shelf_before = balance(shelf)
-        expected_pairs = [Identity(f"TRACK-HOLD-{nonce}-{index}", f"HOLD-LOT-{index}", 1) for index in (1, 2)]
+        selected = Identity(f"TRACK-HOLD-{nonce}-1", "HOLD-LOT-1", 1)
+        same_receipt = Identity(f"TRACK-HOLD-{nonce}-2", selected.lot, 1)
+        other_receipt = Identity(f"TRACK-HOLD-{nonce}-3", "HOLD-LOT-2", 1)
+        manifest = ((selected, same_receipt), (other_receipt,))
         receipts = []
         with _as_erpnext():
             hold_label = frappe.db.get_value("Warehouse", parent, "warehouse_name")
@@ -1108,15 +1111,16 @@ class TestSupplierInvoice(IntegrationTestCase):
                                        "supplier_type": "Company",
                                        "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name"),
                                        }).insert(ignore_permissions=True).name
-            for expected in expected_pairs:
-                batch = batch_name(item, expected.lot)
+            for identities in manifest:
+                batch = batch_name(item, identities[0].lot)
                 frappe.get_doc({"doctype": "Batch", "batch_id": batch, "item": item}).insert(ignore_permissions=True)
                 receipt = frappe.get_doc({
                     "doctype": "Purchase Receipt", "company": company, "supplier": supplier,
                     "currency": currency, "conversion_rate": 1,
-                    "items": [{"item_code": item, "qty": 1, "received_qty": 1, "rate": 10,
+                    "items": [{"item_code": item, "qty": len(identities), "received_qty": len(identities), "rate": 10,
                                "warehouse": hold, "uom": unit, "stock_uom": unit, "conversion_factor": 1,
-                               "use_serial_batch_fields": 1, "serial_no": expected.serial, "batch_no": batch}],
+                               "use_serial_batch_fields": 1, "serial_no": "\n".join(part.serial for part in identities),
+                               "batch_no": batch}],
                 })
                 receipt.flags.ignore_permissions = True
                 receipt.insert()
@@ -1131,7 +1135,8 @@ class TestSupplierInvoice(IntegrationTestCase):
         )
         self.assertCountEqual([(row.voucher_type, row.voucher_no, row.voucher_detail_no, row.warehouse, row.actual_qty)
                                for row in ledger],
-                              [("Purchase Receipt", receipt, line, hold, 1) for receipt, line in receipts])
+                              [("Purchase Receipt", receipt, line, hold, len(identities))
+                               for (receipt, line), identities in zip(receipts, manifest, strict=True)])
         movements = {row.voucher_detail_no: row for row in ledger}
         for index, (receipt, line) in enumerate(receipts):
             bundle = movements[line].serial_and_batch_bundle
@@ -1141,44 +1146,46 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertTrue(frappe.db.exists("Serial and Batch Bundle", {
                 "name": bundle, "company": company, "warehouse": hold, "item_code": item,
                 "voucher_type": "Purchase Receipt", "voucher_no": receipt, "voucher_detail_no": line,
-                "type_of_transaction": "Inward", "docstatus": 1, "is_cancelled": 0, "is_rejected": 0, "total_qty": 1,
+                "type_of_transaction": "Inward", "docstatus": 1, "is_cancelled": 0, "is_rejected": 0,
+                "total_qty": len(manifest[index]),
             }))
             linked = frappe.get_all(
                 "Serial and Batch Entry", {"parent": bundle, "parenttype": "Serial and Batch Bundle",
                                            "parentfield": "entries", "docstatus": 1}, ["serial_no", "batch_no", "qty"],
             )
-            self.assertEqual(len(linked), 1)
-            native = linked[0]
-            self.assertEqual(native.qty, 1)
-            expected = expected_pairs[index]
-            self.assertEqual((native.serial_no, native.batch_no), (expected.serial, batch_name(item, expected.lot)))
-            self.assertTrue(frappe.db.exists("Serial No", {"name": native.serial_no, "company": company,
-                                                          "item_code": item, "warehouse": hold, "status": "Active",
-                                                          "batch_no": native.batch_no}))
+            expected = manifest[index]
+            self.assertCountEqual([(native.serial_no, native.batch_no, native.qty) for native in linked],
+                                  [(part.serial, batch_name(item, part.lot), 1) for part in expected])
+            for native in linked:
+                self.assertTrue(frappe.db.exists("Serial No", {"name": native.serial_no, "company": company,
+                                                              "item_code": item, "warehouse": hold, "status": "Active",
+                                                              "batch_no": native.batch_no}))
             scope = ReceiptLine(COMPANY_A, WAREHOUSE_A1, hold, receipt, line, product)
-            identities = ReceiptIdentityEvidence(scope, "serial_batch", (
-                Identity(native.serial_no, native.batch_no.removeprefix(batch_name(item, "")), 1),
+            identities = ReceiptIdentityEvidence(scope, "serial_batch", tuple(
+                Identity(native.serial_no, native.batch_no.removeprefix(batch_name(item, "")), 1) for native in linked
             ))
-            self.assertEqual(reviewed_quantity(scope, identities, (expected,)), 1)
+            self.assertEqual(reviewed_quantity(scope, identities, expected), len(expected))
+            self.assertEqual(reviewed_quantity(scope, identities, expected[:1]), 1)
             with self.assertRaises(IdentityReviewRequired):
-                reviewed_quantity(scope, identities, (expected_pairs[1 - index],))
+                reviewed_quantity(scope, identities, manifest[1 - index][:1])
 
         shelves = _shelves(COMPANY_A)
         self.assertIn(shelf, shelves)
         self.assertNotIn(hold, shelves)
-        self.assertEqual((balance(hold), balance(shelf)), (2, shelf_before))
-        self.assertEqual(_allocate(item, 2, shelves, {}), ([], 2))
+        self.assertEqual((balance(hold), balance(shelf)), (3, shelf_before))
+        self.assertEqual(_allocate(item, 3, shelves, {}), ([], 3))
         with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, {
             "allow_tests": True, READ_API_FLAG: True, ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold}},
         }):
             self.assertEqual(code(self, lambda: list_putaway_operator_fixture_sources(
                 COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01)), "putaway_identity_review_required")
         self.assertEqual(counts(), (before[0] + 2, *before[1:]))
-        self.assertEqual((balance(hold), balance(shelf)), (2, shelf_before))
+        self.assertEqual((balance(hold), balance(shelf)), (3, shelf_before))
 
         # This is a native inventory document on a disposable site, not a
-        # SmartStock confirmation route. The unrelated receipt stays on hold.
-        first, other = expected_pairs
+        # SmartStock confirmation route. A unit of the same lot and receipt,
+        # and the unit from the unrelated receipt, both stay on hold.
+        first = selected
         first_lot = batch_name(item, first.lot)
         with _as_erpnext():
             move = frappe.get_doc({
@@ -1207,7 +1214,7 @@ class TestSupplierInvoice(IntegrationTestCase):
             )
             self.assertEqual([(entry.serial_no, entry.batch_no, entry.qty) for entry in native_rows],
                              [(first.serial, first_lot, row.actual_qty)])
-        for identity, warehouse in ((first, shelf), (other, hold)):
+        for identity, warehouse in ((first, shelf), (same_receipt, hold), (other_receipt, hold)):
             self.assertTrue(frappe.db.exists("Serial No", {"name": identity.serial, "item_code": item,
                                                           "company": company, "warehouse": warehouse,
                                                           "batch_no": batch_name(item, identity.lot),
@@ -1215,8 +1222,8 @@ class TestSupplierInvoice(IntegrationTestCase):
         for receipt, child in receipts:
             self.assertTrue(frappe.db.exists("Purchase Receipt Item", {"name": child, "parent": receipt,
                                                                       "serial_and_batch_bundle": movements[child].serial_and_batch_bundle}))
-        self.assertEqual((balance(hold), balance(shelf)), (1, shelf_before + 1))
-        self.assertEqual(_allocate(item, 2, shelves, {}), ([(shelf, 1)], 1))
+        self.assertEqual((balance(hold), balance(shelf)), (2, shelf_before + 1))
+        self.assertEqual(_allocate(item, 3, shelves, {}), ([(shelf, 1)], 2))
         self.assertEqual(counts(), (before[0] + 2, before[1], before[2] + 1, before[3]))
 
     def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
