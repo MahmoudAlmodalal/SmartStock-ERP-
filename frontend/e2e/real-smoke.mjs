@@ -6041,6 +6041,48 @@ if (results.every(([, ok]) => ok)) {
       } finally {
         finance.off("request", watchProfitability);
       }
+
+      const readRehearsal = (page, order_id) => page.evaluate(async ({ company_id, order_id }) => {
+        const query = new URLSearchParams({ company_id, order_id });
+        const response = await fetch(`/api/method/smartstock.api.v1.order_profitability_rehearsal?${query}`, {
+          cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(10000),
+        });
+        const payload = await response.json();
+        return { status: response.status, code: payload.error?.code, hasProjection: payload.message != null,
+          cache: response.headers.get("cache-control") ?? "" };
+      }, { company_id: fixtureCompany, order_id });
+      const outsideOrder = "a0000000-0000-4000-8000-000000000092";
+      assert.notEqual(profile.order_id, outsideOrder);
+      const wrongOrder = await readRehearsal(finance, outsideOrder);
+      check("real: an approved Finance reviewer gets no profitability projection for an unapproved order",
+        wrongOrder.status === 404 && wrongOrder.code === "profitability_rehearsal_unavailable" &&
+        !wrongOrder.hasProjection && /no-store/i.test(wrongOrder.cache));
+
+      const viewerContext = await smokeContext({ ignoreHTTPSErrors: true });
+      try {
+        const viewer = await viewerContext.newPage();
+        await viewer.goto(`${BASE}/smartstock?company=${fixtureCompany}`);
+        await viewer.waitForSelector('[data-test="signin"]', { timeout: 45000 });
+        await viewer.fill('[data-test="usr"]', "viewer@smartstock.example.com");
+        await viewer.fill('[data-test="pwd"]', PASSWORD);
+        await viewer.click('[data-test="signin-submit"]');
+        await viewer.waitForURL(`**#/${fixtureCompany}/home`);
+        const noPreview = await viewer.evaluate(async company_id => {
+          const response = await fetch(`/api/method/smartstock.api.v1.context?${new URLSearchParams({ company_id })}`, {
+            cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(10000),
+          });
+          const data = await response.json();
+          return response.ok && data.message?.company_id === company_id &&
+                 !("profitability_rehearsal_order_id" in data.message) &&
+                 !data.message.capabilities.includes("manage_invoices");
+        }, fixtureCompany);
+        const denied = await readRehearsal(viewer, profile.order_id);
+        check("real: a signed-in Viewer gets no profitability order or figures from an enabled fixture",
+          noPreview && denied.status === 403 && denied.code === "permission_denied" &&
+          !denied.hasProjection && /no-store/i.test(denied.cache));
+      } finally {
+        await viewerContext.close();
+      }
     } finally {
       configureProfitability("disable");
       await restartProfitabilityWorkers();
