@@ -155,6 +155,12 @@ If the warehouse and shelf are shown as a link, use it to open that exact shelf 
 
 The [isolated ERPNext shelf exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50453669795) followed the assigned receiver's posted movement to the exact shelf without changing the receiver's permissions.
 
+## Recover a warehouse shelf read on a phone or keyboard
+
+Open **Warehouse**, choose the expected warehouse or linked shelf, and enter the scan or search text. If the read fails, the shelf quantities disappear. An unreadable or incomplete quantity is not zero stock. Select **Retry** to read the same search and page again. After the read succeeds, confirm the warehouse, shelf code and displayed quantity before picking or counting. If access is denied or the session expired, resolve access rather than trying to guess a quantity.
+
+If the result spans multiple pages, use **Previous** or **Next** above or below the list. After a page read, keyboard focus returns to **Shelf results** unless you moved to a different control meanwhile. If a page is no longer available, confirm the displayed shelves; the screen reads the last remaining page of the same search. This is a stock lookup only and does not post a movement. See the [ERPNext warehouse exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50584264791) for the exact synthetic checks; operator sign-off remains separate.
+
 ## Enter a direct stock count on an Arabic keyboard
 
 Only use the direct entry where company policy permits it. Select the exact SKU and shelf, then type the physically observed whole number from 0 to 1,000,000. `٤٩٩` means 499; an explicit `٠` means zero stock observed. A blank field, fraction, thousands separator, or above-limit number cannot be submitted. If a reply is interrupted, retry the existing count rather than creating another. The supervised blind-count and recount requirements do not change.

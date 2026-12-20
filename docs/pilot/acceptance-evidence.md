@@ -273,6 +273,10 @@ This verifies in-app behavior with synthetic orders. It does not verify external
 - [ERPNext browser check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49737007858): the first read for shelf B-03 was deliberately interrupted. The UI hid the old shelves and totals, and Retry requested the same search and page from ERPNext. The result showed B-03 only.
 - Component checks covered retrying page two with the same warehouse and search, and hiding results without offering Retry after an explicit permission refusal. No inventory writes or role changes were part of the exercise.
 
+The [warehouse mock-browser verification](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50582718281) supplied a blank quantity in the fixture reply. The application hid both quantities and shelves, then restored them only after retrying a valid reply.
+
+The [isolated ERPNext warehouse check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50584264791) interrupted a shelf search, then returned an incomplete quantity. The screen hid stale and incomplete figures until the same read returned valid quantities. A separate case used the lower paging controls with a keyboard; when the requested page disappeared, the app reloaded the surviving page for the same search and focused its heading. All 345 native browser checks and the disposable restore passed.
+
 During operator practice, have the employee search within the assigned warehouse and recover a temporary read failure without starting a new search or relying on quantities from the previous page. Record the observed result in the private [practice record](operator-practice-record.md).
 
 ### Direct sales quotes and order handoff
