@@ -729,18 +729,40 @@ function submitReturnSelection(o: Order) {
   void returnShipment(o, lines, selection.shipment);
 }
 const inspectionKey = returnInspectionKey(props.companyId, props.userLogin);
+const inspectionStorageProblem = ref(false);
 function restorePendingInspection(): ReturnInspectionScope | null {
-  try { return restoreInspectionScope(sessionStorage, inspectionKey, props.companyId); }
-  catch { return null; }
+  try {
+    const target = restoreInspectionScope(sessionStorage, inspectionKey, props.companyId);
+    inspectionStorageProblem.value = false;
+    return target;
+  } catch {
+    inspectionStorageProblem.value = true;
+    return null;
+  }
 }
 const pendingInspection = ref(restorePendingInspection());
-const inspectionNeedsOpenTab = ref(false);
+function recheckInspectionStorage() {
+  if (!pendingInspection.value && !busy.value) pendingInspection.value = restorePendingInspection();
+}
+function clearPendingInspection(scope: ReturnInspectionScope) {
+  try {
+    const saved = restoreInspectionScope(sessionStorage, inspectionKey, props.companyId);
+    if (saved && (saved.company_id !== scope.company_id || saved.order_id !== scope.order_id ||
+      saved.shipment_id !== scope.shipment_id || saved.return_id !== scope.return_id ||
+      saved.delivery_return !== scope.delivery_return)) throw new Error("The stored return inspection changed.");
+    sessionStorage.removeItem(inspectionKey);
+    pendingInspection.value = null;
+    inspectionStorageProblem.value = false;
+  } catch { inspectionStorageProblem.value = true; }
+}
 const inspectionEvidence = ref<{ voucher: string; result: Extract<RecordedInspection, { status: "recorded" }> } | null>(null);
 const inspectionReadState = ref<"unconfirmed" | "quarantined" | null>(null);
-const inspectionBlocked = computed(() => returnBlocked.value || !!pendingInspection.value);
+const inspectionBlocked = computed(() => returnBlocked.value || !!pendingInspection.value || inspectionStorageProblem.value);
 let inspectionRecoveryRevision = 0;
 const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: OrderShipment) => run(async () => {
-  if (pendingReturn.value || returnStorageError.value || pendingInspection.value) return READ_ONLY_ORDER_ACTION;
+  if (pendingReturn.value || returnStorageError.value || pendingInspection.value || inspectionStorageProblem.value) {
+    return READ_ONLY_ORDER_ACTION;
+  }
   const scope = {
     company_id: props.companyId,
     order_id: o.order_id,
@@ -752,6 +774,16 @@ const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: Or
   const revision = ++inspectionRecoveryRevision;
   inspectionEvidence.value = null;
   inspectionReadState.value = null;
+  // Save only a read target before transport; a reload must not lose an uncertain approval.
+  try {
+    const saved = restoreInspectionScope(sessionStorage, inspectionKey, props.companyId);
+    if (saved) { pendingInspection.value = saved; return READ_ONLY_ORDER_ACTION; }
+    sessionStorage.setItem(inspectionKey, JSON.stringify(scope));
+    pendingInspection.value = scope;
+  } catch {
+    inspectionStorageProblem.value = true;
+    return READ_ONLY_ORDER_ACTION;
+  }
   try {
     const ack = await api.inspectReturn({
       company_id: scope.company_id,
@@ -767,15 +799,14 @@ const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: Or
     }
   } catch (failure) {
     if (revision !== inspectionRecoveryRevision) return READ_ONLY_ORDER_ACTION;
-    if (!(failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) || !scope.delivery_return) throw failure;
-    pendingInspection.value = scope;
-    try {
-      sessionStorage.setItem(inspectionKey, JSON.stringify(scope));
-      inspectionNeedsOpenTab.value = false;
-    } catch { inspectionNeedsOpenTab.value = true; }
-    return READ_ONLY_ORDER_ACTION;
+    if (!(failure instanceof ApiError) || !["validation_error", "location_not_found", "order_state"].includes(failure.code)) {
+      return READ_ONLY_ORDER_ACTION;
+    }
+    clearPendingInspection(scope);
+    throw failure;
   }
   if (revision !== inspectionRecoveryRevision) return READ_ONLY_ORDER_ACTION;
+  clearPendingInspection(scope);
   if (historyIsOpen(o, shipment)) await refreshReturnHistory(o, shipment);
   if (portalReturns.value?.orderId === o.order_id) await loadPortalReturns(o);
 });
@@ -790,9 +821,7 @@ const checkReturnInspection = () => run(async () => {
     return READ_ONLY_ORDER_ACTION;
   }
   inspectionEvidence.value = { voucher: scope.delivery_return, result };
-  pendingInspection.value = null;
-  inspectionNeedsOpenTab.value = false;
-  try { sessionStorage.removeItem(inspectionKey); } catch { /* A restored marker can only read again. */ }
+  clearPendingInspection(scope);
   const order = orders.value.find(row => row.order_id === scope.order_id);
   const shipment = order?.shipments?.find(row => row.shipment_id === scope.shipment_id);
   if (order && (!scope.shipment_id || shipment) && historyIsOpen(order, shipment)) await refreshReturnHistory(order, shipment);
@@ -1350,11 +1379,15 @@ onMounted(() => {
         <p v-if="receivedReturn" role="status" data-test="return-receipt-confirmed">{{ t("returnReceiptSaved") }}
           <bdi>{{ receivedReturn.orderLabel }}</bdi> · <bdi>{{ receivedReturn.voucher }}</bdi>
         </p>
+        <div v-if="inspectionStorageProblem" role="alert" class="my-2 space-y-2" data-test="return-inspection-storage">
+          <p>{{ t(pendingInspection ? "returnInspectionStorageCleanup" : "returnInspectionStorageBlocked") }}</p>
+          <button v-if="!pendingInspection" type="button" :class="button" :disabled="busy"
+            data-test="return-inspection-storage-recheck" @click="recheckInspectionStorage">{{ t("retry") }}</button>
+        </div>
         <div v-if="pendingInspection" class="my-2 space-y-2" data-test="return-inspection-pending">
           <p role="status">{{ t(inspectionReadState === "quarantined" ? "returnInspectionStillQuarantined" : "returnInspectionUnconfirmed") }}
             <bdi>{{ pendingInspection.delivery_return }}</bdi>
           </p>
-          <p v-if="inspectionNeedsOpenTab" role="alert">{{ t("returnInspectionKeepTab") }}</p>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" data-test="return-inspection-recheck" @click="checkReturnInspection">
             {{ t("returnInspectionCheck") }}
           </button>

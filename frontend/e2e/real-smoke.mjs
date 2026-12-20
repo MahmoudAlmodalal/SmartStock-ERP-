@@ -2537,6 +2537,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         window.fetch = (url, options) => {
           if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".inspect_return")) {
             window.fetch = realFetch;
+            window.__inspectionBeforeTransport = Object.entries(sessionStorage)
+              .find(([key]) => key.startsWith("smartstock:return-inspection-status:"))?.[1];
             return Promise.reject(new TypeError("Fixture interruption before transport"));
           }
           return realFetch(url, options);
@@ -2545,6 +2547,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await held.locator('[data-test="return-scrap"]').click();
       const hold = holdTab.locator('[data-test="return-inspection-pending"]');
       await hold.getByText(voucher, { exact: true }).waitFor();
+      const beforeTransport = JSON.parse(await holdTab.evaluate(() => window.__inspectionBeforeTransport));
+      assert.deepEqual(beforeTransport, {
+        company_id: initialReturn.body.company_id, order_id: initialReturn.body.order_id,
+        delivery_return: voucher, return_id: recoveredReturn.data.return_id,
+      });
       await holdTab.reload();
       await hold.getByText(voucher, { exact: true }).waitFor();
       for (let i = 0; i < 2; ++i) {

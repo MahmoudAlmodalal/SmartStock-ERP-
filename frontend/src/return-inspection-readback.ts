@@ -27,10 +27,14 @@ export function returnInspectionKey(company: string, login: string): string {
 }
 
 export function restoreInspectionScope(storage: Storage, key: string, company: string): ReturnInspectionScope | null {
-  const scope = JSON.parse(storage.getItem(key) ?? "null") as ReturnInspectionScope | null;
+  const raw = storage.getItem(key);
+  if (raw === null) return null;
+  const scope = JSON.parse(raw) as ReturnInspectionScope | null;
   if (!scope || scope.company_id !== company || !reference(scope.order_id) || !reference(scope.delivery_return)
       || (scope.shipment_id !== undefined && !reference(scope.shipment_id))
-      || (scope.return_id !== null && !reference(scope.return_id))) return null;
+      || (scope.return_id !== null && !reference(scope.return_id))) {
+    throw new Error("Invalid stored inspection reference.");
+  }
   // Retain only the read target, never the requested decision, shelf, or write reference.
   return { company_id: company, order_id: scope.order_id, shipment_id: scope.shipment_id,
     delivery_return: scope.delivery_return, return_id: scope.return_id };

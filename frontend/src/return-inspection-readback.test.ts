@@ -43,7 +43,7 @@ describe("remember only the exact inspection history target in this browser tab"
     const key = returnInspectionKey(scope.company_id, "receiver-fixture");
     sessionStorage.setItem(key, JSON.stringify({ ...scope, disposition: "scrap", operation_reference: "never-replay" }));
     expect(restoreInspectionScope(sessionStorage, key, scope.company_id)).toEqual(scope);
-    expect(restoreInspectionScope(sessionStorage, key, "another-company")).toBeNull();
+    expect(() => restoreInspectionScope(sessionStorage, key, "another-company")).toThrow();
     expect(restoreInspectionScope(sessionStorage, returnInspectionKey(scope.company_id, "other-user"), scope.company_id)).toBeNull();
   });
 
@@ -51,7 +51,7 @@ describe("remember only the exact inspection history target in this browser tab"
     const key = returnInspectionKey(scope.company_id, "receiver-fixture");
     for (const change of [{ shipment_id: 5 }, { delivery_return: "" }, { return_id: undefined }]) {
       sessionStorage.setItem(key, JSON.stringify({ ...scope, ...change }));
-      expect(restoreInspectionScope(sessionStorage, key, scope.company_id)).toBeNull();
+      expect(() => restoreInspectionScope(sessionStorage, key, scope.company_id)).toThrow();
     }
   });
 });

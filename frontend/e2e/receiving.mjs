@@ -2777,8 +2777,37 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   let inspectionWrites = 0;
   const watchInspectionWrites = request => { if (isFixturePost(request, "inspect_return")) ++inspectionWrites; };
   admin.on("request", watchInspectionWrites);
+  const inspectionStoragePrefix = "smartstock:return-inspection-status:";
+  await admin.evaluate(prefix => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === sessionStorage && key.startsWith(prefix)) throw new Error("Fixture inspection storage unavailable");
+      return save.call(this, key, value);
+    };
+    window.restoreInspectionStorage = () => { Storage.prototype.setItem = save; };
+  }, inspectionStoragePrefix);
+  await sold.locator('[data-test="return-restock"]').click();
+  const storageAlert = admin.locator('[data-test="return-inspection-storage"]');
+  await storageAlert.waitFor();
+  check("an unreadable or unsavable inspection reference prevents sending an approval",
+    inspectionWrites === 0 && await sold.locator('[data-test="return-restock"]').isDisabled());
+  await admin.evaluate(() => window.restoreInspectionStorage());
+  await storageAlert.locator('[data-test="return-inspection-storage-recheck"]').click();
+  await storageAlert.waitFor({ state: "detached" });
+  let savedBeforeSend;
+  const trackReference = url => url.pathname.endsWith(".inspect_return");
+  await admin.route(trackReference, async route => {
+    savedBeforeSend = await admin.evaluate(prefix => Object.entries(sessionStorage)
+      .find(([key]) => key.startsWith(prefix))?.[1], inspectionStoragePrefix);
+    await route.continue();
+  }, { times: 1 });
   const writtenInspection = await fixturePostReply(admin, "inspect_return",
     () => sold.locator('[data-test="return-restock"]').click(), { loseReply: true });
+  const storedTarget = JSON.parse(savedBeforeSend);
+  check("the original quarantine receipt is saved before sending inspection and stores no write decision",
+    storedTarget.delivery_return === firstReturn.data.delivery_return &&
+    storedTarget.order_id === firstReturn.body.order_id &&
+    !Object.hasOwn(storedTarget, "disposition") && !Object.hasOwn(storedTarget, "operation_reference"));
   const waitingInspection = admin.locator('[data-test="return-inspection-pending"]');
   await waitingInspection.getByText(firstReturn.data.delivery_return, { exact: true }).waitFor();
   assert(await sold.locator('[data-test="return-restock"]').isDisabled());
