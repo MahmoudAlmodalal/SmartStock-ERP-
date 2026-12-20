@@ -151,11 +151,26 @@ check("real products are listed", optionCount >= 2);
     check("real: a receiving balance outage is shown by the balances rather than the receipt form",
       await notice.getAttribute("role") === "alert" && await notice.locator('[data-test="stock-read-retry"]').isVisible() &&
       (await notice.innerText()).includes("Your receipt entries are unchanged."));
-    await Promise.all([
-      receiver.waitForResponse(reply => balancesRead(new URL(reply.url())) && reply.ok()),
-      retry.click(),
-    ]);
-    await receiver.locator('[data-test="stock-updating"]').waitFor({ state: "detached" });
+    const retryReads = [];
+    const record = request => {
+      const name = new URL(request.url()).pathname.split(".").at(-1);
+      if (["list_balances", "list_products", "list_locations", "list_movements"].includes(name)) {
+        retryReads.push([request.method(), name]);
+      }
+    };
+    receiver.on("request", record);
+    try {
+      await Promise.all([
+        receiver.waitForResponse(reply => balancesRead(new URL(reply.url())) && reply.ok()),
+        retry.click(),
+      ]);
+      await receiver.locator('[data-test="stock-updating"]').waitFor({ state: "detached" });
+    } finally {
+      receiver.off("request", record);
+    }
+    check("real: Receiving retries only stock balances, not verified products, shelves or movements",
+      JSON.stringify(retryReads) === JSON.stringify([["GET", "list_balances"]]));
+
     check("real: a temporary stock read failure keeps verified receiving choices and the unsent draft",
       reads === 2 && writes === 0 && await product.inputValue() === sku && await shelf.isChecked() &&
       await receiver.locator('[data-test="quantity"]').inputValue() === "2" && await review.isEnabled());

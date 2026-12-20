@@ -83,12 +83,27 @@ async function receive(page, shelfSearch, shelfText, qty) {
       await notice.getAttribute("role") === "alert" && await notice.getByRole("button", { name: "Retry", exact: true }).isVisible() &&
       (await notice.innerText()).includes("Your receipt entries are unchanged.") &&
       await page.getByText("Could not load this section.", { exact: true }).count() === 0);
-    await Promise.all([
-      page.waitForResponse(response => stockRead(new URL(response.url())) && response.request().method() === "GET" && response.ok()),
-      retry.click(),
-    ]);
-    await retry.waitFor({ state: "detached" });
-    await page.locator('[data-test="stock-updating"]').waitFor({ state: "detached" });
+    const retryReads = [];
+    const record = request => {
+      const name = new URL(request.url()).pathname.split(".").at(-1);
+      if (["list_balances", "list_products", "list_locations", "list_movements"].includes(name)) {
+        retryReads.push([request.method(), name]);
+      }
+    };
+    page.on("request", record);
+    try {
+      await Promise.all([
+        page.waitForResponse(response => stockRead(new URL(response.url())) && response.request().method() === "GET" && response.ok()),
+        retry.click(),
+      ]);
+      await retry.waitFor({ state: "detached" });
+      await page.locator('[data-test="stock-updating"]').waitFor({ state: "detached" });
+    } finally {
+      page.off("request", record);
+    }
+    check("Receiving retries only stock balances, not verified products, shelves or movements",
+      JSON.stringify(retryReads) === JSON.stringify([["GET", "list_balances"]]));
+
     check("a balance read outage keeps verified receiving selectors and the entered draft unchanged",
       editable && balanceAttempts === 2 && receiptWrites === 0 && await notice.count() === 0 &&
       await product.inputValue() === sku && await page.locator('[data-test="quantity"]').inputValue() === "2" &&

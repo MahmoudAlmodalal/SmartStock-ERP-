@@ -485,9 +485,39 @@ async function readStockBalances(id: string, search: string, requestedPage: numb
   return read(last);
 }
 
+function isTemporaryBalanceFailure(error: unknown): boolean {
+  return error instanceof ApiError && (error.code === "network" || error.status === 429 || error.status >= 500);
+}
+
 function retryStockRead() {
   if (view.value === "stock") refreshVisibleStock();
-  else if (view.value === "receiving" && !stockUpdating.value) void refresh();
+  else if (view.value === "receiving" && !stockUpdating.value && !expired.value && !offline.value) {
+    if (receivingBalanceUnavailable.value) void retryReceivingBalances();
+    else void refresh();
+  }
+}
+
+async function retryReceivingBalances() {
+  const id = companyId.value;
+  const token = generation;
+  const request = ++refreshId;
+  const current = () => token === generation && id === companyId.value && request === refreshId && view.value === "receiving";
+  stockFailed.value = false;
+  receivingBalanceUnavailable.value = false;
+  stockUpdating.value = true;
+  try {
+    const result = await api.balances(id);
+    if (!current()) return;
+    balanceTotal.value = result.total;
+    balances.value = result.balances;
+  } catch (error) {
+    if (!current()) return;
+    noteSession(error);
+    receivingBalanceUnavailable.value = isTemporaryBalanceFailure(error);
+    stockFailed.value = true;
+  } finally {
+    if (current()) stockUpdating.value = false;
+  }
 }
 
 function refreshVisibleStock() {
@@ -618,8 +648,7 @@ async function refresh() {
     // An unavailable balance display must not discard an independently
     // verified catalog or shelf list. Authentication and permission failures
     // still take the original fail-closed path.
-    if (!(error instanceof ApiError) ||
-        (error.code !== "network" && error.status !== 429 && error.status < 500)) throw error;
+    if (!isTemporaryBalanceFailure(error)) throw error;
     if (current()) {
       noteSession(error);
       stockFailed.value = true;
