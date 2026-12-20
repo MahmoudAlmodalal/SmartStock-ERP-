@@ -165,6 +165,16 @@ If the result spans multiple pages, use **Previous** or **Next** above or below 
 
 Only use the direct entry where company policy permits it. Select the exact SKU and shelf, then type the physically observed whole number from 0 to 1,000,000. `٤٩٩` means 499; an explicit `٠` means zero stock observed. A blank field, fraction, thousands separator, or above-limit number cannot be submitted. If a reply is interrupted, retry the existing count rather than creating another. The supervised blind-count and recount requirements do not change.
 
+## Reopen return items for the correct shipment
+
+In **Orders**, open **Select items to return** on the shipment that delivered the goods. For an order sent in installments, compare the delivery note on the form with the original delivery note. The other shipment may contain the same SKU. If you switch shipments, enter the quantities or select the labels again on the new form; a selection does not carry across shipments.
+
+If items cannot be read and you have not pressed **Receive return into quarantine**, reopen **Select items to return** on that same shipment. A failed read does not mean zero returnable units. Leave the physical items on hold until you can match the delivery note, quantities and, where required, serials or lot labels. Reopening the selection is a read only; it does not create a receipt, credit or stock movement.
+
+If the shipment has not been invoiced and only part of it has come back, the current selected-item flow is not ready for this case. Keep the returned items segregated and use the [warehouse and Finance review gate](v1-entry-checklist.md#one-of-two-serialized-units-returned-before-billing). Do not record the whole shipment as returned or issue an invoice just to open the selector.
+
+If you already pressed **Receive return into quarantine** and did not get a response, follow [receipt recovery](#recover-an-unconfirmed-customer-return-receipt) instead. If quarantine receipt was acknowledged and the inspection reply was lost, use the [inspection status check](#unconfirmed-inspection-after-quarantine-receipt). Neither is a reason to create a second receipt. The [synthetic return evidence](acceptance-evidence.md#return-item-lookup-and-shipment-switch) covers the software checks, not live sign-off.
+
 ## Enter selected return quantities on an Arabic keyboard
 
 In the return selection, enter a whole number such as **١**, or **1**, for the units you have received back. For batch-tracked products, enter the amount from each actual batch. For serialized products, select the exact serial labels instead. Quantities cannot exceed the returnable amount or the amount in the selected batch. An invalid line blocks the whole request. The receipt places units in quarantine for inspection; it does not release them into saleable stock.

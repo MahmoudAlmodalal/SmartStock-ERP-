@@ -6,6 +6,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import get_datetime
 
+from smartstock.access import AccessError
 from smartstock.catalog import create_product
 from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_B, WAREHOUSE_A1
 from smartstock.inventory_trace import trace
@@ -339,6 +340,64 @@ class TestInventoryTrace(IntegrationTestCase):
                 self.assertEqual(trace(COMPANY_A, archived["product_id"], "serial", serial_number)["movements"], movements)
             finally:
                 frappe.db.set_value("SmartStock Company Product", product["product_id"], "active", 1)
+
+    def test_uninvoiced_one_of_two_serial_return_currently_stays_blocked_without_writes(self):
+        """Characterize the current guard; #47 still needs a Warehouse-to-Finance path."""
+        with signed_in_as(ADMINISTRATOR):
+            for setting in ("enable_serial_and_batch_no_for_item", "enable_stock_reservation",
+                            "auto_create_serial_and_batch_bundle_for_outward"):
+                frappe.db.set_single_value("Stock Settings", setting, 1)
+            sku, reference = "PREBILL-SSD", "PREBILL-RETURN-ONE-OF-TWO"
+            serials = ["PREBILL-SSD-A", "PREBILL-SSD-B"]
+            product = create_product({"company_id": COMPANY_A, "sku": sku, "name": "Synthetic serial SSD",
+                                      "tracking": "serial", "unit_code": "pcs", "approved_rate": "10.00"})
+            product_id = product["product_id"]
+            item_code = frappe.db.get_value("SmartStock Company Product", product_id, "item")
+            with acting_as(BOTH_RECEIVER):
+                status, _receipt = post_receipt({
+                    "company_id": COMPANY_A, "product_id": product_id, "warehouse_id": WAREHOUSE_A1,
+                    "location_id": LOCATION_A1_A01, "operation_ref": str(uuid4()), "quantity": "2",
+                    "expected_unit_code": "pcs", "serial_numbers": serials,
+                })
+                self.assertEqual(status, 201)
+
+            run(f"{reference}\ti1\t2026-12-01\t{sku}\t2")
+            order, = [row for row in list_orders(COMPANY_A)["orders"] if row["external_order_id"] == reference]
+            scope = {"company_id": COMPANY_A, "order_id": order["order_id"]}
+            confirm_order(scope)
+            row, = get_pick_list(**scope)["lines"]
+            self.assertEqual(row["quantity"], 2)
+            confirm_pick({**scope, "picked": [{
+                "location_id": row["location_id"], "sku": sku, "quantity": 2, "serial_numbers": serials,
+            }]})
+            dispatch = dispatch_order(scope)
+            self.assertEqual(dispatch["status"], "dispatched")
+            delivery = dispatch["delivery_note"]
+            before = {serial: trace(COMPANY_A, product_id, "serial", serial)["movements"] for serial in serials}
+            for movements in before.values():
+                self.assertEqual([(row["voucher_no"], row["quantity"]) for row in movements
+                                  if row["voucher_type"] == "Delivery Note"], [(delivery, "-1")])
+            tracked_tables = ("Stock Ledger Entry", "Delivery Note", "Sales Invoice", "Payment Entry",
+                              "SmartStock Shipment Return")
+            counts_before = {table: frappe.db.count(table) for table in tracked_tables}
+            request = {**scope, "operation_reference": "prebill-ssd-one",
+                       "lines": [{"item_code": item_code, "quantity": 1, "serial_numbers": serials[:1]}]}
+
+            for attempt in (lambda: returnable_items(**scope),
+                            lambda: return_shipment(request), lambda: return_shipment(request)):
+                with self.assertRaisesRegex(AccessError, "Issue the shipment invoice") as rejected:
+                    attempt()
+                self.assertEqual((rejected.exception.code, rejected.exception.status), ("order_state", 409))
+
+            self.assertEqual(return_history(**scope)["returns"], [])
+            self.assertEqual({table: frappe.db.count(table) for table in tracked_tables}, counts_before)
+            self.assertEqual({serial: trace(COMPANY_A, product_id, "serial", serial)["movements"]
+                              for serial in serials}, before)
+            after, = [row for row in list_orders(COMPANY_A)["orders"] if row["order_id"] == scope["order_id"]]
+            self.assertEqual(after["status"], "dispatched")
+            self.assertFalse(after.get("sales_invoice"))
+            self.assertFalse(after.get("delivery_return"))
+            self.assertFalse(after.get("credit_note"))
 
     def test_partial_return_uses_exact_original_serials_and_lots(self):
         with signed_in_as(ADMINISTRATOR):

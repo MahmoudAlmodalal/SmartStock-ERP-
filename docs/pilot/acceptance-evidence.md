@@ -212,6 +212,14 @@ The frontend regression delays an older supplier-list response until a new draft
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50074521009) saved exactly 499 units for an SKU outside the first Catalog page. A blank or fractional count could not be submitted. Replay after the lost response returned the original count and ERPNext stock entry. After adjusting the independent supplier fixture to wait for its exact refreshed draft, all 351 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [entering a direct count on an Arabic keyboard](runbook.md#enter-a-direct-stock-count-on-an-arabic-keyboard). This is separate from blind counts, independent recount, and approval.
 
+### Return item lookup and shipment switch
+
+The [disposable ERPNext return read](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50674082158) interrupted the lookup for an invoiced synthetic order. Selecting its items again read the same order and exposed the one returnable unit. Neither attempt reloaded the order list or submitted a return. All 362 real-backend browser checks and the isolated restore passed.
+
+In the [two-shipment browser regression](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50675648965), the first shipment had a quantity entered. Failing to open the second removed the first shipment's form. Retrying opened only the second shipment with a fresh selection; no return was sent. This was a mock-browser failure simulation, not an operator or Finance sign-off.
+
+The [exact-response check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50677181991) kept the editable form closed when a successful mock response named a different shipment. The disposable ERPNext suite verified the matching company, order and shipment scope and passed 385 Frappe tests, 362 browser checks and an isolated restore. These reads do not authorize return posting or billing. See [the shipment read and recovery steps](runbook.md#reopen-return-items-for-the-correct-shipment) and [the pre-billing acceptance gate](v1-entry-checklist.md#one-of-two-serialized-units-returned-before-billing).
+
 ### Arabic keypad quantity in a selected return
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50066855464) posted exactly one selected unit to quarantine from Arabic keypad input. An invalid quantity blocked the whole submission; replay returned the original quarantine voucher. All 351 Frappe tests, 258 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [how to enter a selected return quantity](runbook.md#enter-selected-return-quantities-on-an-arabic-keyboard).
