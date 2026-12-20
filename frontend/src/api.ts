@@ -964,7 +964,18 @@ export const api = {
   reconcileCarrierLabel: (body: ShipmentScope & { transaction_id?: string }) =>
     call<CarrierLabel & { label_url: string | null }>("POST", "reconcile_carrier_label", body).then((r) => r.data),
   dispatchOrder: (body: { company_id: string; order_id: string; operation_reference?: string; lines?: ReturnLine[] }) =>
-    call<{ status: string; delivery_note: string }>("POST", "dispatch_order", body).then((r) => r.data),
+    call<{ status: string; delivery_note: string; company_id?: string; order_id?: string;
+      operation_reference?: string; shipment_id?: string }>("POST", "dispatch_order", body).then(({ data }) => {
+      // A success response is not enough to discard a retry reference: it must
+      // acknowledge this persisted shipment. An uncertain reply keeps retries idempotent.
+      if (body.operation_reference && (data?.company_id !== body.company_id || data.order_id !== body.order_id ||
+          data.operation_reference !== body.operation_reference ||
+          typeof data.shipment_id !== "string" || !data.shipment_id.trim() ||
+          typeof data.delivery_note !== "string" || !data.delivery_note.trim())) {
+        throw new ApiError("server", 502, "Could not verify the shipment confirmation.");
+      }
+      return data;
+    }),
   confirmReturn: (body: { company_id: string; order_id: string }) =>
     call<{ status: string }>("POST", "confirm_return", body).then((r) => r.data),
   warehouses: (company_id: string) =>

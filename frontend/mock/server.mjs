@@ -1166,8 +1166,10 @@ createServer(async (req, res) => {
         return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
       }
       if (m[1] === "dispatch_order" && body.operation_reference) {
+        const reply = shipment => send(res, 200, { message: { ...shipment, company_id: body.company_id,
+          order_id: o.order_id, operation_reference: shipment.reference, status: o.status } });
         const prior = o.shipments?.find((s) => s.reference === body.operation_reference);
-        if (prior) return send(res, 200, { message: { ...prior, status: o.status } });
+        if (prior) return reply(prior);
         if (!["picked", "partially_dispatched"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
         const remaining = shipmentLines(o);
         const byItem = new Map(remaining.map((line) => [line.item_code, line.quantity]));
@@ -1182,7 +1184,7 @@ createServer(async (req, res) => {
         };
         shipments.push(shipment);
         o.status = shipmentLines(o).length ? "partially_dispatched" : "dispatched";
-        return send(res, 200, { message: { ...shipment, status: o.status } });
+        return reply(shipment);
       }
       if (o.status === to) return send(res, 200, { message: { order_id: o.order_id, status: to, delivery_note: o.delivery_note } });
       if (o.status !== from) return fail(res, 409, "order_state", "Not allowed in this state.");

@@ -258,6 +258,11 @@ def shipment_options(company_id, order_id):
             "lines": shipments.lines(access.company_id, shipments.pending(reservations, "item_code"))}
 
 
+def _shipment_dispatch_result(shipment, order_status):
+    return {**shipments.public(shipment), "company_id": shipment.company, "order_id": shipment.order,
+            "operation_reference": shipment.reference, "status": order_status}
+
+
 def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
     """Post one Delivery Note from staged stock and repeat an earlier shipment by reference."""
     unknown = sorted(set(payload) - {"company_id", "order_id", "operation_reference", "lines"})
@@ -275,7 +280,7 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
             shipment = frappe.get_doc(shipments.SHIPMENT, prior)
             if frappe.parse_json(shipment.request_json)["requested"] != selected:
                 raise AccessError("idempotency_conflict", 409, "A different shipment already uses this reference.")
-            return {**shipments.public(shipment), "order_id": order.name, "status": status}
+            return _shipment_dispatch_result(shipment, status)
     if status == "dispatched":
         if not split and order.delivery_note:
             return {"order_id": order.name, "status": status, "delivery_note": order.delivery_note}
@@ -337,7 +342,7 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
             notifications.queue_dispatched(access.company_id, order)
         _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched",
                       {"status": status}, {"status": completed, "delivery_note": note.name, "shipment_id": shipment.name, "reference": ref, **evidence})
-        return {**shipments.public(shipment), "order_id": order.name, "status": completed}
+        return _shipment_dispatch_result(shipment, completed)
     frappe.db.set_value(ORDER, order.name, {"status": "dispatched", "delivery_note": note.name})
     notifications.queue_dispatched(access.company_id, order)
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched", {"status": status}, {"status": "dispatched", "delivery_note": note.name, **evidence})

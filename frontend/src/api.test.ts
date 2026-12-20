@@ -90,6 +90,37 @@ describe("shipment option scope", () => {
   });
 });
 
+describe("split dispatch acknowledgement", () => {
+  it("treats another shipment confirmation as uncertain and accepts the exact persisted reference", async () => {
+    const scope = { company_id: "company", order_id: "order" };
+    const request = { ...scope, operation_reference: "attempt", lines: [{ item_code: "RAM", quantity: 1 }] };
+    const exact = { ...scope, operation_reference: "attempt", shipment_id: "shipment", delivery_note: "DN-1",
+      status: "partially_dispatched" };
+    const whole = { order_id: scope.order_id, delivery_note: "DN-2", status: "dispatched" };
+    const wrong = [
+      {},
+      { ...exact, company_id: "other-company" },
+      { ...exact, order_id: "other-order" },
+      { ...exact, operation_reference: "other-attempt" },
+      { ...exact, shipment_id: "" },
+      { ...exact, delivery_note: " " },
+    ];
+    const post = vi.fn();
+    for (const message of [...wrong, exact, whole]) {
+      post.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ message }) });
+    }
+    vi.stubGlobal("fetch", post);
+    try {
+      for (const _ of wrong) {
+        await expect(api.dispatchOrder(request)).rejects.toMatchObject({ code: "server", status: 502, uncertain: true });
+      }
+      await expect(api.dispatchOrder(request)).resolves.toEqual(exact);
+      await expect(api.dispatchOrder(scope)).resolves.toEqual(whole);
+      expect(post).toHaveBeenCalledTimes(wrong.length + 2);
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
 describe("returnable item scope", () => {
   it("requires the current company, order and exact shipment in an uncached return read", async () => {
     const lines = [{ item_code: "RAM", sku: "RAM-001", quantity: 1 }];

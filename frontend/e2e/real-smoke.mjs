@@ -2650,12 +2650,39 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       sent.body.lines.length === 1 && sent.body.lines[0].quantity === 1 && !!sent.data.shipment_id && replayed.data.shipment_id === sent.data.shipment_id &&
       replayed.data.delivery_note === sent.data.delivery_note && (await shipmentRows.count()) === 1);
     assert.deepEqual(replayed.body, sent.body);
+    for (const dispatch of [sent, replayed]) {
+      assert.equal(dispatch.data.company_id, sent.body.company_id);
+      assert.equal(dispatch.data.order_id, sent.body.order_id);
+      assert.equal(dispatch.data.operation_reference, sent.body.operation_reference);
+    }
     const remainingRead = admin.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname.endsWith(".shipment_options") && url.searchParams.get("order_id") === sent.body.order_id
         && response.request().method() === "GET" && response.ok();
     });
-    const final = await fixturePostReply(admin, "dispatch_order", () => remaining.click());
+    let postedRemainder;
+    await admin.route(url => url.pathname.endsWith(".dispatch_order"), async route => {
+      const real = await route.fetch();
+      const response = await real.json();
+      assert(real.ok());
+      postedRemainder = response.message;
+      response.message = { ...postedRemainder, operation_reference: sent.body.operation_reference };
+      await route.fulfill({ response: real, json: response });
+    }, { times: 1 });
+    const wrongAck = await fixturePostReply(admin, "dispatch_order", () => remaining.click());
+    const pendingRemainder = admin.locator('[data-test="shipment-pending"]');
+    await split.locator('[data-status="dispatched"]').waitFor();
+    await pendingRemainder.waitFor();
+    const final = await fixturePostReply(admin, "dispatch_order",
+      () => admin.locator('[data-test="shipment-retry"]').click());
+    await pendingRemainder.waitFor({ state: "detached" });
+    assert.deepEqual(final.body, wrongAck.body);
+    assert.equal(final.data.company_id, sent.body.company_id);
+    assert.equal(final.data.order_id, sent.body.order_id);
+    assert.equal(final.data.operation_reference, final.body.operation_reference);
+    assert.notEqual(wrongAck.data.operation_reference, final.body.operation_reference);
+    assert.equal(final.data.shipment_id, postedRemainder.shipment_id);
+    assert.equal(final.data.delivery_note, postedRemainder.delivery_note);
     const verifiedRemaining = (await (await remainingRead).json()).message;
     assert.equal(verifiedRemaining.company_id, sent.body.company_id);
     assert.equal(verifiedRemaining.order_id, sent.body.order_id);

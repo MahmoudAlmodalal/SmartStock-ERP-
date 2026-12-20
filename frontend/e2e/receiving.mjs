@@ -2972,8 +2972,30 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       rejectedDispatchWrites === 0 && await split.locator('[data-test="order-shipment"]').count() === 1 &&
       await admin.locator('[data-test="shipment-pending"]').count() === 0);
   } finally { admin.off("request", recordRejectedDispatch); }
-  await remainingButton.click();
+  let postedRemainder;
+  await admin.route(url => url.pathname.endsWith(".dispatch_order"), async route => {
+    const real = await route.fetch();
+    const response = await real.json();
+    assert(real.ok());
+    postedRemainder = response.message;
+    response.message = { ...postedRemainder, operation_reference: splitShipment.data.operation_reference };
+    await route.fulfill({ response: real, json: response });
+  }, { times: 1 });
+  const wrongAck = await fixturePostReply(admin, "dispatch_order", () => remainingButton.click());
   await split.locator('[data-test="order-status"][data-status="dispatched"]').waitFor();
+  const pendingDispatch = admin.locator('[data-test="shipment-pending"]');
+  await pendingDispatch.waitFor();
+  await admin.reload();
+  await pendingDispatch.waitFor();
+  const recoveredRemainder = await fixturePostReply(admin, "dispatch_order",
+    () => admin.locator('[data-test="shipment-retry"]').click());
+  await pendingDispatch.waitFor({ state: "detached" });
+  check("an acknowledgement for a different dispatch reference keeps the exact shipment retry after reload",
+    wrongAck.data.operation_reference !== wrongAck.body.operation_reference &&
+    JSON.stringify(recoveredRemainder.body) === JSON.stringify(wrongAck.body) &&
+    recoveredRemainder.data.shipment_id === postedRemainder.shipment_id &&
+    recoveredRemainder.data.delivery_note === postedRemainder.delivery_note &&
+    await split.locator('[data-test="order-shipment"]').count() === 2);
   await split.locator('[data-test="order-shipment"]').last().getByRole("button", { name: "Issue invoice", exact: true }).click();
   await invoicePanel.getByText(/20\.00 EUR/).waitFor();
   const secondInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
