@@ -1306,10 +1306,14 @@ class TestSupplierInvoice(IntegrationTestCase):
 
         from frappe.utils import nowdate
 
+        from smartstock.api.v1 import tracked_receiving_counts_fixture
         from smartstock.catalog import create_product
         from smartstock.fixture_data import WAREHOUSE_A1, WAREHOUSE_A2
         from smartstock.orders import _allocate, _shelves
-        from smartstock.putaway_preview import TRACKED_COUNT_PROFILE, tracked_receiving_fixture_counts
+        from smartstock.putaway_preview import (
+            TRACKED_COUNT_PROFILE, TRACKED_COUNT_READ_FLAG, tracked_receiving_fixture_counts,
+            tracked_receiving_operator_fixture_counts,
+        )
         from smartstock.receipt_rules import SerialReceivingCounts, review_serial_receiving_counts
         from smartstock.receipts import RECEIPT, _tracking_fields, post_receipt
         from smartstock.restore_fixture import FIXTURE_SITE
@@ -1532,7 +1536,22 @@ class TestSupplierInvoice(IntegrationTestCase):
             with self.assertRaises(AccessError) as unknown:
                 tracked_receiving_fixture_counts(COMPANY_A, WAREHOUSE_A1, review_key=str(uuid4()))
             self.assertEqual(unknown.exception.code, "putaway_preview_unavailable")
-        with acting_as(VIEWER), patch.dict(frappe.conf, {TRACKED_COUNT_PROFILE: reviews}):
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, {
+            "allow_tests": 1, TRACKED_COUNT_PROFILE: reviews, TRACKED_COUNT_READ_FLAG: 0,
+        }):
+            with self.assertRaises(AccessError) as disabled:
+                tracked_receiving_operator_fixture_counts(COMPANY_A, WAREHOUSE_A1, review_key=review_key)
+            self.assertEqual(disabled.exception.code, "permission_denied")
+            with patch.dict(frappe.conf, {TRACKED_COUNT_READ_FLAG: 1}):
+                self.assertEqual(tracked_receiving_counts_fixture(COMPANY_A, WAREHOUSE_A1, review_key),
+                                 {"remaining_on_order": 2, "physically_missing": 2,
+                                  "unidentified_on_hold": 0, "identified_unposted": 0})
+        with acting_as(VIEWER), patch.dict(frappe.conf, {
+            "allow_tests": 1, TRACKED_COUNT_PROFILE: reviews, TRACKED_COUNT_READ_FLAG: 1,
+        }):
+            with self.assertRaises(AccessError) as refused_operator_counts:
+                tracked_receiving_operator_fixture_counts(COMPANY_A, WAREHOUSE_A1, review_key=review_key)
+            self.assertEqual(refused_operator_counts.exception.code, "permission_denied")
             with self.assertRaises(AccessError) as refused_counts:
                 tracked_receiving_fixture_counts(COMPANY_A, WAREHOUSE_A1, review_key=review_key)
             self.assertEqual(refused_counts.exception.code, "permission_denied")

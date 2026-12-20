@@ -913,6 +913,13 @@ def putaway_fixture_quantity_preview(company_id: str, warehouse_id: str, product
 
 
 @frappe.whitelist(methods=["GET"])
+def tracked_receiving_counts_fixture(company_id: str, warehouse_id: str, review_key: str):
+    from smartstock.putaway_preview import tracked_receiving_operator_fixture_counts
+
+    return _guard(lambda: tracked_receiving_operator_fixture_counts(company_id, warehouse_id, review_key=review_key))
+
+
+@frappe.whitelist(methods=["GET"])
 def delivery_lines(company_id: str, warehouse: str, delivery: str):
     from smartstock.delivery import read
     return _guard(lambda: read(company_id, warehouse, delivery))

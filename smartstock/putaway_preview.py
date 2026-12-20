@@ -25,6 +25,7 @@ from smartstock.tracked_putaway_match import IdentityReviewRequired
 
 SOURCE_PROFILE = "smartstock_putaway_preview_sources"
 TRACKED_COUNT_PROFILE = "smartstock_tracked_receiving_fixture_counts"
+TRACKED_COUNT_READ_FLAG = "smartstock_tracked_receiving_fixture_read_api"
 READ_API_FLAG = "smartstock_putaway_fixture_read_api"
 MAX_SAFE_UNITS = 9_007_199_254_740_991
 MAX_FIXTURE_SOURCES = 32
@@ -39,8 +40,8 @@ def _fixture_only():
         raise AccessError("permission_denied", 403, "This preview requires a disposable test site.")
 
 
-def _operator_fixture_only(company_id):
-    settings = (frappe.conf.get("allow_tests"), frappe.conf.get(READ_API_FLAG))
+def _operator_fixture_only(company_id, flag=READ_API_FLAG):
+    settings = (frappe.conf.get("allow_tests"), frappe.conf.get(flag))
     if (not re.fullmatch(r"fixture-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-a\.smartstock\.localhost", frappe.local.site or "")
         or company_id != COMPANY_A or any(type(value) not in (bool, int) or value != 1 for value in settings)):
         raise AccessError("permission_denied", 403, "The receiving bench preview is not enabled.")
@@ -221,10 +222,20 @@ def _read_preview(company_id, warehouse_id, product_id, location_id, *, source_k
 def tracked_receiving_fixture_counts(company_id, warehouse_id, *, review_key):
     """Return only counts from a server-owned observation on a disposable Frappe test.
 
-    The caller chooses an opaque key, not a native order, hold or serial. This
-    function has no HTTP route and cannot open or resolve a supervisor exception.
+    The caller chooses an opaque key, not a native order, hold or serial.
+    This internal test entry cannot open or resolve a supervisor exception.
     """
     _fixture_only()
+    return _tracked_receiving_fixture_counts(company_id, warehouse_id, review_key=review_key)
+
+
+def tracked_receiving_operator_fixture_counts(company_id, warehouse_id, *, review_key):
+    """Synthetic GET entry that is disabled unless explicitly enabled on the test site."""
+    _operator_fixture_only(company_id, TRACKED_COUNT_READ_FLAG)
+    return _tracked_receiving_fixture_counts(company_id, warehouse_id, review_key=review_key)
+
+
+def _tracked_receiving_fixture_counts(company_id, warehouse_id, *, review_key):
     company, warehouse_id, warehouse = receiving_warehouse_scope(company_id, warehouse_id)
     if not warehouse.active or company.company_id != COMPANY_A or company.erpnext_company != "Fixture Company A":
         raise _unavailable()

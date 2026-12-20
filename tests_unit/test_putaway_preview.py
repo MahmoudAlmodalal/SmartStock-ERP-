@@ -315,3 +315,26 @@ class TestTrackedReceivingFixtureCounts(unittest.TestCase):
             preview.tracked_receiving_fixture_counts(COMPANY, "warehouse-a", review_key=KEY)
         self.assertEqual(denied.exception.code, "permission_denied")
         self.read.assert_not_called()
+
+
+    def test_http_counts_require_their_own_flag_and_a_disposable_site(self):
+        counted = lambda: preview.tracked_receiving_operator_fixture_counts(COMPANY, "warehouse-a", review_key=KEY)
+        with patch.dict(preview.frappe.conf, {"allow_tests": 1, preview.READ_API_FLAG: 1}):
+            with self.assertRaises(AccessError):
+                counted()
+        with patch.dict(preview.frappe.conf, {"allow_tests": 1, preview.TRACKED_COUNT_READ_FLAG: "1"}):
+            with self.assertRaises(AccessError):
+                counted()
+        with patch.dict(preview.frappe.conf, {preview.TRACKED_COUNT_READ_FLAG: 1}):
+            with self.assertRaises(AccessError):
+                counted()
+        with patch.dict(preview.frappe.conf, {"allow_tests": 1, preview.TRACKED_COUNT_READ_FLAG: 1}):
+            with patch.object(preview.frappe.local, "site", "shop.example.com"):
+                with self.assertRaises(AccessError):
+                    counted()
+            self.access.assert_not_called()
+            self.read.assert_not_called()
+            with patch.object(preview.frappe, "in_test", False):
+                self.assertEqual(counted(), {"remaining_on_order": 3, "physically_missing": 2,
+                                             "unidentified_on_hold": 1, "identified_unposted": 0})
+        self.read.assert_called_once()
