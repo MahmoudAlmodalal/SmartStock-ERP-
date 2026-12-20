@@ -1098,6 +1098,108 @@ def _split_buyer_invoice_scope(company_id, order_id, return_id):
             "invoice_by_delivery": dict(sorted(invoices.items())), "original_by_credit": {credit_note: original_invoice}}
 
 
+def _split_buyer_posted_revenue(company_id, order_id, return_id):
+    """Compare narrow goods-only invoice amounts against persisted GL, without writing."""
+    from decimal import localcontext
+
+    from smartstock.profitability import PostedOrderRevenueEvidence, match_order_revenue
+
+    scope = _split_buyer_invoice_scope(company_id, order_id, return_id)
+    company, currency = scope["native_company"], scope["currency"]
+    invoice_by_delivery, original_by_credit = scope["invoice_by_delivery"], scope["original_by_credit"]
+    delivery_by_invoice = {invoice: delivery for delivery, invoice in invoice_by_delivery.items()}
+
+    def unverified():
+        return AccessError("buyer_revenue_unverified", 409, "The posted buyer revenue needs review.")
+
+    def amount(value):
+        number = Decimal(str(value))
+        if not number.is_finite():
+            raise unverified()
+        return number.copy_abs() if number.is_zero() else number
+
+    def leaves(accounts, *, account_type=None, root_type=None):
+        if not accounts:
+            return
+        filters = {"name": ["in", sorted(accounts)], "company": company, "account_currency": currency, "is_group": 0,
+                   "disabled": 0}
+        if account_type:
+            filters["account_type"] = account_type
+        if root_type:
+            filters["root_type"] = root_type
+        if set(frappe.get_all("Account", filters, pluck="name")) != accounts:
+            raise unverified()
+
+    def project(voucher, delivery, original=None):
+        doc = frappe.get_doc("Sales Invoice", voucher)
+        if (doc.company != company or doc.currency != currency or doc.docstatus != 1 or doc.update_stock
+                or bool(doc.is_return) != bool(original) or (doc.return_against or None) != original
+                or amount(doc.conversion_rate) != 1 or amount(doc.rounding_adjustment or 0) != 0
+                or not doc.debit_to or not doc.customer or not doc.items or len(doc.items) > 100):
+            raise unverified()
+
+        income_accounts = {row.income_account for row in doc.items}
+        tax_accounts = {row.account_head for row in doc.taxes}
+        if (len(income_accounts) != 1 or len(tax_accounts) > 1 or not all(income_accounts | tax_accounts)
+                or income_accounts & tax_accounts
+                or doc.debit_to in income_accounts | tax_accounts
+                or any(row.charge_type != "On Net Total" or row.included_in_print_rate for row in doc.taxes)):
+            raise unverified()
+        leaves(income_accounts, root_type="Income")
+        leaves(tax_accounts, account_type="Tax")
+        leaves({doc.debit_to}, account_type="Receivable")
+        goods = sum((amount(row.net_amount) for row in doc.items), Decimal(0))
+        tax = sum((amount(row.tax_amount_after_discount_amount) for row in doc.taxes), Decimal(0))
+        expected = (amount(doc.net_total), amount(doc.total_taxes_and_charges), amount(doc.grand_total))
+        base_expected = (amount(doc.base_net_total), amount(doc.base_total_taxes_and_charges), amount(doc.base_grand_total))
+        if (goods, tax, goods + tax) != expected or base_expected != expected:
+            raise unverified()
+
+        native = frappe.get_all("GL Entry", {"company": company, "voucher_type": "Sales Invoice", "voucher_no": voucher,
+                                            "is_cancelled": 0},
+                                ["name", "company", "voucher_no", "account", "account_currency",
+                                 "party_type", "party", "debit", "credit"], order_by="name asc", limit_page_length=401)
+        if not native:
+            return None
+        if len(native) > 400:
+            raise unverified()
+        seen, coverage = set(), set()
+        revenue = tax_ledger = receivable = Decimal(0)
+        for row in native:
+            if (not row.name or row.name in seen or (row.company, row.voucher_no, row.account_currency) != (company, voucher, currency)):
+                raise unverified()
+            seen.add(row.name)
+            coverage.add(row.account)
+            debit, credit = amount(row.debit), amount(row.credit)
+            if debit < 0 or credit < 0 or bool(debit) == bool(credit):
+                raise unverified()
+            if row.account == doc.debit_to and row.party_type == "Customer" and row.party == doc.customer:
+                receivable += debit - credit
+            elif row.account in income_accounts and not row.party_type and not row.party:
+                revenue += credit - debit
+            elif row.account in tax_accounts and not row.party_type and not row.party:
+                tax_ledger += credit - debit
+            else:
+                raise unverified()
+        if doc.debit_to not in coverage or not coverage & income_accounts or (tax and not coverage & tax_accounts):
+            return None
+        return PostedOrderRevenueEvidence(company, scope["order_id"], currency, voucher, delivery, original,
+                                           format(goods, "f"), "0", format(tax, "f"), format(revenue, "f"),
+                                           format(tax_ledger, "f"), format(receivable, "f"))
+
+    try:
+        with localcontext() as ctx:
+            ctx.prec = 80
+            evidence = [project(invoice, delivery) for delivery, invoice in invoice_by_delivery.items()]
+            evidence.extend(project(voucher, delivery_by_invoice[original], original)
+                            for voucher, original in original_by_credit.items())
+            totals = match_order_revenue(company, scope["order_id"], currency, invoice_by_delivery=invoice_by_delivery,
+                                        original_by_credit=original_by_credit, entries=[row for row in evidence if row is not None])
+    except (InvalidOperation, ValueError) as error:
+        raise unverified() from error
+    return {"company_id": scope["company_id"], "order_id": scope["order_id"], "currency": currency, **totals}
+
+
 def audit(company_id, page=None, page_size=None):
     access = _access(company_id)
     page, size, offset = page_window(page, page_size)

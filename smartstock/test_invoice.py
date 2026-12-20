@@ -558,6 +558,88 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
         print("PASS buyer scope matches both posted invoices and the linked non-stock credit without reading money", flush=True)
 
+    def test_internal_native_buyer_revenue_reconciles_goods_tax_and_receivable_separately(self):
+        import re
+
+        from erpnext.stock.doctype.delivery_note import delivery_note
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _split_buyer_posted_revenue
+        from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.orders import _as_erpnext
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Buyer revenue verification requires the disposable SmartStock fixture.")
+        with signed_in_as(ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            (order,) = reserved_orders(f"SYNTH-BUYER-GL-{seed}\ti1\t2026-12-01\tRAM-001\t3")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+            center = frappe.db.get_value("Company", company, "cost_center")
+            income = frappe.db.get_value("Account", {"company": company, "root_type": "Income", "is_group": 0,
+                                                      "account_currency": "EUR", "disabled": 0}, "name")
+            liability = frappe.db.get_value("Account", {"company": company, "root_type": "Liability",
+                                                         "parent_account": ["is", "not set"], "is_group": 1}, "name")
+            self.assertTrue(income and liability and center)
+            with _as_erpnext():
+                tax = frappe.get_doc({"doctype": "Account", "account_name": f"Synthetic buyer revenue tax {seed}",
+                                      "company": company, "parent_account": liability, "account_type": "Tax",
+                                      "is_group": 0}).insert(ignore_permissions=True).name
+
+            mapper = delivery_note.make_sales_invoice
+
+            def synthetic_tax(*args, **kwargs):
+                invoice = mapper(*args, **kwargs)
+                for item in invoice.items:
+                    item.income_account = income
+                invoice.set("taxes", [{"charge_type": "On Net Total", "account_head": tax, "rate": 10,
+                                       "description": "Synthetic native invoice tax", "cost_center": center}])
+                return invoice
+
+            confirm_pick(params)
+            (line,) = shipment_options(COMPANY_A, order)["lines"]
+            first = dispatch_order({**params, "operation_reference": str(uuid4()),
+                                    "lines": [{"item_code": line["item_code"], "quantity": 2}]})
+            second = dispatch_order({**params, "operation_reference": str(uuid4())})
+            sale = {**params, "shipment_id": first["shipment_id"]}
+            with patch.object(delivery_note, "make_sales_invoice", side_effect=synthetic_tax):
+                first_invoice = issue_invoice({**sale, "operation_reference": "buyer-gl-a"})["invoice"]
+                second_invoice = issue_invoice({**params, "shipment_id": second["shipment_id"],
+                                                "operation_reference": "buyer-gl-b"})["invoice"]
+            returned = return_shipment({**sale, "operation_reference": "buyer-gl-return",
+                                        "lines": [{"item_code": line["item_code"], "quantity": 1}]})
+            done = inspect_return({**sale, "return_id": returned["return_id"], "operation_reference": "buyer-gl-restock",
+                                   "disposition": "restock", "location_id": LOCATION_A1_A01})
+            credit = done["credit_note"]
+            kinds = ("Sales Invoice", "Payment Entry", "Stock Ledger Entry", "GL Entry")
+            before = tuple(frappe.db.count(kind) for kind in kinds)
+            real = frappe.get_all
+            def read():
+                return _split_buyer_posted_revenue(COMPANY_A, order, returned["return_id"])
+            def observe_gl(kind, *args, **kwargs):
+                if kind == "GL Entry":
+                    self.assertEqual((args[0]["company"], args[0]["voucher_type"], args[0]["is_cancelled"]),
+                                     (company, "Sales Invoice", 0))
+                    self.assertIn(args[0]["voucher_no"], {first_invoice, second_invoice, credit})
+                return real(kind, *args, **kwargs)
+
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                with patch.object(frappe, "get_all", side_effect=observe_gl):
+                    result = read()
+                    self.assertEqual((Decimal(result["net_revenue"]), Decimal(result["sales_tax"]),
+                                      Decimal(result["net_billed_freight"]), result["missing_vouchers"]),
+                                     (Decimal("20"), Decimal("2"), Decimal("0"), ()))
+
+                def omit_credit_gl(kind, *args, **kwargs):
+                    if kind == "GL Entry" and args[0]["voucher_no"] == credit:
+                        return []
+                    return real(kind, *args, **kwargs)
+
+                with patch.object(frappe, "get_all", side_effect=omit_credit_gl):
+                    missing = read()
+                    self.assertIsNone(missing["net_revenue"])
+                    self.assertEqual(missing["missing_vouchers"], (credit,))
+            self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
+        print("PASS native goods-only revenue nets 20 excluding 2 sales tax; missing credit GL withholds totals", flush=True)
+
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
         """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
         import re
