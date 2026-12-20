@@ -636,9 +636,11 @@ class OrderRevenueProjectionTests(unittest.TestCase):
         from smartstock.profitability import PostedOrderRevenueEvidence
 
         self.a = PostedOrderRevenueEvidence("ERP", "ORD", "EUR", "INV-A", "DN-A", None,
-                                            "200.00", "10.00", "21.00", "210.00", "21.00", "231.00")
+                                            "200.00", "10.00", "21.00", "210.00", "21.00", "231.00",
+                                            posted_goods="200.00", posted_freight="10.00")
         self.b = PostedOrderRevenueEvidence("ERP", "ORD", "EUR", "INV-B", "DN-B", None,
-                                            "100.00", "10.00", "11.00", "110.00", "11.00", "121.00")
+                                            "100.00", "10.00", "11.00", "110.00", "11.00", "121.00",
+                                            posted_goods="100.00", posted_freight="10.00")
         self.credit = PostedOrderRevenueEvidence("ERP", "ORD", "EUR", "CREDIT-A", "DN-A", "INV-A",
                                                  "-100.00", "0.00", "-10.00", "-100.00", "-10.00", "-110.00")
         self.entries = [self.a, self.b, self.credit]
@@ -678,6 +680,27 @@ class OrderRevenueProjectionTests(unittest.TestCase):
         for change in ({"posted_revenue":"220"},{"posted_tax":"20"},{"posted_receivable":"230"},{"billed_freight":"-10"}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.match(entries=[replace(self.a, **change),self.b,self.credit])
+
+    def test_equal_combined_income_cannot_hide_wrong_freight_ledger_or_missing_leg(self):
+        from dataclasses import replace
+
+        for legs in ({"posted_goods": "199", "posted_freight": "11"},
+                     {"posted_goods": "210", "posted_freight": "0"},
+                     {"posted_goods": None}, {"posted_freight": None}):
+            with self.subTest(legs=legs), self.assertRaises(ValueError):
+                self.match(entries=[replace(self.a, **legs), self.b, self.credit])
+
+    def test_only_a_verified_freight_credit_reduces_retained_freight(self):
+        from dataclasses import replace
+
+        credited = replace(self.credit, billed_freight="-5.00", sales_tax="-10.50", posted_revenue="-105.00",
+                           posted_tax="-10.50", posted_receivable="-115.50", posted_goods="-100.00",
+                           posted_freight="-5.00")
+        self.assertEqual(self.match(entries=[self.a, self.b, credited]),
+                         {"net_revenue": "215.00", "net_goods": "200.00", "net_billed_freight": "15.00",
+                          "sales_tax": "21.50", "missing_vouchers": ()})
+        with self.assertRaises(ValueError):
+            self.match(entries=[self.a, self.b, replace(credited, posted_goods="-105.00", posted_freight="0")])
 
     def test_linked_credits_cannot_in_total_exceed_one_original_component(self):
         from dataclasses import replace

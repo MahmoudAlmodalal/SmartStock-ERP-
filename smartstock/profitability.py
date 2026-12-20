@@ -561,6 +561,8 @@ class PostedOrderRevenueEvidence:
     posted_revenue: str
     posted_tax: str
     posted_receivable: str
+    posted_goods: str | None = None
+    posted_freight: str | None = None
 
 
 def match_order_revenue(company, order, currency, *, invoice_by_delivery, original_by_credit, entries):
@@ -571,6 +573,8 @@ def match_order_revenue(company, order, currency, *, invoice_by_delivery, origin
     signed in one company currency, excluding any quote, settlement or COGS.
     This initial scope requires one invoice per known delivery and only
     exact linked buyer credits without additional rounding/foreign currency.
+    When billed freight is nonzero, independent goods and billed-freight
+    ledger legs are mandatory: equal combined income is not enough.
     """
     def identifier(value):
         return isinstance(value, str) and bool(value.strip()) and value.strip() == value
@@ -608,6 +612,10 @@ def match_order_revenue(company, order, currency, *, invoice_by_delivery, origin
             if ((revenue, tax_ledger, receivable) != (goods + freight, tax, goods + freight + tax)
                     or any(v < 0 if row.credit_against is None else v > 0 for v in (goods, freight, tax))):
                 raise ValueError("Posted revenue, sales tax and receivable must match the exact invoice or credit lines.")
+            if freight or row.posted_goods is not None or row.posted_freight is not None:
+                if (row.posted_goods is None or row.posted_freight is None
+                        or (_signed_amount(row.posted_goods), _signed_amount(row.posted_freight)) != (goods, freight)):
+                    raise ValueError("Goods and billed freight must match separate posted ledger amounts.")
             verified[row.voucher] = goods, freight, tax
             if row.credit_against is not None:
                 previous = offsets.get(row.credit_against, (Decimal(0), Decimal(0), Decimal(0)))
