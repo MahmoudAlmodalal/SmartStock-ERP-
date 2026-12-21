@@ -106,6 +106,28 @@ class ConfigFileLoaderTests(unittest.TestCase):
         with self.assertRaises(ConfigFileError):
             ConfigFileLoader.from_environment("not-a-mapping")
 
+    def test_numeric_overflow_refused_not_infinity(self):
+        self._write('{"smartstock_a": 1e999}')
+        loader = ConfigFileLoader(self.path)
+        with self.assertRaises(ConfigFileError) as ctx:
+            loader.load()
+        self.assertEqual(ctx.exception.code, "config_file_invalid")
+        self.assertEqual(loader.status()["failures"], 1)
+
+    def test_deep_nesting_coded_error_not_recursion(self):
+        self._write('{"smartstock_a": ' + "[" * 600 + "]" * 600 + "}")
+        loader = ConfigFileLoader(self.path)
+        with self.assertRaises(ConfigFileError) as ctx:
+            loader.load()
+        self.assertEqual(ctx.exception.code, "config_file_invalid")
+        self.assertEqual(loader.status()["failures"], 1)
+
+    def test_fifo_refused_without_blocking(self):
+        fifo = os.path.join(os.path.dirname(self.path), "config.fifo")
+        os.mkfifo(fifo)
+        with self.assertRaises(ConfigFileError):
+            ConfigFileLoader(fifo).load()
+
 
 if __name__ == "__main__":
     unittest.main()

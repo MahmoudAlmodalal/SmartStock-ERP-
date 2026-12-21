@@ -33,7 +33,9 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
+import stat as _stat
 import threading
 from typing import Any, Mapping, Optional
 
@@ -61,6 +63,39 @@ def _no_duplicates(pairs):
 
 def _reject_constant(_value):
     raise ConfigFileError("config_file_invalid", 400)
+
+
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ConfigFileError("config_file_invalid", 400)
+    return value
+
+
+def _open_regular_no_follow(path):
+    """Open path refusing symlinks in every component.
+
+    Walks parent directories with dir_fd + O_NOFOLLOW so a component
+    swapped for a symlink (or the file swapped for a FIFO/device)
+    after any pathname check is refused on the descriptor actually
+    read, never followed or blocked on.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    parts = [part for part in os.path.normpath(path).split(os.sep) if part]
+    if not parts:
+        raise ConfigFileError("config_file_unavailable", 503)
+    dir_fd = os.open(os.sep, flags | getattr(os, "O_DIRECTORY", 0))
+    try:
+        for part in parts[:-1]:
+            next_fd = os.open(part, flags | getattr(os, "O_DIRECTORY", 0), dir_fd=dir_fd)
+            os.close(dir_fd)
+            dir_fd = next_fd
+        fd = os.open(parts[-1], flags, dir_fd=dir_fd)
+    except OSError:
+        raise ConfigFileError("config_file_unavailable", 503) from None
+    finally:
+        os.close(dir_fd)
+    return fd
 
 
 class ConfigFileLoader:
@@ -102,22 +137,30 @@ class ConfigFileLoader:
     __call__ = load
 
     def _load_locked(self) -> dict:
-        try:
-            st = os.lstat(self._path)
-        except OSError:
-            raise ConfigFileError("config_file_unavailable", 503) from None
-        import stat as _stat
-        if _stat.S_ISLNK(st.st_mode) or not _stat.S_ISREG(st.st_mode):
-            raise ConfigFileError("config_file_unavailable", 503)
         if os.path.realpath(self._path) != os.path.normpath(self._path):
             raise ConfigFileError("config_file_unavailable", 503)
-        if st.st_size > self._max_bytes:
-            raise ConfigFileError("config_file_too_large", 400)
+        fd = _open_regular_no_follow(self._path)
         try:
-            with open(self._path, "rb") as fh:
-                raw = fh.read(self._max_bytes + 1)
+            st = os.fstat(fd)
+            if not _stat.S_ISREG(st.st_mode):
+                raise ConfigFileError("config_file_unavailable", 503)
+            if st.st_size > self._max_bytes:
+                raise ConfigFileError("config_file_too_large", 400)
+            chunks = []
+            remaining = self._max_bytes + 1
+            while remaining > 0:
+                chunk = os.read(fd, remaining)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            raw = b"".join(chunks)
+        except ConfigFileError:
+            raise
         except OSError:
             raise ConfigFileError("config_file_unavailable", 503) from None
+        finally:
+            os.close(fd)
         if len(raw) > self._max_bytes:
             raise ConfigFileError("config_file_too_large", 400)
         try:
@@ -129,6 +172,7 @@ class ConfigFileLoader:
                 text,
                 object_pairs_hook=_no_duplicates,
                 parse_constant=_reject_constant,
+                parse_float=_finite_float,
             )
         except ConfigFileError:
             raise
@@ -140,7 +184,10 @@ class ConfigFileLoader:
             if not isinstance(key, str) or not key.startswith(_KEY_PREFIX) \
                     or len(key) == len(_KEY_PREFIX):
                 raise ConfigFileError("config_file_keys_invalid", 400)
-        return copy.deepcopy(parsed)
+        try:
+            return copy.deepcopy(parsed)
+        except RecursionError:
+            raise ConfigFileError("config_file_invalid", 400) from None
 
     def status(self) -> dict:
         with self._lock:
