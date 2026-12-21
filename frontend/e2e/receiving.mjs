@@ -5920,7 +5920,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   try {
     page.once("dialog", dialog => dialog.accept());
     const [committed] = await Promise.all([
-      fixturePostReply(page, "change_delivery_line", () => confirm.click(), { loseReply: true }),
+      fixturePostReply(page, "change_delivery_line", () => confirm.click(), { replaceReplyStatus: 503 }),
       page.waitForResponse(response => response.ok() && listRead(new URL(response.url())) && stale),
     ]);
     const notice = panel.locator('[data-test="delivery-saved-readback"]');
@@ -5941,7 +5941,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     assert.equal(rows.find(row => row.id === next.data.id)?.result, null);
     await reference.waitFor();
     await notice.waitFor({ state: "detached" });
-    check("shared Receiving checks a lost stock confirmation using only reads and leaves the next line unsent",
+    check("shared Receiving checks a temporary stock confirmation error using only reads and leaves the next line unsent",
       locked && await reference.count() === 1 && await reference.textContent() === committed.data.result.movement_id &&
       await confirm.isEnabled() && (await confirm.textContent()).includes("(1)") &&
       sent === 1 && (await scenario({})).receipts === 1);

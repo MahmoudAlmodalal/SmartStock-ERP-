@@ -495,7 +495,7 @@ async function confirmMine() {
         posted.push(expectedPostedLine(line, response));
       } catch (e) {
         if (scope.value !== active) break;
-        if (!(e instanceof ApiError) || e.uncertain) {
+        if (!(e instanceof ApiError) || e.uncertain || e.status >= 500) {
           // A network or server error does not tell us whether the stock write committed.
           // Keep this exact line protected until a read shows the recorded receipt.
           uncertainOperationRef.value = line.request.operation_ref;

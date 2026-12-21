@@ -7210,7 +7210,7 @@ if (results.every(([, ok]) => ok)) {
 // Lose only the acknowledgement after an actual posting on a separate disposable delivery.
 if (results.every(([, ok]) => ok)) {
   const receiver = await context.newPage();
-  const proof = "real: a lost shared stock confirmation only reads the recorded native receipt and leaves other lines unsent";
+  const proof = "real: a temporary shared stock confirmation error only reads the recorded native receipt and leaves other lines unsent";
   let sent = 0, stale = false;
   try {
     assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
@@ -7255,7 +7255,7 @@ if (results.every(([, ok]) => ok)) {
     try {
       receiver.once("dialog", dialog => dialog.accept());
       const [committed, staleReply] = await Promise.all([
-        fixturePostReply(receiver, "change_delivery_line", () => confirm.click(), { loseReply: true }),
+        fixturePostReply(receiver, "change_delivery_line", () => confirm.click(), { replaceReplyStatus: 503 }),
         receiver.waitForResponse(response => response.ok() && listRead(new URL(response.url())) && stale),
       ]);
       assert.equal(committed.body.id, draft.data.id);
