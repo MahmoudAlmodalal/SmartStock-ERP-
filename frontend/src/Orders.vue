@@ -655,11 +655,13 @@ const showReturnSelection = (o: Order, shipment?: OrderShipment) => runOrderRead
   const { lines } = await api.returnableItems(props.companyId, o.order_id, shipment?.shipment_id);
   returnSelection.value = { orderId: o.order_id, shipment, lines: lines.map((line) => ({ ...line, selected: "0", selectedSerials: [], lotQuantities: {} })) };
 });
+function needsPrebillingReturnGuidance(source: Order | OrderShipment) {
+  return source.status === "dispatched" && !source.sales_invoice &&
+    source.lines.reduce((total, line) => total + line.quantity, 0) > 1;
+}
 function receiveWholeReturn(o: Order, shipment?: OrderShipment) {
   if (returnBlocked.value) return;
-  const source = shipment ?? o;
-  const multipleUnits = source.lines.reduce((total, line) => total + line.quantity, 0) > 1;
-  if (source.status === "dispatched" && !source.sales_invoice && multipleUnits &&
+  if (needsPrebillingReturnGuidance(shipment ?? o) &&
       !window.confirm(t("confirmUninvoicedWholeReturn", { reference: shipment?.delivery_note ?? o.external_order_id }))) return;
   void returnShipment(o, undefined, shipment);
 }
@@ -1545,6 +1547,10 @@ onMounted(() => {
             <ul class="mt-2">
               <li v-for="(l, index) in o.lines" :key="index"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
             </ul>
+            <p v-if="!o.shipments?.length && needsPrebillingReturnGuidance(o)"
+              class="mt-2 text-sm text-amber-900 dark:text-amber-200" data-test="prebilling-return-guidance">
+              {{ t("prebillingReturnGuidance") }}
+            </p>
             <p v-if="o.marketplace_hold" class="mt-2 text-sm text-amber-900 dark:text-amber-200" data-test="marketplace-hold">{{ t("errors.marketplace_hold") }} {{ o.marketplace_hold }}</p>
             <section v-if="portalReturns?.orderId === o.order_id" class="mt-2 space-y-2">
               <p v-if="!portalReturns.rows.length">{{ t("portalNoRequests") }}</p>
@@ -1595,6 +1601,8 @@ onMounted(() => {
             <ul v-if="o.shipments?.length" class="mt-3 space-y-2">
               <li v-for="shipment in o.shipments" :key="shipment.shipment_id" class="rounded border border-slate-300 p-2 dark:border-slate-600" data-test="order-shipment">
                 <p><span class="code">{{ shipment.delivery_note }}</span> · {{ t(STATUS[shipment.status] ?? "statusDispatched") }} · {{ shipment.lines.map((line) => line.sku + " × " + line.quantity).join(", ") }}</p>
+                <p v-if="needsPrebillingReturnGuidance(shipment)" class="mt-2 text-sm text-amber-900 dark:text-amber-200"
+                  data-test="prebilling-return-guidance">{{ t("prebillingReturnGuidance") }}</p>
                 <div class="mt-2 flex flex-wrap gap-1">
                   <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="print(o, 'delivery_note', shipment.shipment_id)">{{ t("orderPrintDelivery") }}</button>
                   <button v-if="shipment.status === 'dispatched'" type="button" :class="[button, 'border border-slate-500']" :aria-expanded="carrierTarget === shipment.shipment_id" @click="carrierTarget = carrierTarget === shipment.shipment_id ? '' : shipment.shipment_id">{{ t("carrierLabel") }}</button>

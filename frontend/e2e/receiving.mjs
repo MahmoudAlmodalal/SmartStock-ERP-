@@ -2648,12 +2648,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const originalLanguage = await admin.locator('[data-test="locale"]').inputValue();
   try {
     const warned = [];
+    const inlineNotes = [];
     for (const [language, scope, finance, direction] of [
       ["en", "whole uninvoiced shipment", "Finance", "ltr"],
       ["ar", "كامل الشحنة غير المفوترة", "القسم المالي", "rtl"],
       ["de", "gesamte noch nicht fakturierte Lieferung", "Buchhaltung", "ltr"],
     ]) {
       await admin.selectOption('[data-test="locale"]', language);
+      inlineNotes.push((await sold.locator('[data-test="prebilling-return-guidance"]').innerText()).includes(finance));
       const warning = admin.waitForEvent("dialog");
       const clickReturn = sold.locator('[data-test="shipment-return"]').click();
       const dialog = await warning;
@@ -2665,12 +2667,17 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     }
     check("an uninvoiced multi-unit return warns in three languages and cancellation posts nothing",
       warned.every(Boolean) && accidentalReturnRequests === 0 && await sold.locator('[data-status="dispatched"]').count() === 1);
+    check("a prebilling partial-return note appears only on the affected multi-unit shipment and sends no return",
+      inlineNotes.every(Boolean) && accidentalReturnRequests === 0 &&
+      await admin.locator('[data-test="order"]').filter({ hasText: "400-2" }).locator('[data-test="prebilling-return-guidance"]').count() === 0);
   } finally {
     await admin.selectOption('[data-test="locale"]', originalLanguage);
     admin.off("request", watchAccidentalReturn);
   }
   await sold.locator('[data-test="invoice-issue"]').click();
   await admin.waitForSelector('[data-test="invoice-panel"]');
+  await sold.locator('[data-test="invoice-print"]').waitFor();
+  assert.equal(await sold.locator('[data-test="prebilling-return-guidance"]').count(), 0);
   check("the invoice shows its number, total and that it waits for accounting", (await sold.locator('[data-test="invoice-panel"]').innerText()).includes("20.00") && (await sold.locator('[data-test="invoice-sync"]').innerText()).includes("Waiting"));
   await shot(admin, "erp-orders-invoice");
   await checkPrintLocales(admin, sold.locator('[data-test="invoice-print"]'), { de: "Rechnung", en: "Invoice", ar: "فاتورة" });

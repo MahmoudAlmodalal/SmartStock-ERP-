@@ -858,6 +858,7 @@ export default {
   invoiceIssue: "Issue invoice",
   invoiceShow: "Show invoice",
   invoicePrint: "Print invoice",
+  prebillingReturnGuidance: "Returning only part of this uninvoiced shipment? Keep the items separate and contact the warehouse lead and Finance before recording the return or issuing an invoice.",
   confirmUninvoicedWholeReturn: "Receive the whole uninvoiced shipment ({reference}) into quarantine? Continue only if every unit is physically present. If only part has come back, cancel and refer it to the warehouse lead and Finance.",
   shipmentReturn: "Receive return into quarantine",
   statusReturnInspection: "In quarantine, awaiting inspection",

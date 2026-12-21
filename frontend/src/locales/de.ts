@@ -860,6 +860,7 @@ const de: typeof en = {
   invoiceIssue: "Rechnung erstellen",
   invoiceShow: "Rechnung anzeigen",
   invoicePrint: "Rechnung drucken",
+  prebillingReturnGuidance: "Nur ein Teil dieser noch nicht fakturierten Lieferung kommt zurück? Halte die Ware getrennt und kläre den Fall mit der Lagerleitung und der Buchhaltung, bevor du die Rückgabe erfasst oder eine Rechnung ausstellst.",
   confirmUninvoicedWholeReturn: "Die gesamte noch nicht fakturierte Lieferung ({reference}) in Quarantäne annehmen? Fahre nur fort, wenn alle Einheiten tatsächlich vorliegen. Ist nur ein Teil zurückgekommen, brich ab und wende dich an die Lagerleitung und die Buchhaltung.",
   shipmentReturn: "Rücksendung in Quarantäne annehmen",
   statusReturnInspection: "In Quarantäne, Prüfung ausstehend",
