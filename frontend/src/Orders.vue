@@ -615,7 +615,9 @@ function retryTransfer() {
       }
       data.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
     } catch (failure) {
-      if (failure instanceof ApiError && !failure.uncertain && failure.code !== "transfer_not_retryable") throw failure;
+      // Verify the saved invoice before another attempt, even for a structured 5xx response.
+      if (failure instanceof ApiError && !failure.uncertain && failure.status < 500 &&
+          failure.code !== "transfer_not_retryable") throw failure;
       if (invoicePanel.value === panel) requireInvoiceStatusRead();
       return READ_ONLY_ORDER_ACTION;
     }

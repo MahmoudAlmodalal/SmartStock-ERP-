@@ -2423,13 +2423,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       admin.on("request", observeReconciliation);
       try {
         const reconciledTransfer = await fixturePostReply(admin, "retry_transfer",
-          () => ord.locator('[data-test="transfer-retry"]').click(), { loseReply: true });
+          () => ord.locator('[data-test="transfer-retry"]').click(), { replaceReplyStatus: 503 });
         await ord.locator('[data-test="transfer-unverified"]').waitFor();
         assert(await ord.locator('[data-test="transfer-retry"]').isDisabled());
         assert.equal(await ord.locator('[data-test="transfer-earlier"]').inputValue(), "");
         await ord.locator('[data-test="transfer-refresh"]').click();
         await ord.locator('[data-test="invoice-external"]').filter({ hasText: "EXT-SMOKE-1" }).waitFor({ timeout: 45000 });
-        check("real: a lost accounting reconciliation reply is read back without another write",
+        check("real: accounting reconciliation after a temporary server error is read back without another write",
           reconciliationPosts === 1 && reconciledTransfer.body.invoice === invoiceNumber
           && reconciledTransfer.data.external_reference === "EXT-SMOKE-1"
           && await ord.locator('[data-test="transfer-unverified"]').count() === 0);

@@ -2714,7 +2714,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   admin.on("request", observeRetry);
   try {
     const lostTransfer = await fixturePostReply(admin, "retry_transfer",
-      () => sold.locator('[data-test="transfer-retry"]').click(), { loseReply: true });
+      () => sold.locator('[data-test="transfer-retry"]').click(), { replaceReplyStatus: 503 });
     await sold.locator('[data-test="transfer-unverified"]').waitFor();
     assert(await sold.locator('[data-test="transfer-retry"]').isDisabled());
     assert.equal(await sold.locator('[data-test="invoice-external"]').count(), 0);
@@ -2723,7 +2723,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await sold.locator('[data-test="transfer-refresh"]').click();
     const read = await savedTransfer;
     await sold.locator('[data-test="invoice-external"]').filter({ hasText: lostTransfer.data.external_reference }).waitFor();
-    check("a lost accounting retry reply requires reading the saved invoice before any resend",
+    check("a temporary accounting retry error requires reading the saved invoice before any resend",
       retryPosts === 1 && new URL(read.url()).searchParams.has("order_id")
       && (await sold.locator('[data-test="invoice-number"]').innerText()) === lostTransfer.body.invoice
       && await sold.locator('[data-test="transfer-unverified"]').count() === 0);
