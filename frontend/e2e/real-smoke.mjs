@@ -1404,8 +1404,27 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a second product is added", true);
     const skuEditor = admin.locator('[data-test="product"]').filter({ hasText: "SMOKE-2" })
       .locator('[data-test="edit-product"]');
-    await skuEditor.click();
     const editProduct = admin.locator('[data-test="edit-form"]');
+    let preflightEdits = 0;
+    const trackPreflightEdits = request => { if (isFixturePost(request, "update_product")) preflightEdits++; };
+    admin.on("request", trackPreflightEdits);
+    try {
+      await admin.route(url => url.pathname.endsWith(".get_product"), async route => {
+        assert.equal(route.request().method(), "GET");
+        const response = await route.fetch();
+        const payload = await response.json();
+        assert.equal(payload.message.sku, "SMOKE-2");
+        await route.fulfill({ response, json: { message: { ...payload.message, sku: "OTHER-FIXTURE-SKU" } } });
+      }, { times: 1 });
+      await skuEditor.click();
+      await admin.locator('[data-test="edit-product-unverified"]').waitFor();
+      assert.equal(await editProduct.count(), 0);
+      await skuEditor.click();
+      await editProduct.waitFor();
+      check("real: catalog does not open an editor with details from a different product",
+        preflightEdits === 0 && (await editProduct.locator('[data-test="edit-name"]').inputValue()) === "Smoke second"
+          && await admin.locator('[data-test="edit-product-unverified"]').count() === 0);
+    } finally { admin.off("request", trackPreflightEdits); }
     await editProduct.locator('[data-test="edit-rate"]').fill("٥٫٠٠");
     const salesRate = editProduct.locator('[data-test="edit-sales-rate"]');
     await salesRate.fill("١٥٬٥٠");

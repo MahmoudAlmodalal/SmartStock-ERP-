@@ -1533,8 +1533,31 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="product-add"]');
   await admin.waitForSelector('[data-test="catalog-error"]');
   check("a duplicate SKU is refused in plain words", (await admin.locator('[data-test="catalog-error"]').innerText()).includes("already used in this company"));
-  await admin.locator('[data-test="product"]').nth(1).locator('[data-test="edit-product"]').click();
-  await admin.waitForSelector('[data-test="edit-form"]');
+  const secondProduct = admin.locator('[data-test="product"]').filter({ hasText: "RAM-002" });
+  const openProduct = secondProduct.locator('[data-test="edit-product"]');
+  const productEditor = admin.locator('[data-test="edit-form"]');
+  const detailRead = url => url.pathname.endsWith(".get_product");
+  let editWrites = 0;
+  const trackEditWrites = request => { if (isFixturePost(request, "update_product")) editWrites++; };
+  admin.on("request", trackEditWrites);
+  try {
+    for (const mismatch of [{ product_id: "a0000000-0000-4000-8000-000000000009" }, { sku: "MOCK-OTHER-SKU" }]) {
+      await admin.route(detailRead, async route => {
+        assert.equal(route.request().method(), "GET");
+        const response = await route.fetch();
+        const payload = await response.json();
+        await route.fulfill({ response, json: { message: { ...payload.message, ...mismatch, name: "Wrong fixture product" } } });
+      }, { times: 1 });
+      await openProduct.click();
+      await admin.locator('[data-test="edit-product-unverified"]').waitFor();
+      assert.equal(await productEditor.count(), 0);
+    }
+    await openProduct.click();
+    await productEditor.waitFor();
+    check("the catalog rejects mismatched product details and reopens the selected product without a write",
+      editWrites === 0 && (await productEditor.locator('[data-test="edit-name"]').inputValue()) === "Second module"
+        && await admin.locator('[data-test="edit-product-unverified"]').count() === 0);
+  } finally { admin.off("request", trackEditWrites); }
   await admin.fill('[data-test="edit-name"]', "Second module v2");
   await admin.fill('[data-test="edit-rate"]', "١٢٫٣٤٥");
   check("a rate with three decimals is refused before save",

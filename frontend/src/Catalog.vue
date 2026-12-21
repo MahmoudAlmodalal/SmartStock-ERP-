@@ -1070,6 +1070,7 @@ const invalidReceiptRate = computed(() => !!editing.value
   && (editing.value.hadApprovedRate || !!editing.value.rate.trim()) && productReceiptRate.value === null);
 const invalidSalesRate = computed(() => !!editing.value?.salesRate.trim() && productSalesRate.value === null);
 const loadingProduct = ref(false);
+const productDetailMismatch = ref(false);
 let editRevision = 0;
 onBeforeUnmount(() => { ++editRevision; });
 
@@ -1126,11 +1127,16 @@ async function edit(p: Pick<Product, "product_id" | "sku">) {
   const request = ++editRevision;
   editing.value = null;
   productEditConflict.value = false;
+  productDetailMismatch.value = false;
   loadingProduct.value = true;
   error.value = null;
   try {
     const full = await api.product(props.companyId, p.product_id);
     if (request !== editRevision) return;
+    if (full?.product_id !== p.product_id || full.sku !== p.sku) {
+      productDetailMismatch.value = true;
+      return;
+    }
     editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "", hadApprovedRate: full.approved_rate != null, revision: full.revision };
   } catch (e) {
     if (request === editRevision) error.value = e as ApiError;
@@ -1237,6 +1243,9 @@ const catalogColumns=computed(()=>[
       </div>
 
       <p v-if="loadingProduct" role="status" data-test="edit-loading">{{ t("loading") }}</p>
+      <p v-else-if="productDetailMismatch" role="alert" class="text-red-800 dark:text-red-300" data-test="edit-product-unverified">
+        {{ t("loadFailed") }}
+      </p>
       <form v-if="editing" novalidate :class="[card, 'space-y-3']" data-test="edit-form" @submit.prevent="saveEdit">
         <h2 class="text-lg font-semibold">{{ t("edit") }} <span class="code">{{ editing.sku }}</span></h2>
         <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
