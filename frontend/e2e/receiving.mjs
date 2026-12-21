@@ -1558,6 +1558,35 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       editWrites === 0 && (await productEditor.locator('[data-test="edit-name"]').inputValue()) === "Second module"
         && await admin.locator('[data-test="edit-product-unverified"]').count() === 0);
   } finally { admin.off("request", trackEditWrites); }
+  await productEditor.locator('[data-test="edit-name"]').fill("Second module checked");
+  await productEditor.locator('[data-test="edit-rate"]').fill("٥٫٥");
+  await productEditor.locator('[data-test="edit-sales-rate"]').fill("١٥٫٥");
+  let productSaves = 0;
+  const trackProductSave = request => { if (isFixturePost(request, "update_product")) productSaves++; };
+  admin.on("request", trackProductSave);
+  try {
+    const posted = await fixturePostReply(admin, "update_product",
+      () => productEditor.locator('[data-test="edit-save"]').click(), { replaceReplyStatus: 503 });
+    const checkProductSave = admin.locator('[data-test="edit-product-check-save"]');
+    await checkProductSave.waitFor();
+    assert(await productEditor.locator('[data-test="edit-save"]').isDisabled());
+    const [observed] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return detailRead(url) && response.ok() && response.request().method() === "GET"
+          && url.searchParams.get("company_id") === posted.body.company_id
+          && url.searchParams.get("product_id") === posted.body.product_id;
+      }),
+      checkProductSave.click(),
+    ]);
+    const { message: saved } = await observed.json();
+    await admin.locator('[data-test="edit-product-save-matched"]').waitFor();
+    check("a temporary product save error verifies the original rates with one read and no new write",
+      productSaves === 1 && saved.revision === posted.data.revision && saved.name === "Second module checked"
+        && saved.approved_rate === "5.50" && saved.sales_rate === "15.50" && await productEditor.count() === 0);
+  } finally { admin.off("request", trackProductSave); }
+  await openProduct.click();
+  await productEditor.waitFor();
   await admin.fill('[data-test="edit-name"]', "Second module v2");
   await admin.fill('[data-test="edit-rate"]', "١٢٫٣٤٥");
   check("a rate with three decimals is refused before save",

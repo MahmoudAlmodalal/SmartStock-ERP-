@@ -1430,7 +1430,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await salesRate.fill("١٥٬٥٠");
     assert(await editProduct.locator('[data-test="edit-save"]').isDisabled());
     await salesRate.fill("۱۵٫۵۰");
-    const savedRates = await fixturePostReply(admin, "update_product", () => editProduct.locator('[data-test="edit-save"]').click());
+    let savedRateWrites = 0;
+    const countSavedRateWrites = request => { if (isFixturePost(request, "update_product")) savedRateWrites++; };
+    admin.on("request", countSavedRateWrites);
+    let savedRates;
+    try {
+      savedRates = await fixturePostReply(admin, "update_product",
+        () => editProduct.locator('[data-test="edit-save"]').click(), { replaceReplyStatus: 503 });
+      const verifySave = admin.locator('[data-test="edit-product-check-save"]');
+      await verifySave.waitFor();
+      assert(await editProduct.locator('[data-test="edit-save"]').isDisabled());
+      const [readback] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".get_product")
+            && url.searchParams.get("product_id") === savedRates.body.product_id
+            && url.searchParams.get("company_id") === savedRates.body.company_id;
+        }),
+        verifySave.click(),
+      ]);
+      const { message: recorded } = await readback.json();
+      await admin.locator('[data-test="edit-product-save-matched"]').waitFor();
+      check("real: a temporary product save error reads the exact recorded product without another update",
+        savedRateWrites === 1 && recorded.approved_rate === "5.00" && recorded.sales_rate === "15.50");
+    } finally { admin.off("request", countSavedRateWrites); }
     await editProduct.waitFor({ state: "hidden" });
     await skuEditor.click();
     await editProduct.waitFor();

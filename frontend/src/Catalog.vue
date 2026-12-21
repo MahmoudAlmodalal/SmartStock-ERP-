@@ -1064,6 +1064,9 @@ function retryCount() {
 }
 const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string; hadApprovedRate: boolean; revision?: string } | null>(null);
 const productEditConflict = ref(false);
+type ProductSaveAttempt = { sku: string; body: Parameters<typeof api.updateProduct>[0] };
+const productSavePending = shallowRef<ProductSaveAttempt | null>(null);
+const productSaveEvidence = ref<"matched" | "different" | null>(null);
 const productReceiptRate = computed(() => salesPriceInput(editing.value?.rate ?? ""));
 const productSalesRate = computed(() => salesPriceInput(editing.value?.salesRate ?? ""));
 const invalidReceiptRate = computed(() => !!editing.value
@@ -1123,11 +1126,12 @@ const addProduct = () =>
     tracking.value = "none";
   });
 async function edit(p: Pick<Product, "product_id" | "sku">) {
-  if (busy.value) return;
+  if (busy.value || productSavePending.value) return;
   const request = ++editRevision;
   editing.value = null;
   productEditConflict.value = false;
   productDetailMismatch.value = false;
+  productSaveEvidence.value = null;
   loadingProduct.value = true;
   error.value = null;
   try {
@@ -1146,19 +1150,53 @@ async function edit(p: Pick<Product, "product_id" | "sku">) {
 }
 function saveEdit() {
   const e = editing.value;
-  if (!e || busy.value || productEditConflict.value || invalidReceiptRate.value || invalidSalesRate.value) return;
+  if (!e || busy.value || productSavePending.value || productEditConflict.value
+      || invalidReceiptRate.value || invalidSalesRate.value) return;
   const approvedRate = productReceiptRate.value;
-  const salesRate = productSalesRate.value ?? "";
+  const body = { company_id: props.companyId, product_id: e.product_id, name: e.name,
+    revision: e.revision, barcode: e.barcode.trim(),
+    ...(approvedRate === null ? {} : { approved_rate: approvedRate }), sales_rate: productSalesRate.value ?? "" };
+  const revision = editRevision;
+  productSaveEvidence.value = null;
   return run(async () => {
     try {
-      await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name,
-        revision: e.revision, barcode: e.barcode.trim(),
-        ...(approvedRate === null ? {} : { approved_rate: approvedRate }), sales_rate: salesRate });
-      editing.value = null;
+      await api.updateProduct(body);
+      if (revision === editRevision) editing.value = null;
     } catch (failure) {
-      if ((failure as ApiError).code !== "idempotency_conflict") throw failure;
-      productEditConflict.value = true;
+      if (revision !== editRevision) return;
+      if (failure instanceof ApiError && (failure.uncertain || failure.status >= 500)) {
+        productSavePending.value = { sku: e.sku, body };
+      } else if (failure instanceof ApiError && failure.code === "idempotency_conflict") {
+        productEditConflict.value = true;
+      } else throw failure;
     }
+  });
+}
+
+function checkProductSave() {
+  const attempt = productSavePending.value;
+  if (!attempt || busy.value || attempt.body.company_id !== props.companyId) return;
+  const revision = editRevision;
+  const body = attempt.body;
+  return run(async () => {
+    const saved = await api.product(body.company_id, body.product_id);
+    if (revision !== editRevision || productSavePending.value !== attempt) return;
+    if (saved?.product_id !== body.product_id || saved.sku !== attempt.sku || !saved.revision
+        || typeof saved.name !== "string") {
+      productDetailMismatch.value = true;
+      return;
+    }
+    productDetailMismatch.value = false;
+    // The request encoder omits empty optional values. Compare only fields we sent.
+    const matchesRate = (actual: string | null | undefined, expected?: string) =>
+      !expected || (!!actual && salesPriceInput(actual) !== null && Number(actual) === Number(expected));
+    const matches = saved.name === body.name?.trim()
+      && (!body.barcode || saved.barcode === body.barcode)
+      && matchesRate(saved.approved_rate, body.approved_rate) && matchesRate(saved.sales_rate, body.sales_rate);
+    productSavePending.value = null;
+    productSaveEvidence.value = matches ? "matched" : "different";
+    if (matches) editing.value = null;
+    else productEditConflict.value = true; // Keep draft for review; do not replay a stale revision.
   });
 }
 const toggleProduct = (p: Product) => run(() => api.updateProduct({ company_id: props.companyId, product_id: p.product_id, active: p.active ? 0 : 1 }));
@@ -1238,7 +1276,7 @@ const catalogColumns=computed(()=>[
         <p v-else-if="fetching" role="status">{{ t("loading") }}</p>
         <p v-else-if="products.length && !matching.length" data-test="catalog-search-empty" role="status" class="subtle">{{ t("noRecords") }}</p>
         <RecordTable :company="companyId" category="catalog-table" :rows="matching" :identify="p=>p.product_id" test="product" :columns="catalogColumns">
-          <template #actions="{row:p}"><button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="edit-product" @click="edit(p)">{{ t("edit") }}</button><button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-product" @click="toggleProduct(p)">{{ p.active ? t("archive") : t("restore") }}</button></template>
+          <template #actions="{row:p}"><button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy || !!productSavePending" data-test="edit-product" @click="edit(p)">{{ t("edit") }}</button><button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-product" @click="toggleProduct(p)">{{ p.active ? t("archive") : t("restore") }}</button></template>
         </RecordTable>
       </div>
 
@@ -1246,17 +1284,24 @@ const catalogColumns=computed(()=>[
       <p v-else-if="productDetailMismatch" role="alert" class="text-red-800 dark:text-red-300" data-test="edit-product-unverified">
         {{ t("loadFailed") }}
       </p>
+      <p v-if="productSaveEvidence === 'matched'" role="status" data-test="edit-product-save-matched">{{ t("profileSaveMatches") }}</p>
       <form v-if="editing" novalidate :class="[card, 'space-y-3']" data-test="edit-form" @submit.prevent="saveEdit">
         <h2 class="text-lg font-semibold">{{ t("edit") }} <span class="code">{{ editing.sku }}</span></h2>
+        <fieldset :disabled="busy || !!productSavePending" class="space-y-3">
         <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
         <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="editing.barcode" autocomplete="off" :class="input" data-test="edit-barcode" /></label>
         <label class="block"><span class="font-medium">{{ t("productRate") }}</span><input v-model="editing.rate" inputmode="decimal" autocomplete="off" :class="input" dir="ltr" :aria-invalid="invalidReceiptRate" data-test="edit-rate" /><span v-if="invalidReceiptRate" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span></label>
         <label class="block"><span class="font-medium">{{ t("productSalesRate") }}</span><input v-model="editing.salesRate" inputmode="decimal" autocomplete="off" :class="input" dir="ltr" :aria-invalid="invalidSalesRate" data-test="edit-sales-rate" /><span v-if="invalidSalesRate" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span></label>
-        <p v-if="productEditConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="edit-product-conflict">{{ t("productEditConflict") }}</p>
+        </fieldset>
+        <p v-if="productSavePending" role="alert" class="text-red-800 dark:text-red-300">{{ t("profileCheckAfterSave") }}</p>
+        <p v-if="productEditConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="edit-product-conflict">
+          {{ t(productSaveEvidence === "different" ? "profileSaveDiffers" : "productEditConflict") }}
+        </p>
         <div class="flex flex-wrap gap-2">
+          <button v-if="productSavePending" type="button" :class="button" :disabled="busy" data-test="edit-product-check-save" @click="checkProductSave">{{ t("profileCheckSaveButton") }}</button>
           <button v-if="productEditConflict" type="button" :class="button" :disabled="busy" data-test="edit-product-reload" @click="edit(editing)">{{ t("productEditLoadLatest") }}</button>
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || productEditConflict || invalidReceiptRate || invalidSalesRate" data-test="edit-save">{{ t("save") }}</button>
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
+          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !!productSavePending || productEditConflict || invalidReceiptRate || invalidSalesRate" data-test="edit-save">{{ t("save") }}</button>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!productSavePending" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
         </div>
       </form>
 
