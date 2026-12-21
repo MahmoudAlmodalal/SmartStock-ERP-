@@ -760,6 +760,9 @@ async function send(request: ReceiptRequest) {
   error.value = null;
   try {
     const { status, data } = await api.postReceipt(request);
+    if (!matchesPendingReceipt(data, request)) {
+      throw new ApiError("server", 502, "Stock receipt did not match the reviewed movement.");
+    }
     clearSettledReceipt(receiptKey, request.operation_ref);
     if (!isCurrentReceipt()) return;
     pending.value = null;
@@ -772,14 +775,16 @@ async function send(request: ReceiptRequest) {
   } catch (e) {
     if (request.company_id !== companyId.value) return;
     const failure = e as ApiError;
-    if (!failure.uncertain && failure.code !== "authentication_required") clearSettledReceipt(receiptKey, request.operation_ref);
+    // A structured gateway error can arrive after the stock movement committed.
+    const unverified = failure.uncertain || failure.status >= 500;
+    if (!unverified && failure.code !== "authentication_required") clearSettledReceipt(receiptKey, request.operation_ref);
     if (!isCurrentReceipt()) return;
     error.value = failure;
     noteSession(failure);
     if (failure.code === "authentication_required") {
       // Keep the review and the saved reference. Sending stays blocked until sign-in.
       step.value = "review";
-    } else if (failure.uncertain) {
+    } else if (unverified) {
       step.value = "form";
     } else {
       pending.value = null;

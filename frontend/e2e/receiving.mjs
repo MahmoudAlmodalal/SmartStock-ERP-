@@ -819,9 +819,20 @@ async function receive(page, shelfSearch, shelfText, qty) {
   page.on("request", request => {
     if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".post_receipt")) posts++;
   });
-  await scenario({ dropNext: true });
+  await page.route(url => url.pathname.endsWith(".post_receipt"), async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 201);
+    const body = await response.json();
+    // The stored movement remains unchanged; only the browser acknowledgement identifies a different shelf.
+    body.message.location_id = "OTHER-FIXTURE-SHELF";
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
   await page.click('[data-test="confirm"]');
   const pending = page.locator('[data-test="pending"]');
+  await pending.waitFor();
+  check("a mismatched stock receipt acknowledgement keeps the original operation pending",
+    posts === 1 && await page.locator('[data-test="done"]').count() === 0
+    && await page.locator('[data-test="review"]').isDisabled());
   const [readResult] = await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname.endsWith(".receipt_result") && response.ok()),
     pending.locator('[data-test="receipt-check-result"]').click(),
