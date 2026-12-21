@@ -4657,7 +4657,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const pending = repairsPanel.locator('[data-test="repair-approval-pending"]');
     const writes = [];
     const watchApproval = request => {
-      for (const method of ["record_repair_approval", "issue_repair_part", "issue_repair_invoice"]) {
+      for (const method of ["record_repair_approval", "issue_repair_part", "record_repair_installation", "issue_repair_invoice"]) {
         if (isFixturePost(request, method)) writes.push({ method, body: request.postDataJSON() });
       }
     };
@@ -4683,9 +4683,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       }
       assert.equal(writes.length, 0);
       await approvedAmount.fill("۹۶٫۰۰");
-      const lost = await fixturePostReply(admin, "record_repair_approval", () => save.click(), { loseReply: true });
+      const lost = await fixturePostReply(admin, "record_repair_approval", () => save.click(), { replaceReplyStatus: 503 });
       await pending.waitFor();
-      check("a lost approval reply blocks editing until the same approval is retried",
+      check("a temporary approval error blocks editing until the same approval is retried",
         await save.isDisabled() && await usePart.isDisabled());
       const retried = await fixturePostReply(admin, "record_repair_approval",
         () => repairsPanel.locator('[data-test="repair-approval-retry"]').click(), { failNextRead: "repair_detail" });
@@ -4742,18 +4742,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await install.locator('[data-test="repair-installation-attest"]').check();
       assert(await saveInstall.isDisabled());
       await install.locator('[data-test="repair-installation-serial"]').fill("FIXTURE-REPAIR-SCAN");
-      const lostInstall = await fixturePostReply(admin, "record_repair_installation", () => saveInstall.click(), { loseReply: true });
+      const lostInstall = await fixturePostReply(admin, "record_repair_installation", () => saveInstall.click(), { replaceReplyStatus: 503 });
       const waiting = repairsPanel.locator('[data-test="repair-installation-pending"]');
       await waiting.waitFor();
       await admin.reload();
       await waiting.getByText("FIXTURE-REPAIR-SCAN", { exact: true }).waitFor();
+      assert.equal(writes.filter(row => row.method === "record_repair_installation").length, 1);
       const savedInstall = await fixturePostReply(admin, "record_repair_installation",
         () => waiting.locator('[data-test="repair-installation-retry"]').click());
       assert.deepEqual(savedInstall, lostInstall);
       const installed = repair.locator('[data-test="repair-installations"]');
       await installed.getByText("FIXTURE-PHYSICAL-CHECK", { exact: true }).waitFor();
-      check("the separately attested installation replays to one record without another part issue",
+      check("a temporary installation error survives reload and replays to one record without another part issue",
         (await installed.locator("li").count()) === 1 && (await repair.locator('[data-test="repair-installation-open"]').count()) === 0
+          && writes.filter(row => row.method === "record_repair_installation").length === 2
           && writes.filter(row => row.method === "issue_repair_part").length === 2);
       const replacement = repair.locator('[data-test="repair-replacement-row"]');
       await replacement.getByText("FIXTURE-OLD-MEMORY", { exact: true }).waitFor();

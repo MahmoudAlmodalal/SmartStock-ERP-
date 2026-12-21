@@ -4769,7 +4769,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const saveApproval = approvalForm.locator('[data-test="repair-approval-submit"]');
     assert(await saveApproval.isDisabled());
     await approvalForm.locator('[data-test="repair-approval-attest"]').check();
-    const firstApproval = await fixturePostReply(admin, "record_repair_approval", () => saveApproval.click(), { loseReply: true });
+    const firstApproval = await fixturePostReply(admin, "record_repair_approval", () => saveApproval.click(), { replaceReplyStatus: 503 });
     const pendingApproval = panel.locator('[data-test="repair-approval-pending"]');
     await pendingApproval.waitFor();
     assert.equal(firstApproval.body.repair_id, ticket.repair_id);
@@ -4778,7 +4778,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       () => panel.locator('[data-test="repair-approval-retry"]').click(), { failNextRead: "repair_detail" });
     await panel.locator('[data-test="repair-history-stale"]').waitFor();
     const approvalConfirmation = panel.locator('[data-test="repair-approval-saved"]');
-    check("real: replaying a recorded approval preserves the original ID if its history read fails",
+    check("real: a temporary approval error replays the original ID even if its history read fails",
       replayedApproval.data.approval_id === firstApproval.data.approval_id
         && JSON.stringify(replayedApproval.body) === JSON.stringify(firstApproval.body)
         && (await approvalConfirmation.innerText()).includes(firstApproval.data.approval_id));
@@ -4961,7 +4961,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await installation.locator('[data-test="repair-installation-evidence"]').fill("FIXTURE-PHYSICAL-CHECK");
     assert(await sendInstall.isDisabled(), "An installation is not presumed from an issue and matching serial");
     await installation.locator('[data-test="repair-installation-attest"]').check();
-    const recorded = await fixturePostReply(admin, "record_repair_installation", () => sendInstall.click(), { loseReply: true });
+    const recorded = await fixturePostReply(admin, "record_repair_installation", () => sendInstall.click(), { replaceReplyStatus: 503 });
     const recovery = panel.locator('[data-test="repair-installation-pending"]');
     await recovery.getByText(stockSerial, { exact: true }).waitFor();
     await admin.reload();
@@ -4973,7 +4973,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(await list.locator("li").count(), 1);
     assertOriginalIssue(await tracePart(stockSerial));
     assert.equal(outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A")).length, 0);
-    check("real: installation attestation survives a reload without moving either part again", true);
+    check("real: a temporary installation error survives reload without moving either part again", true);
 
     const preview = list.locator('[data-test="repair-replacement-preview"]');
     const openPreview = preview.locator('[data-test="repair-replacement-preview-open"]');

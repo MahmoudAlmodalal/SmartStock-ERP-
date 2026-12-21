@@ -185,7 +185,7 @@ const sendInstallation = (attempt: RepairInstallationRequest) => run(async () =>
     installationConfirmed.value = result.installation_id;
     installationDraft.value = { issue: "", serial: "", evidence: "", checked: false };
   } catch (failure) {
-    if (failure instanceof ApiError && !failure.uncertain
+    if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
       && !["authentication_required", "permission_denied"].includes(failure.code)) {
       installationSettled.value = true;
       clearPendingInstallation(attempt);
@@ -518,7 +518,7 @@ function sendApproval(attempt: RepairApprovalRequest) {
       if (!result?.approval_id) throw new ApiError("server", 502, "Missing repair approval confirmation.");
       savedApproval.value = result.approval_id;
     } catch (failure) {
-      if (failure instanceof ApiError && !failure.uncertain
+      if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
         && !["authentication_required", "permission_denied"].includes(failure.code)) pendingApproval.value = null;
       throw failure;
     }
