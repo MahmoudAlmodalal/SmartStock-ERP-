@@ -1443,6 +1443,57 @@ def verify_native_partial_preview_distinct_lot_rates_after_browser(order_id: str
     return verify_native_partial_preview_distinct_lot_rates(order_id, verify_only=True)
 
 
+def _settle_browser_profitability_valuation(company: str) -> None:
+    """Let the native CI worker settle submitted valuations before reading costs."""
+    from collections import Counter
+    from time import monotonic, sleep
+
+    _require_browser_fixture()
+    filters = {"docstatus": 1, "status": ["not in", ["Completed", "Skipped"]]}
+
+    def pending():
+        return frappe.get_all("Repost Item Valuation", filters=filters,
+                              fields=["company", "status", "voucher_type"], limit_page_length=51)
+
+    def summary(rows):
+        return dict(sorted(Counter(f"{row.status}:{row.voucher_type or 'item/warehouse'}" for row in rows).items()))
+
+    # This is a disposable fixture. The worker can only see these synthetic postings after the seed transaction commits.
+    frappe.db.commit()
+    rows = pending()
+    scoped = [row for row in rows if row.company == company]
+    if not scoped and len(rows) < 51:
+        print("PASS profitability fixture valuation is settled before the cost read", flush=True)
+        return
+    print(f"Fixture valuation before cost read: {summary(rows)}", flush=True)
+    if len(rows) >= 51 or any(row.company != company for row in rows):
+        raise ValueError("The synthetic valuation jobs are outside the bounded company scope.")
+    if any(row.status not in {"Queued", "In Progress"} for row in rows):
+        raise ValueError("A synthetic valuation needs attention before the cost read.")
+    if frappe.db.get_single_value("Stock Reposting Settings", "enable_parallel_reposting"):
+        raise ValueError("The browser fixture expects the serial stock valuation worker.")
+
+    method = "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries"
+    job = frappe.get_doc("Scheduled Job Type", {"method": method})
+    # Reuse ERPNext's own scheduled job ID, so an already queued/running job
+    # is not duplicated. Only request a run when something is still queued.
+    if any(row.status == "Queued" for row in rows):
+        job.enqueue(force=True)
+    deadline = monotonic() + 50
+    while True:
+        # Poll fresh committed worker state, never alter job status directly.
+        frappe.db.rollback()
+        rows = pending()
+        if not rows and not job.is_job_in_queue():
+            print("PASS profitability fixture valuation is settled before the cost read", flush=True)
+            return
+        if (len(rows) >= 51 or any(row.company != company or row.status not in {"Queued", "In Progress"} for row in rows)
+                or monotonic() >= deadline):
+            print(f"Fixture valuation did not settle: {summary(rows)}", flush=True)
+            raise ValueError("The synthetic valuation worker did not settle before the cost read.")
+        sleep(1)
+
+
 def configure_browser_profitability_rehearsal(mode: str) -> None:
     """Build one synthetic registered order for the disposable browser rehearsal only."""
     import json
@@ -1609,6 +1660,7 @@ def configure_browser_profitability_rehearsal(mode: str) -> None:
                        "buyer_freight": [freight_item, freight_account],
                        "carrier": [carrier, carrier_item, carrier_expense, payable], "bills": claims, "credits": linked}
             settings = {keys[0]: {COMPANY_A: True}, keys[1]: {COMPANY_A: profile}}
+            _settle_browser_profitability_valuation(company)
             with patch.dict(frappe.conf, settings):
                 snapshot = _order_profitability_rehearsal_snapshot(COMPANY_A, order)
             if tuple(Decimal(snapshot[key]) for key in ("net_revenue", "gross_profit", "net_carrier_cost",
