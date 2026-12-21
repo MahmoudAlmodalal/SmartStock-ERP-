@@ -2903,6 +2903,9 @@ class TestPartialReceipts(IntegrationTestCase):
         before = self.stock(PRODUCT_A)
         replayed = self.receive(lines, "HISTORY-1")
         self.assertEqual(replayed["receipt_stock_entry"], first["stock_entry"])
+        self.assertEqual((replayed["receipt_company_id"], replayed["receipt_reference"]),
+                         (first["receipt_company_id"], first["receipt_reference"]))
+        self.assertEqual(replayed["receipt_company_id"], COMPANY_A)
         self.assertEqual(replayed["stock_entry"], second["stock_entry"])
         self.assertEqual(replayed["lines"][0]["received_quantity"], 4)
         self.assertEqual(self.stock(PRODUCT_A), before)

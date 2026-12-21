@@ -664,7 +664,8 @@ async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boole
   savedSupplierReceipt.value = null;
   try {
     const updated = await api.receiveSupplierOrder(attempt.request);
-    if (updated?.order_id !== attempt.request.order_id ||
+    if (updated?.order_id !== attempt.request.order_id || updated.receipt_company_id !== attempt.request.company_id ||
+        updated.receipt_reference !== attempt.request.reference ||
         typeof updated.receipt_stock_entry !== "string" || !updated.receipt_stock_entry.trim()) {
       throw new ApiError("server", 502, "Could not verify the saved supplier receipt.");
     }

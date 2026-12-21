@@ -1494,6 +1494,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(replay.body, firstPart.body);
     check("real: a partial supplier receipt after a temporary server error keeps one stock entry and two units",
       firstPart.body.lines.length === 1 && firstPart.body.lines[0].quantity === 2 &&
+        firstPart.data.receipt_reference === firstPart.body.reference && replay.data.receipt_reference === firstPart.body.reference &&
+        firstPart.data.receipt_company_id === firstPart.body.company_id && replay.data.receipt_company_id === firstPart.body.company_id &&
         replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");
     await two.locator('[data-test="supplier-proposal-open"]').first().click();

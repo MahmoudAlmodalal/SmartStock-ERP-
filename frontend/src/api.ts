@@ -830,8 +830,10 @@ export const api = {
   createSupplierOrder: (body: { company_id: string; supplier_id: string; operation_reference?: string; product_id?: string; quantity?: number;
     agreed_currency?: string; lines?: { product_id: string; quantity: number; agreed_unit_rate?: string }[] }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "create_supplier_order", body).then((r) => r.data),
-  receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number }[]; reference?: string }): Promise<SupplierOrder & { receipt_stock_entry?: string }> =>
-    call<SupplierOrder & { receipt_stock_entry?: string }>("POST", "receive_supplier_order", body).then((r) => r.data),
+  receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number }[]; reference?: string }) =>
+    call<SupplierOrder & { receipt_stock_entry?: string; receipt_company_id?: string; receipt_reference?: string | null }>(
+      "POST", "receive_supplier_order", body,
+    ).then((r) => r.data),
   reverseSupplierOrder: (body: { company_id: string; order_id: string; action: "cancel" | "return";
     expected_status: "draft" | "partial" | "received"; stock_entry: string | null;
     invoice_reference: string | null; payment_entry?: string | null }): Promise<SupplierOrder> =>

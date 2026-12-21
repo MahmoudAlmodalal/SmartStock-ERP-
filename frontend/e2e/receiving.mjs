@@ -1896,6 +1896,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     () => admin.locator('[data-test="supplier-receipt-retry"]').click({ timeout: 30000 }));
   await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden" });
   assert.deepEqual(partReplay.body, firstPart.body);
+  assert.equal(firstPart.data.receipt_reference, firstPart.body.reference);
+  assert.equal(partReplay.data.receipt_reference, firstPart.body.reference);
+  assert.equal(partReplay.data.receipt_company_id, firstPart.body.company_id);
   assert.equal(partReplay.data.stock_entry, firstPart.data.stock_entry);
   check("a part receipt marks the order partial and shows received/ordered", (await two.innerText()).includes("2/5"));
   check("replaying a committed partial receipt does not receive another two units", !(await two.innerText()).includes("4/5"));

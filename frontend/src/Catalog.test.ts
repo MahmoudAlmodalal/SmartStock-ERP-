@@ -1068,7 +1068,9 @@ describe("catalog warehouse switching", () => {
       .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
       .mockResolvedValue({ orders: [received] });
     vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
-    const receive = vi.spyOn(api, "receiveSupplierOrder").mockResolvedValue(received);
+    const receive = vi.spyOn(api, "receiveSupplierOrder").mockImplementation(async body => ({
+      ...received, receipt_company_id: body.company_id, receipt_reference: body.reference,
+    }));
     root = document.createElement("div");
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
@@ -1145,8 +1147,12 @@ describe("catalog warehouse switching", () => {
     vi.spyOn(api, "supplierOrders").mockResolvedValueOnce({ orders: [draft] }).mockResolvedValue({ orders: [received] });
     vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
     const receive = vi.spyOn(api, "receiveSupplierOrder").mockRejectedValueOnce(new ApiError("unknown", 503, "temporary error"))
-      .mockResolvedValueOnce({ ...received, order_id: "different-order" })
-      .mockResolvedValueOnce(received);
+      .mockImplementationOnce(async body => ({
+        ...received, receipt_company_id: body.company_id, receipt_reference: "another-receipt",
+      }))
+      .mockImplementationOnce(async body => ({
+        ...received, receipt_company_id: body.company_id, receipt_reference: body.reference,
+      }));
     const mount = async () => {
       root = document.createElement("div");
       app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
