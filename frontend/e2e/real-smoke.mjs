@@ -4640,10 +4640,36 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await secondQuotes.goto(admin.url());
       const sameQuote = secondQuotes.locator('[data-test="quote-result"]').filter({ hasText: savedQuote.quote_id });
       await sameQuote.waitFor();
-      const [firstReply, secondReply] = await Promise.all([
-        fixturePostReply(admin, "convert_sales_quote", () => quote.locator('[data-test="quote-convert"]').click()),
-        fixturePostReply(secondQuotes, "convert_sales_quote", () => sameQuote.locator('[data-test="quote-convert"]').click()),
-      ]);
+      await admin.route(exactQuoteRead, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+      let conversionPosts = 0;
+      const recordConversion = request => { if (isFixturePost(request, "convert_sales_quote")) conversionPosts++; };
+      admin.on("request", recordConversion);
+      let firstReply, secondReply;
+      try {
+        [firstReply, secondReply] = await Promise.all([
+          fixturePostReply(admin, "convert_sales_quote", () => quote.locator('[data-test="quote-convert"]').click(), { replaceReplyStatus: 503 }),
+          fixturePostReply(secondQuotes, "convert_sales_quote", () => sameQuote.locator('[data-test="quote-convert"]').click()),
+        ]);
+        const readConverted = quote.locator('[data-test="quote-conversion-readback"]');
+        await readConverted.waitFor({ timeout: 30000 });
+        assert.equal(await quote.locator('[data-test="quote-convert"]').count(), 0);
+        const storedConversion = () => admin.evaluate(id => Object.entries(sessionStorage)
+          .filter(([key]) => key.startsWith("smartstock:pending-quote-conversion:") && key.endsWith(":" + id))
+          .map(([, value]) => value), savedQuote.quote_id);
+        assert.deepEqual(await storedConversion(), ["1"]);
+        const [recoveredConversion] = await Promise.all([
+          admin.waitForResponse(response => exactQuoteRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+          readConverted.click(),
+        ]);
+        await quote.locator('[data-test="quote-converted"]').waitFor({ timeout: 30000 });
+        const readback = (await recoveredConversion.json()).message;
+        check("real: lost quote conversion acknowledgement recovers by exact GET without another conversion",
+          recoveredConversion.request().method() === "GET" && conversionPosts === 1 &&
+          readback.quote_id === savedQuote.quote_id && readback.order_id === firstReply.data.order_id &&
+          (await storedConversion()).length === 0);
+      } finally {
+        admin.off("request", recordConversion);
+      }
       converted = firstReply.data;
       await sameQuote.locator('[data-test="quote-converted"]').waitFor();
       check("real: submitting the same quote from two tabs returns one order and the saved price",

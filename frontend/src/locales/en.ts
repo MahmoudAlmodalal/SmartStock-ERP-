@@ -1181,6 +1181,8 @@ export default {
   quoteRetryCleanup: "Retry clearing the reference",
   quoteCreate: "Create quote",
   quoteOpenOrders: "Open orders",
+  quoteConversionRecoveryStorage: "The browser could not update the recovery reference. Starting a new conversion is blocked.",
+  quoteCheckOrder: "Check for the converted order",
   quoteConvert: "Convert to order",
   quoteDownload: "Download quote PDF",
   errors: {

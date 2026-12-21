@@ -1183,6 +1183,8 @@ const ar: typeof en = {
   quoteRetryCleanup: "أعد محاولة مسح المرجع",
   quoteCreate: "إنشاء عرض سعر",
   quoteOpenOrders: "فتح الطلبات",
+  quoteConversionRecoveryStorage: "تعذّر تحديث مرجع التحقق من الطلب في المتصفح. لا يمكن بدء تحويل جديد.",
+  quoteCheckOrder: "التحقق من الطلب الناتج",
   quoteConvert: "تحويل إلى طلب",
   quoteDownload: "تنزيل عرض السعر PDF",
   errors: {

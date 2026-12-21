@@ -732,3 +732,76 @@ it.each(["wrong quote ID", "wrong company"])(
     }
   },
 );
+
+it("reads the original quote after a lost conversion reply, without issuing another conversion", async () => {
+  const original = { quote_id: "quote-fixture", customer_id: "buyer", price_list_id: null,
+    valid_until: "2027-01-16", currency: "EUR", order_id: null, total: "31.00",
+    lines: [{ product_id: "product", sku: "RAM-FIXTURE", quantity: 2, unit_price: "15.50" }] };
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2027-01-15", customers: [], price_lists: [], quotes: [original] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [], total: 0 });
+  vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
+  const convert = vi.spyOn(api, "convertSalesQuote").mockRejectedValue(new ApiError("server", 503, "lost response"));
+  const read = vi.spyOn(api, "getSalesQuote")
+    .mockRejectedValueOnce(new ApiError("server", 503, "quote read interrupted"))
+    .mockResolvedValueOnce({ ...original, order_id: "order-fixture" });
+  const root = document.createElement("div");
+  let app = createApp(Quotes, { companyId: "company", userLogin: "fixture-user" });
+  app.mount(root);
+  const flush = async () => { for (let i = 0; i < 10; ++i) await Promise.resolve(); await nextTick(); };
+  const find = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>(`[data-test="${id}"]`);
+  try {
+    await flush();
+    find<HTMLButtonElement>("quote-convert")!.click();
+    await flush();
+    expect(convert).toHaveBeenCalledExactlyOnceWith({ company_id: "company", quote_id: original.quote_id });
+    expect(read).toHaveBeenCalledExactlyOnceWith("company", original.quote_id);
+    expect(find("quote-convert")).toBeNull();
+    expect(find("quote-converted")).toBeNull();
+    const stored = Object.keys(sessionStorage).filter(key => key.startsWith("smartstock:pending-quote-conversion:"));
+    expect(stored).toEqual(['smartstock:pending-quote-conversion:["company","fixture-user"]:quote-fixture']);
+    expect(sessionStorage.getItem(stored[0])).toBe("1");
+    app.unmount();
+    app = createApp(Quotes, { companyId: "company", userLogin: "fixture-user" });
+    app.mount(root);
+    await flush();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(convert).toHaveBeenCalledTimes(1);
+    expect(find("quote-convert")).toBeNull();
+    find<HTMLButtonElement>("quote-conversion-readback")!.click();
+    await flush();
+    expect(read.mock.calls).toEqual([["company", original.quote_id], ["company", original.quote_id]]);
+    expect(convert).toHaveBeenCalledTimes(1);
+    expect(find("quote-conversion-readback")).toBeNull();
+    expect(sessionStorage.getItem(stored[0])).toBeNull();
+    expect(find("quote-converted")?.textContent).toBe(t("quoteOpenOrders"));
+  } finally {
+    app.unmount();
+  }
+});
+
+it("does not convert when this tab cannot retain the recovery reference", async () => {
+  const quote = { quote_id: "quote-fixture", customer_id: "buyer", price_list_id: null,
+    valid_until: "2027-01-16", currency: "EUR", order_id: null, total: "31.00", lines: [] };
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2027-01-15", customers: [], price_lists: [], quotes: [quote] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [], total: 0 });
+  vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
+  const convert = vi.spyOn(api, "convertSalesQuote");
+  const set = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (this === sessionStorage && key.startsWith("smartstock:pending-quote-conversion:")) {
+      throw new Error("Fixture policy blocks conversion recovery storage");
+    }
+    return set.call(this, key, value);
+  });
+  const root = document.createElement("div");
+  const app = createApp(Quotes, { companyId: "company", userLogin: "fixture-user" });
+  app.mount(root);
+  try {
+    for (let i = 0; i < 10; ++i) await Promise.resolve();
+    await nextTick();
+    root.querySelector<HTMLButtonElement>('[data-test="quote-convert"]')!.click();
+    await nextTick();
+    expect(convert).not.toHaveBeenCalled();
+    expect(root.querySelector('[data-test="quote-conversion-storage-error"]')?.textContent).toBe(t("quoteConversionRecoveryStorage"));
+  } finally { app.unmount(); }
+});

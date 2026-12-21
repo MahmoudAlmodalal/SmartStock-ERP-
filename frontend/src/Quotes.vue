@@ -464,11 +464,92 @@ function lookupQuote() {
   });
 }
 
-const convert = (quote: SalesQuote) => run(async () => {
-  const updated = await api.convertSalesQuote({ company_id: props.companyId, quote_id: quote.quote_id });
-  data.value!.quotes = data.value!.quotes.map(row => row.quote_id === updated.quote_id ? updated : row);
-  if (searchedQuote.value?.quote_id === updated.quote_id) searchedQuote.value = updated;
+const conversionChecks = ref(new Set<string>());
+const conversionStorageIssue = ref("");
+const conversionKeyPrefix = "smartstock:pending-quote-conversion:" + JSON.stringify([props.companyId, props.userLogin ?? ""]) + ":";
+
+onMounted(() => {
+  try {
+    for (let index = 0; index < sessionStorage.length; index++) {
+      const key = sessionStorage.key(index);
+      if (!key?.startsWith(conversionKeyPrefix) || sessionStorage.getItem(key) !== "1") continue;
+      const id = key.slice(conversionKeyPrefix.length);
+      if (/^[a-z0-9-]{1,64}$/i.test(id)) conversionChecks.value.add(id);
+    }
+  } catch { /* Preserve existing markers if storage cannot be read. */ }
 });
+
+function beginConversion(id: string) {
+  const key = conversionKeyPrefix + id;
+  conversionStorageIssue.value = "";
+  try {
+    // Preserve an earlier unknown outcome and persist the check before sending.
+    if (sessionStorage.getItem(key) === "1") {
+      conversionChecks.value.add(id);
+      return false;
+    }
+    sessionStorage.setItem(key, "1");
+    conversionChecks.value.add(id);
+    return true;
+  } catch {
+    conversionStorageIssue.value = id;
+    return false;
+  }
+}
+
+function finishConversionCheck(id: string) {
+  try {
+    sessionStorage.removeItem(conversionKeyPrefix + id);
+    conversionStorageIssue.value = "";
+    conversionChecks.value.delete(id);
+  } catch {
+    // A confirmed order still opens normally; an uncleared marker remains read-only.
+    conversionStorageIssue.value = id;
+  }
+}
+
+function applyConvertedQuote(updated: SalesQuote) {
+  if (data.value) data.value.quotes = data.value.quotes.map(row => row.quote_id === updated.quote_id ? updated : row);
+  if (searchedQuote.value?.quote_id === updated.quote_id) searchedQuote.value = updated;
+}
+
+async function readConvertedOrder(company: string, id: string) {
+  const result = await api.getSalesQuote(company, id);
+  if (!quoteViewActive || company !== props.companyId) return false;
+  if (result?.quote_id !== id) throw new ApiError("server", 502, "The converted quote could not be verified.");
+  finishConversionCheck(id);
+  if (!result.order_id) return false;
+  applyConvertedQuote(result);
+  return true;
+}
+
+const convert = (quote: SalesQuote) => {
+  if (busy.value || conversionChecks.value.has(quote.quote_id) || !beginConversion(quote.quote_id)) return;
+  return run(async () => {
+    const company = props.companyId;
+    try {
+      const updated = await api.convertSalesQuote({ company_id: company, quote_id: quote.quote_id });
+      if (!quoteViewActive || company !== props.companyId) return;
+      if (updated?.quote_id !== quote.quote_id || !updated.order_id) {
+        throw new ApiError("server", 502, "The conversion confirmation did not match the requested quote.");
+      }
+      applyConvertedQuote(updated);
+      finishConversionCheck(quote.quote_id);
+    } catch (failure) {
+      if (!quoteViewActive || company !== props.companyId) return;
+      if (failure instanceof ApiError && !failure.uncertain && failure.status < 500) {
+        finishConversionCheck(quote.quote_id);
+        throw failure;
+      }
+      if (!await readConvertedOrder(company, quote.quote_id)) throw failure;
+    }
+  });
+};
+
+function checkConvertedOrder(quote: SalesQuote) {
+  if (busy.value || !conversionChecks.value.has(quote.quote_id)) return;
+  return run(async () => { await readConvertedOrder(props.companyId, quote.quote_id); });
+}
 let quoteViewActive = true;
 onBeforeUnmount(() => { quoteViewActive = false; });
 const download = (quote: SalesQuote) => run(async () => {
@@ -671,7 +752,11 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
           <ul><li v-for="line in quote.lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} · {{ line.unit_price }} {{ quote.currency }}</li></ul>
           <button type="button" :class="[button, 'me-2']" :disabled="busy" data-test="quote-pdf" @click="download(quote)">{{ t("quoteDownload") }}</button>
           <a v-if="quote.order_id" :href="formatRoute({ companyId, view: 'orders', orderReference: quote.quote_id })" class="underline" data-test="quote-converted">{{ t("quoteOpenOrders") }}</a>
+          <button v-else-if="conversionChecks.has(quote.quote_id)" type="button" :class="button" :disabled="busy"
+            data-test="quote-conversion-readback" @click="checkConvertedOrder(quote)">{{ t("quoteCheckOrder") }}</button>
           <button v-else type="button" :class="button" :disabled="busy || quote.valid_until < today" data-test="quote-convert" @click="convert(quote)">{{ t("quoteConvert") }}</button>
+          <p v-if="conversionStorageIssue === quote.quote_id && !quote.order_id" role="alert"
+            data-test="quote-conversion-storage-error">{{ t("quoteConversionRecoveryStorage") }}</p>
         </li>
       </ul>
     </template>

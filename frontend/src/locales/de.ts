@@ -1183,6 +1183,8 @@ const de: typeof en = {
   quoteRetryCleanup: "Referenz erneut löschen",
   quoteCreate: "Angebot erstellen",
   quoteOpenOrders: "Aufträge öffnen",
+  quoteConversionRecoveryStorage: "Der Browser konnte die Referenz zur Auftragsprüfung nicht aktualisieren. Eine neue Umwandlung ist gesperrt.",
+  quoteCheckOrder: "Nach dem erstellten Auftrag suchen",
   quoteConvert: "In Auftrag umwandeln",
   quoteDownload: "Angebot als PDF herunterladen",
   errors: {
