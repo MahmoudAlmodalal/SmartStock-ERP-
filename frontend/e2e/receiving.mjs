@@ -2611,13 +2611,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   };
   check("the inspection form will not send partial results", await saveInspection.isDisabled());
   await fillChecks("memory");
-  const failedInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click(), { loseReply: true });
+  const failedInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click(), { replaceReplyStatus: 503 });
   const retry = inspectionPanel.locator('[data-test="assembly-inspection-retry"]');
   await retry.waitFor();
   const replayed = await fixturePostReply(admin, "record_assembly_inspection", () => retry.click(), { failNextRead: "latest_assembly_inspection" });
   await inspectionPanel.getByText("Could not load the inspection. Try again.", { exact: true }).waitFor();
-  check("recording an inspection with a lost reply keeps the same ID and confirms it independently of reading history",
-    failedInspection.data.passed === false && replayed.data.inspection_id === failedInspection.data.inspection_id
+  check("a temporary assembly inspection error recovers the original failing result despite a history read error",
+    failedInspection.data.passed === false && replayed.data.passed === false
+      && replayed.data.inspection_id === failedInspection.data.inspection_id
+      && JSON.stringify(replayed.body) === JSON.stringify(failedInspection.body)
       && (await inspectionPanel.locator('[data-test="assembly-inspection-confirmed"]').innerText()).includes(failedInspection.data.inspection_id));
   await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
   await inspectionPanel.getByText("The latest inspection failed.", { exact: true }).waitFor();

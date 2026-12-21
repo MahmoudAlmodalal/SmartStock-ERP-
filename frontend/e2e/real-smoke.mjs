@@ -3947,15 +3947,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       admin.off("request", countInspection);
     }
     await fillInspection("memory");
-    const firstInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click(), { loseReply: true });
+    const firstInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click(), { replaceReplyStatus: 503 });
     const retryInspection = inspectionPanel.locator('[data-test="assembly-inspection-retry"]');
     await retryInspection.waitFor();
     const replayedInspection = await fixturePostReply(admin, "record_assembly_inspection", () => retryInspection.click(), {
       failNextRead: "latest_assembly_inspection",
     });
     await inspectionPanel.getByText("Could not load the inspection. Try again.", { exact: true }).waitFor();
-    check("real: retrying an interrupted device inspection returns its original failing result",
-      firstInspection.data.passed === false && firstInspection.data.work_order === started.work_order
+    check("real: a temporary assembly inspection error returns the original failing result",
+      firstInspection.data.passed === false && replayedInspection.data.passed === false
+        && firstInspection.data.work_order === started.work_order
         && replayedInspection.data.inspection_id === firstInspection.data.inspection_id
         && JSON.stringify(replayedInspection.body) === JSON.stringify(firstInspection.body)
         && (await inspectionPanel.locator('[data-test="assembly-inspection-confirmed"]').innerText()).includes(firstInspection.data.inspection_id));

@@ -1,7 +1,7 @@
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AssemblyInspectionStatus from "./AssemblyInspectionStatus.vue";
-import { api, type AssemblyInspection } from "./api";
+import { api, ApiError, type AssemblyInspection } from "./api";
 
 const blank = { work_order: "FIXTURE-WORK", can_record: true, latest: null };
 const latest = (device_serial: string): AssemblyInspection => ({ ...blank, latest: {
@@ -30,6 +30,45 @@ async function fillChecklist() {
   await flush();
 }
 afterEach(() => { app?.unmount(); host?.remove(); vi.restoreAllMocks(); });
+
+it.each([["network", 0], ["unknown", 503]] as const)(
+  "keeps and exactly replays a failed inspection after %s (%s)", async (code, status) => {
+    const read = vi.spyOn(api, "latestAssemblyInspection").mockResolvedValueOnce(blank)
+      .mockRejectedValueOnce(new ApiError("server", 503, "Temporary history error"))
+      .mockResolvedValueOnce(latest("FIXTURE-DEVICE"));
+    const write = vi.spyOn(api, "recordAssemblyInspection")
+      .mockRejectedValueOnce(new ApiError(code, status, "Reply unavailable"))
+      .mockResolvedValueOnce({ inspection_id: "fixture-inspection", passed: false });
+    mount();
+    await flush();
+    el<HTMLButtonElement>("record").click();
+    await flush();
+    fill(el<HTMLInputElement>("serial"), "FIXTURE-DEVICE");
+    await fillChecklist();
+    fill(host.querySelector('[data-check="memory"] select')!, "fail");
+    await flush();
+    const submit = () => el<HTMLFormElement>("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    submit();
+    await flush();
+    expect(el<HTMLButtonElement>("retry")).not.toBeNull();
+    expect(el<HTMLFormElement>("form").querySelector("fieldset")?.disabled).toBe(true);
+    submit();
+    await flush();
+    expect(write).toHaveBeenCalledTimes(1);
+    el<HTMLButtonElement>("retry").click();
+    await flush();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1][0]).toEqual(write.mock.calls[0][0]);
+    expect(write.mock.calls[0][0]).toMatchObject({ company_id: "fixture-company", order_id: "fixture-order",
+      device_serial: "FIXTURE-DEVICE", checks: expect.arrayContaining([{ check: "memory", result: "fail",
+        evidence_reference: "FIXTURE-OBSERVATION" }]) });
+    expect(el("confirmed").textContent).toContain("fixture-inspection");
+    el<HTMLButtonElement>("refresh").click();
+    await flush();
+    expect(read.mock.calls).toEqual(Array.from({ length: 3 }, () => ["fixture-company", "fixture-order"]));
+    expect(write).toHaveBeenCalledTimes(2);
+  },
+);
 
 describe("assembly device inspection after refresh", () => {
   it("does not send observations for an obsolete label or carry them into a new checklist", async () => {

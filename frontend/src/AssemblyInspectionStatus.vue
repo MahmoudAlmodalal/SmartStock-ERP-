@@ -43,7 +43,7 @@ async function submit() {
   } catch (error) {
     const failure = error as ApiError;
     saveError.value = failure.code ?? "unknown";
-    if (failure instanceof ApiError && !failure.uncertain
+    if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
       && !["authentication_required", "permission_denied"].includes(failure.code)) pending.value = null;
   } finally {
     saving.value = false;
