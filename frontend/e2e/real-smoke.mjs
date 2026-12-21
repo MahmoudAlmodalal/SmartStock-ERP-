@@ -1306,7 +1306,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       draftSku.fill(fixtureSku),
     ]);
     await draftSku.locator("xpath=ancestor::form").getByText("Draft saved", { exact: true }).waitFor({ timeout: 30000 });
-    await admin.route(productPref, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await admin.route(productPref, route => route.fulfill({
+      status: 503, json: { error: { code: "server", message: "Temporary draft read error." } },
+    }), { times: 1 });
     let recoveryWrites = 0;
     const countRecoveryWrites = request => {
       if (productPrefWrite(request) || isFixturePost(request, "create_product")) recoveryWrites++;
@@ -1322,7 +1324,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       ]);
       await draftSku.locator("xpath=ancestor::form").getByText("Draft restored", { exact: true }).waitFor({ timeout: 30000 });
       const state = (await read.json()).message;
-      check("real: a failed product draft read retries the same workspace without posting a product or replacing the saved draft",
+      check("real: a temporary draft read error retries the same workspace without posting a product or replacing the saved draft",
         new URL(read.url()).searchParams.get("company_id") === savedDraftPreference.request().postDataJSON().company_id &&
         state.value.fields.sku === fixtureSku && (await draftSku.inputValue()) === fixtureSku && recoveryWrites === 0);
     } finally { admin.off("request", countRecoveryWrites); }

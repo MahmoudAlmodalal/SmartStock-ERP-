@@ -62,7 +62,7 @@ export function useDraft(company:string, category:string, fields:Record<string,R
     } catch (e) {
       if (!active) return;
       status.value = "syncFailed";
-      canRetryRead.value = !(e instanceof ApiError) || e.uncertain;
+      canRetryRead.value = !(e instanceof ApiError) || e.uncertain || e.status >= 500;
     } finally { reading = false; }
   }
   const retryRead = () => { if (canRetryRead.value) void readDraft(); };

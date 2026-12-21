@@ -2116,6 +2116,44 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("accepting an invitation shows the joined notice", true);
 }
 
+{
+  const admin = await open("admin");
+  await admin.click('[data-test="nav-catalog"]');
+  await admin.waitForSelector('[data-test="supplier-name"]');
+  // Workspace draft only: do not create a product or submit a business action.
+  const draftSku = admin.locator('[data-test="product-sku"]');
+  const fixtureSku = "SMOKE-READBACK-DRAFT";
+  const productPref = url => url.pathname.endsWith(".workspace_preference") && url.searchParams.get("category") === "product";
+  const productPrefWrite = request => isFixturePost(request, "save_workspace") && request.postDataJSON()?.category === "product";
+  const [savedDraftPreference] = await Promise.all([
+    admin.waitForResponse(response => response.ok() && productPrefWrite(response.request()), { timeout: 30000 }),
+    draftSku.fill(fixtureSku),
+  ]);
+  await draftSku.locator("xpath=ancestor::form").getByText("Draft saved", { exact: true }).waitFor({ timeout: 30000 });
+  await admin.route(productPref, route => route.fulfill({
+    status: 503, json: { error: { code: "server", message: "Temporary draft read error." } },
+  }), { times: 1 });
+  let recoveryWrites = 0;
+  const countRecoveryWrites = request => {
+    if (productPrefWrite(request) || isFixturePost(request, "create_product")) recoveryWrites++;
+  };
+  admin.on("request", countRecoveryWrites);
+  try {
+    await admin.reload();
+    const retryDraft = admin.locator('[data-test="productDraft-read-retry"]');
+    await retryDraft.waitFor({ timeout: 45000 });
+    const [read] = await Promise.all([
+      admin.waitForResponse(response => response.ok() && response.request().method() === "GET" && productPref(new URL(response.url())), { timeout: 30000 }),
+      retryDraft.click(),
+    ]);
+    await draftSku.locator("xpath=ancestor::form").getByText("Draft restored", { exact: true }).waitFor({ timeout: 30000 });
+    const state = (await read.json()).message;
+    check("a temporary product draft read restores only the saved draft with no writes",
+      new URL(read.url()).searchParams.get("company_id") === savedDraftPreference.request().postDataJSON().company_id &&
+      state.value.fields.sku === fixtureSku && (await draftSku.inputValue()) === fixtureSku && recoveryWrites === 0);
+  } finally { admin.off("request", countRecoveryWrites); }
+}
+
 // Orders: import, preview, duplicates, review, reserve, shortage, cancel (mock API).
 {
   const admin = await open("admin");
