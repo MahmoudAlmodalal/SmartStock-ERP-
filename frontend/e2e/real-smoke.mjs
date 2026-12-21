@@ -3052,6 +3052,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(await stagingQuantity(), stagedBefore + 1);
       check("real: a lost partial pick reply reads one staged and one remaining without another write", true);
 
+      await admin.reload();
+      await cancellationOrder.locator('[data-status="picking"]').waitFor({ timeout: 60000 });
+      assert.equal(await cancellationOrder.locator('[data-test="pick-result-unconfirmed"]').count(), 0);
+      const reviewRemaining = cancellationOrder.locator('[data-test="order-pick"]');
+      const [reviewReply] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && response.request().method() === "GET" && pickRead(url) &&
+            url.searchParams.get("company_id") === committedPick.body.company_id &&
+            url.searchParams.get("order_id") === committedPick.body.order_id;
+        }, { timeout: 30000 }),
+        reviewRemaining.click(),
+      ]);
+      const reloadedPick = (await reviewReply.json()).message;
+      assert.equal(reloadedPick.company_id, committedPick.body.company_id);
+      assert.equal(reloadedPick.order_id, committedPick.body.order_id);
+      assert.deepEqual(reloadedPick.lines, readback.lines);
+      assert.deepEqual(reloadedPick.picked, readback.picked);
+      await cancellationOrder.locator('[data-test="picked-line"]').waitFor();
+      assert.equal(await recoveryQuantities.inputValue(), "1");
+      assert.equal(recoveryPosts.length, 1);
+      assert.equal(await stagingQuantity(), stagedBefore + 1);
+      check("real: after a reload reviewing a partial pick reads the same quantities without another write", true);
+
       const remainingPick = await fixturePostReply(admin, "confirm_pick", () => recoveryConfirm.click());
       assert.equal(remainingPick.data.status, "picked");
       assert.equal(remainingPick.body.picked.length, 1);
