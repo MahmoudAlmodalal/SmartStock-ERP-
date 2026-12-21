@@ -6814,10 +6814,29 @@ if (results.every(([, ok]) => ok)) {
       profitabilityDisabled.status === 404 && profitabilityDisabled.code === "order_cost_rehearsal_unavailable" &&
       !profitabilityDisabled.hasProjection && /no-store/i.test(profitabilityDisabled.cache) &&
       await finance.locator('[data-test="finance-profitability"]').count() === 0);
-    const configureProfitability = mode => execFileSync("../runtime/compose", [
-      "exec", "-T", "backend", "bench", "--site", SITE, "execute", "smartstock.fixtures.configure_browser_profitability_rehearsal",
-      "--args", JSON.stringify([mode]),
-    ], { encoding: "utf8", timeout: 90000 });
+    const configureProfitability = mode => {
+      try {
+        return execFileSync("../runtime/compose", [
+          "exec", "-T", "backend", "bench", "--site", SITE, "execute", "smartstock.fixtures.configure_browser_profitability_rehearsal",
+          "--args", JSON.stringify([mode]),
+        ], { encoding: "utf8", timeout: 90000 });
+      } catch (error) {
+        // The CI evidence must retain the cause, not raw Bench output or values from site configuration.
+        const frames = [];
+        const types = [];
+        for (const line of (String(error.stderr ?? "") + "\n" + String(error.stdout ?? "")).split(/\r?\n/)) {
+          const frame = line.match(/^\s*File "(?:[^"]*\/)?(smartstock|frappe|erpnext)\/([\w/.-]+\.py)", line (\d+), in ([\w<>]+)\s*$/);
+          if (frame) frames.push(frame.slice(1).join(":"));
+          const type = line.match(/^([A-Za-z_][\w.]*(?:Error|Exception|DoesNotExist))(?::|$)/);
+          if (type) types.push(type[1]);
+        }
+        console.log("FAIL synthetic profitability Bench operation", JSON.stringify({
+          mode, status: error.status ?? null, signal: error.signal ?? null,
+          exceptionTypes: [...new Set(types)].slice(-6), frames: frames.slice(-14),
+        }));
+        throw error;
+      }
+    };
     const restartProfitabilityWorkers = async () => {
       execFileSync("../runtime/compose", ["restart", "backend"], { encoding: "utf8", timeout: 60000 });
       const expiry = Date.now() + 45000;
