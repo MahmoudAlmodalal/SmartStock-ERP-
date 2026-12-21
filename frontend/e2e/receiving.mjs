@@ -4660,7 +4660,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const pending = repairsPanel.locator('[data-test="repair-approval-pending"]');
     const writes = [];
     const watchApproval = request => {
-      for (const method of ["record_repair_approval", "issue_repair_part", "record_repair_installation", "issue_repair_invoice"]) {
+      for (const method of ["record_repair_approval", "issue_repair_part", "record_repair_installation", "record_repair_component_check", "issue_repair_invoice"]) {
         if (isFixturePost(request, method)) writes.push({ method, body: request.postDataJSON() });
       }
     };
@@ -4827,11 +4827,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       const saveSlots = physical.locator('[data-test="repair-component-save"]');
       assert(await saveSlots.isDisabled());
       await physical.locator('[data-test="repair-component-attest"]').check();
-      const savedSlots = await fixturePostReply(admin, "record_repair_component_check", () => saveSlots.click(), { loseReply: true });
+      const savedSlots = await fixturePostReply(admin, "record_repair_component_check", () => saveSlots.click(), { replaceReplyStatus: 503 });
       assert.deepEqual(savedSlots.body.components, [{ slot: "MEMORY-2", product_id: ramId, part_serial: "FIXTURE-REPAIR-SCAN" }]);
       await physical.locator('[data-test="repair-component-check-pending"]').waitFor();
       await admin.reload();
       await physical.locator('[data-test="repair-component-check-pending"]').waitFor();
+      assert.equal(writes.filter(row => row.method === "record_repair_component_check").length, 1);
       const slotRetry = physical.locator('[data-test="repair-component-check-retry"]');
       await admin.route(url => url.pathname.endsWith(".record_repair_component_check"), async route => {
         const response = await route.fetch();
@@ -4849,8 +4850,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       const replaySlots = await fixturePostReply(admin, "record_repair_component_check", () => slotRetry.click());
       assert.deepEqual(replaySlots, savedSlots);
       await physical.locator('[data-test="repair-component-check-confirmed"]').getByText(savedSlots.data.component_check_id, { exact: true }).waitFor();
-      check("a technician records only the scanned slot on a verified device and can recover the same check after reload",
-        writes.filter(row => row.method === "issue_repair_part").length === 2);
+      check("a temporary repair component check error recovers only the scanned slot after reload",
+        writes.filter(row => row.method === "issue_repair_part").length === 2
+        && writes.filter(row => row.method === "record_repair_component_check").length === 3);
     } finally { admin.off("request", watchApproval); }
   } finally {
     await admin.unroute(repairDetailRoute);

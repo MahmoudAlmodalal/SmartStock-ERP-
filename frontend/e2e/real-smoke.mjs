@@ -4989,17 +4989,26 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await physical.locator('[data-test="repair-component-verify"]').click();
     await physical.locator('[data-test="repair-component-host-rejected"]').waitFor();
     await fillPhysicalCheck(stockSerial, "FIXTURE-SLOTS-CHECKED");
-    const savedSlots = await fixturePostReply(admin, "record_repair_component_check", () => saveSlots.click(), { loseReply: true });
-    const waitingSlots = physical.locator('[data-test="repair-component-check-pending"]');
-    await waitingSlots.getByText(serial, { exact: true }).waitFor();
-    await admin.reload();
-    await waitingSlots.getByText(serial, { exact: true }).waitFor();
-    const replaySlots = await fixturePostReply(admin, "record_repair_component_check",
-      () => waitingSlots.locator('[data-test="repair-component-check-retry"]').click());
-    assert.deepEqual(savedSlots, replaySlots);
-    await physical.locator('[data-test="repair-component-check-confirmed"]')
-      .getByText(savedSlots.data.component_check_id, { exact: true }).waitFor();
-    check("real: a physical snapshot requires the native host and recovers one original check after reload", true);
+    let componentWrites = 0;
+    let savedSlots;
+    const countComponentWrites = request => { if (isFixturePost(request, "record_repair_component_check")) componentWrites++; };
+    admin.on("request", countComponentWrites);
+    try {
+      savedSlots = await fixturePostReply(admin, "record_repair_component_check",
+        () => saveSlots.click(), { replaceReplyStatus: 503 });
+      const waitingSlots = physical.locator('[data-test="repair-component-check-pending"]');
+      await waitingSlots.getByText(serial, { exact: true }).waitFor();
+      await admin.reload();
+      await waitingSlots.getByText(serial, { exact: true }).waitFor();
+      assert.equal(componentWrites, 1);
+      const replaySlots = await fixturePostReply(admin, "record_repair_component_check",
+        () => waitingSlots.locator('[data-test="repair-component-check-retry"]').click());
+      assert.deepEqual(savedSlots, replaySlots);
+      await physical.locator('[data-test="repair-component-check-confirmed"]')
+        .getByText(savedSlots.data.component_check_id, { exact: true }).waitFor();
+      check("real: a temporary repair component check error recovers the same observation after reload",
+        componentWrites === 2);
+    } finally { admin.off("request", countComponentWrites); }
 
     // Recovering a pending check restores its confirmation, not the selected repair.
     const targetRow = panel.locator('[data-test="repair-row"]').filter({
