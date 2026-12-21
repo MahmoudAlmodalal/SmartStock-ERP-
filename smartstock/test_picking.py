@@ -384,6 +384,64 @@ class TestPicking(IntegrationTestCase):
             self.assertIn("10115 Berlin", letter)
             self.assertNotIn("A-01", letter)
 
+    def test_ss08_current_shortage_and_partial_handoff_boundaries(self):
+        """Characterize the current policy, not the future 5/4/3/2 acceptance."""
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(4)
+            run("SS08-SHORT\ti1\t2026-12-01\tRAM-001\t5")
+            ids = lambda: {row["external_order_id"]: row["order_id"] for row in list_orders(COMPANY_A)["orders"]}
+            scope = {"company_id": COMPANY_A, "order_id": ids()["SS08-SHORT"]}
+            counts = lambda: tuple(frappe.db.count(dt) for dt in
+                                   ("Sales Order", "Stock Reservation Entry", "Stock Entry", "Delivery Note"))
+            before = counts()
+            short = confirm_order(scope)
+            self.assertEqual((short["status"], short["shortages"][0]["missing"]), ("shortage", 1))
+            self.assertEqual(counts(), before)
+            self.assertEqual(balance(), ("4", "0", "4"))
+            self.assertEqual(staging_bin(), (0, 0))
+
+            run("SS08-CONTROL\ti1\t2026-12-01\tRAM-001\t4")
+            control = {"company_id": COMPANY_A, "order_id": ids()["SS08-CONTROL"]}
+            self.assertEqual(confirm_order(control)["status"], "confirmed")
+            self.assertEqual(balance(), ("4", "4", "0"))
+            (reservation,) = get_pick_list(COMPANY_A, control["order_id"])["lines"]
+            pick = {key: reservation[key] for key in ("reservation_id", "location_id", "sku")}
+            self.assertEqual(confirm_pick({**control, "picked": [{**pick, "quantity": 3}]})["status"], "picking")
+            self.assertEqual(balance(), ("1", "1", "0"))
+            self.assertEqual(staging_bin(), (3, 3))
+
+            item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+            handoff = {**control, "operation_reference": "badb9425-9ad9-42b3-8424-f305c3702473",
+                       "lines": [{"item_code": item, "quantity": 2}]}
+            before = counts()
+            self.assertEqual(code(self, lambda: dispatch_order(handoff)), "order_state")
+            self.assertEqual(counts(), before)
+            unchanged = get_pick_list(COMPANY_A, control["order_id"])
+            self.assertEqual([line["quantity"] for line in unchanged["lines"]], [1])
+            self.assertEqual([line["quantity"] for line in unchanged["picked"]], [3])
+            self.assertEqual(balance(), ("1", "1", "0"))
+            self.assertEqual(staging_bin(), (3, 3))
+
+            # The current path only allows the two-unit handoff once all four
+            # have been staged. It cannot cancel just the remaining two.
+            self.assertEqual(confirm_pick(control)["status"], "picked")
+            self.assertEqual(staging_bin(), (4, 4))
+            before_notes = frappe.db.count("Delivery Note")
+            posted = dispatch_order(handoff)
+            self.assertEqual(posted["status"], "partially_dispatched")
+            self.assertEqual(frappe.db.count("Delivery Note"), before_notes + 1)
+            note = frappe.get_doc("Delivery Note", posted["delivery_note"])
+            self.assertEqual(note.docstatus, 1)
+            self.assertEqual([(line.item_code, int(line.stock_qty)) for line in note.items], [(item, 2)])
+            self.assertEqual(staging_bin(), (2, 2))
+            before = counts()
+            self.assertEqual(dispatch_order(handoff)["delivery_note"], note.name)
+            self.assertEqual(code(self, lambda: cancel_order(control)), "order_state")
+            self.assertEqual(counts(), before)
+            self.assertEqual(staging_bin(), (2, 2))
+            self.assertEqual(frappe.db.get_value("Delivery Note", note.name, "docstatus"), 1)
+
     def test_a_short_pick_keeps_the_missing_piece_reserved_and_blocks_dispatch(self):
         with signed_in_as(ADMINISTRATOR):
             (order,) = reserved_orders("S-1\ti1\t2026-12-01\tRAM-001\t3")
