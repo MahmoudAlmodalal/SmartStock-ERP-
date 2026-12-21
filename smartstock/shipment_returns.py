@@ -8,7 +8,7 @@ from smartstock import return_identities
 from smartstock.access import AccessError
 from smartstock.orders import PRODUCT, _invalid
 from smartstock.receipt_rules import serial_numbers
-from smartstock.return_quantities import ReturnQuantityConflict, remaining_by_item
+from smartstock.return_quantities import ReturnQuantityConflict, remaining_by_item, require_identity_totals
 
 SHIPMENT_RETURN = "SmartStock Shipment Return"
 
@@ -37,11 +37,20 @@ def _remaining_installment(order):
     return original, {item: int(qty) for item, qty in counts.items()}
 
 
+def _returnable_tracking(original, remaining_counts):
+    stock = return_identities.stock_by_detail(original)
+    tracked = return_identities.grouped(original, stock)
+    try:
+        require_identity_totals(remaining_counts, tracked)
+    except ReturnQuantityConflict:
+        raise AccessError("return_quantity_conflict", 409, "The available serials or lots do not match this delivery.") from None
+    return stock, tracked
+
+
 def available(order):
     original, counts = _remaining_installment(order)
     labels = {row.item: row.sku for row in frappe.get_all(PRODUCT, {"company": order.company}, ["item", "sku"])}
-    stock = return_identities.stock_by_detail(original)
-    tracked = return_identities.grouped(original, stock)
+    _, tracked = _returnable_tracking(original, counts)
     return [{"item_code": item, "sku": labels.get(item, item), "quantity": qty, **return_identities.public(item, tracked.get(item))}
             for item, qty in sorted(counts.items())]
 
@@ -53,8 +62,8 @@ def plan(order, requests):
     }
     if not wanted or any(qty > available.get(item, 0) for item, qty in wanted.items()):
         raise _invalid("lines", "A return quantity exceeds the amount still available.")
-    stock = return_identities.stock_by_detail(original)
-    tracked, mapped = return_identities.allocate(original, stock, wanted, requests or {})
+    stock, choices = _returnable_tracking(original, available)
+    tracked, mapped = return_identities.allocate(original, stock, choices, wanted, requests or {})
     return wanted, tracked, mapped
 
 

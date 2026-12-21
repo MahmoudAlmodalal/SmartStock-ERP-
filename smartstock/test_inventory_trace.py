@@ -1,3 +1,4 @@
+from unittest.mock import patch
 from dataclasses import replace
 from decimal import Decimal
 from uuid import uuid4
@@ -433,6 +434,14 @@ class TestInventoryTrace(IntegrationTestCase):
 
             choices = {line["sku"]: line for line in returnable_items(**shipment)["lines"]}
             serial_item, lot_item = (choices[sku]["item_code"] for sku in ("TRACE-SERIAL", "TRACE-LOT"))
+            before_conflict = frappe.db.count("Stock Ledger Entry")
+            reflected = {serial_item: {"kind": "serial", "serial_numbers": {"RETURN-A"}}}
+            with patch("smartstock.shipment_returns.return_identities.grouped", return_value=reflected):
+                self.assertEqual(code(self, lambda: returnable_items(**shipment)), "return_quantity_conflict")
+                self.assertEqual(code(self, lambda: return_shipment({**shipment, "operation_reference": "missing-trace", "lines": [
+                    {"item_code": serial_item, "quantity": 1, "serial_numbers": ["RETURN-A"]},
+                ]})), "return_quantity_conflict")
+            self.assertEqual(frappe.db.count("Stock Ledger Entry"), before_conflict)
             lot_b = next(lot["batch_id"] for lot in choices["TRACE-LOT"]["batches"] if lot["batch_number"] == "LOT-B")
             base = {**shipment, "operation_reference": "partial-tracked-1"}
             self.assertEqual(code(self, lambda: return_shipment({**base, "lines": [{"item_code": serial_item, "quantity": 1}]})),

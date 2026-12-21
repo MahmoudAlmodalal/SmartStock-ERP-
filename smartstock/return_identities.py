@@ -43,8 +43,7 @@ def public(item, choice):
     ]}
 
 
-def allocate(original, stock, wanted, requests):
-    choices = grouped(original, stock)
+def allocate(original, stock, choices, wanted, requests):
     if any(key not in choices for key, request in requests.items() if isinstance(request, dict)):
         raise _invalid("lines", "This item does not use serial numbers or batches.")
     mapped = {}
