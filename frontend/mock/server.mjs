@@ -1451,7 +1451,7 @@ createServer(async (req, res) => {
     case "backlog_history":
       if(company(companyId)!==true) return;
       if(!["Owner","Administrator"].includes(u.role)) return fail(res,403,"permission_denied","Denied");
-      return send(res,200,{message:{days:[]}});
+      return send(res,200,{message:{company_id:companyId,days:[]}});
     case "workspace_preference":
     case "save_workspace": {
       if(company(companyId)!==true) return;

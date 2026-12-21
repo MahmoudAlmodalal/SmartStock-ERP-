@@ -3651,7 +3651,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.route(reportBacklog, route => {
     backlogReads++;
     if (backlogReads === 1) return route.fulfill({ status: 503, json: {} });
-    return route.fulfill({ json: { message: { days: [
+    const company_id = new URL(route.request().url()).searchParams.get("company_id");
+    return route.fulfill({ json: { message: { company_id, days: [
       { day: "2026-12-14", orders: 12, purchases: 4, captured: "2026-12-14 10:15:00" },
     ] } } });
   }, { times: 2 });

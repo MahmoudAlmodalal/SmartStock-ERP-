@@ -651,8 +651,15 @@ export const api = {
     call<Preference>("GET","workspace_preference",{company_id,category}).then(r=>r.data),
   savePreference: (company_id:string,category:string,revision:number,value:Record<string,unknown>) =>
     call<Preference>("POST","save_workspace",{company_id,category,revision,value}).then(r=>r.data),
-  backlog: (company_id:string) =>
-    call<{days:{day:string;orders:number;purchases:number;captured:string}[]}>("GET","backlog_history",{company_id}).then(r=>r.data.days),
+  backlog: (company_id: string) =>
+    call<{ company_id: string; days: { day: string; orders: number; purchases: number; captured: string }[] }>(
+      "GET", "backlog_history", { company_id }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || !Array.isArray(data.days)) {
+        throw new ApiError("server", 502, "Backlog history did not match the requested company.");
+      }
+      return data.days;
+    }),
   repairs: (company_id: string, page = 1, serial_number = "", search?:string) =>
     call<{ repairs: Repair[]; page: number; has_more: boolean; diagnosis_only: boolean }>("GET", "list_repairs", { company_id, page, serial_number, search }).then((r) => r.data),
   repairDetail: (company_id: string, repair_id: string) =>

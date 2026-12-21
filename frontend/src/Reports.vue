@@ -62,15 +62,22 @@ async function run(action: () => Promise<void>) {
 }
 const history = ref<Awaited<ReturnType<typeof api.backlog>>>();
 const historyError = ref(false);
+const historyAccessError = ref<ApiErrorCode>();
 const historyBusy = ref(false);
 async function loadHistory() {
-  if (historyBusy.value) return;
+  if (historyBusy.value || historyAccessError.value) return;
   historyBusy.value = true;
   historyError.value = false;
   try {
     history.value = await api.backlog(props.companyId);
-  } catch {
-    historyError.value = true;
+  } catch (failure) {
+    const denied = deniedReport(failure);
+    if (denied) {
+      history.value = undefined;
+      historyAccessError.value = denied;
+    } else {
+      historyError.value = true;
+    }
   } finally {
     historyBusy.value = false;
   }
@@ -176,7 +183,8 @@ onMounted(() => {
     </div>
     <details class="panel" data-test="reports-backlog-history" :aria-busy="historyBusy">
       <summary class="cursor-pointer">{{ t("backlog") }}</summary>
-      <div v-if="historyError" class="space-y-2">
+      <p v-if="historyAccessError" role="alert" data-test="reports-backlog-access-error">{{ t("errors." + historyAccessError) }}</p>
+      <div v-else-if="historyError" class="space-y-2">
         <p role="alert">{{ t("loadFailed") }}</p>
         <button type="button" :class="button" :disabled="historyBusy" data-test="reports-backlog-retry"
           @click="loadHistory">{{ t("reportRetryBacklog") }}</button>

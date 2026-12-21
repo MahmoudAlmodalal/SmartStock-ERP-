@@ -295,6 +295,25 @@ describe("stock ageing report download", () => {
     expect(summaryRead.mock.calls).toEqual([["company-a"], ["company-a"]]);
   });
 
+  it.each([
+    ["permission_denied", 403], ["authentication_required", 401], ["company_inactive", 409],
+  ] as const)("shows a backlog access refusal without advertising another retry (%s)", async (code, status) => {
+    const read = vi.spyOn(api, "backlog")
+      .mockRejectedValueOnce(new ApiError("server", 503, "Backlog temporarily unavailable"))
+      .mockRejectedValueOnce(new ApiError(code, status, "Backlog access refused"));
+    await mount();
+    const panel = root.querySelector('[data-test="reports-backlog-history"]')!;
+    const retry = () => panel.querySelector<HTMLButtonElement>('[data-test="reports-backlog-retry"]');
+    retry()!.click();
+    await flush();
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe(t("errors." + code));
+    expect(retry()).toBeNull();
+    expect(panel.querySelector("table")).toBeNull();
+    expect(read.mock.calls).toEqual([["company-a"], ["company-a"]]);
+    expect(root.querySelector('[data-test="reports-summary-period"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="reports-audit"]')).not.toBeNull();
+  });
+
   it("keeps the displayed audit page on failure and retries the requested page without touching other reports", async () => {
     const summaryRead = vi.mocked(api.operationsSummary);
     const backlogRead = vi.spyOn(api, "backlog").mockResolvedValue([]);

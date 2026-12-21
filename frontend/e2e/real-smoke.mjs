@@ -3623,13 +3623,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     } finally {
       admin.off("request", recordReportRead);
     }
-    // Interrupt the summary and backlog reads independently. Native audit rows still load.
+    // Interrupt the summary and return a mismatched backlog independently. Native audit rows still load.
     await admin.click('[data-test="nav-stock"]');
     await reports.waitFor({ state: "detached" });
     await admin.route(url => url.pathname.endsWith(".operations_summary"),
       route => route.fulfill({ status: 503, json: {} }), { times: 1 });
     await admin.route(url => url.pathname.endsWith(".backlog_history"),
-      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+      route => route.fulfill({ json: { message: { company_id: "wrong-company-fixture", days: [
+        { day: "1900-01-01", orders: 987654321, purchases: 987654321, captured: "1900-01-01T10:00:00Z" },
+      ] } } }), { times: 1 });
     await admin.click('[data-test="nav-reports"]');
     const retrySummary = reports.getByRole("button", { name: "Reload operations summary", exact: true });
     await retrySummary.waitFor({ timeout: 30000 });
@@ -3659,6 +3661,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await backlog.locator("summary").click();
     const retryBacklog = backlog.getByRole("button", { name: "Reload daily backlog", exact: true });
     await retryBacklog.waitFor({ timeout: 30000 });
+    const withheldWrongBacklog = (await backlog.locator("td[title]").count()) === 0;
     retryRequests.length = 0;
     admin.on("request", recordReportRead);
     try {
@@ -3667,12 +3670,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
           { timeout: 30000 }),
         retryBacklog.click(),
       ]);
-      const { days } = (await reloaded.json()).message;
+      const { company_id, days } = (await reloaded.json()).message;
       await retryBacklog.waitFor({ state: "detached" });
       const ready = days.length ? backlog.locator("td[title]").first() : backlog.getByText("No snapshot available", { exact: true });
       await ready.waitFor({ timeout: 30000 });
       const dateCells = await backlog.locator("td[title]").allTextContents();
-      check("real: backlog recovery reflects the ERPNext snapshots without reloading summary or audit",
+      check("real: backlog rejects snapshots from another company and retries the exact ERPNext read",
+        withheldWrongBacklog && company_id === new URL(reloaded.url()).searchParams.get("company_id") &&
         retryRequests.length === 1 && retryRequests[0].url() === reloaded.url() &&
         reloaded.request().method() === "GET" && JSON.stringify(dateCells) === JSON.stringify(days.map(row => row.day)) &&
         (await workFigure.isVisible()) && (await auditRows.count()) >= 1);

@@ -332,6 +332,24 @@ describe("live verification reads", () => {
     }
   });
 
+  it("withholds backlog totals for another company and accepts an exact fresh read", async () => {
+    const days = [{ day: "2026-12-15", orders: 2, purchases: 1, captured: "2026-12-15 10:00:00" }];
+    const response = (company_id: string) => ({ ok: true, status: 200, json: async () => ({ message: { company_id, days } }) });
+    const fetchRead = vi.fn().mockResolvedValueOnce(response("another-company")).mockResolvedValueOnce(response("company"));
+    vi.stubGlobal("fetch", fetchRead);
+    try {
+      await expect(api.backlog("company")).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(api.backlog("company")).resolves.toEqual(days);
+      expect(fetchRead).toHaveBeenCalledTimes(2);
+      for (const [url, options] of fetchRead.mock.calls) {
+        expect(url).toBe("/api/method/smartstock.api.v1.backlog_history?company_id=company");
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("requests one opted-in partial bill review without caching or a write", async () => {
     const get = vi.fn().mockResolvedValue({
       ok: true, status: 200, json: async () => ({ message: { order_id: "order", currency: "EUR", invoices: [], receipt_lines: [] } }),
