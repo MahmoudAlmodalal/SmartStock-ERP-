@@ -601,7 +601,8 @@ const sendActivity = (attempt: ActivityAttempt) => run(async () => {
       part.value = { location_id: "", quantity: "1" };
     }
   } catch (failure) {
-    if (failure instanceof ApiError && !failure.uncertain
+    // A structured gateway error may hide an activity already recorded for this repair.
+    if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
       && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
       if (isLabor(attempt)) labor.value = { minutes: String(attempt.request.minutes), hourly_cost: attempt.request.hourly_cost };
       activitySettled.value = true;

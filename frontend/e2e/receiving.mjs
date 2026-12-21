@@ -4172,7 +4172,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     assert(await repair.getByRole("button", { name: "Use part", exact: true }).isDisabled());
     await issueQuantity.fill("١");
     const posted = await fixturePostReply(admin, "issue_repair_part",
-      () => repair.getByRole("button", { name: "Use part", exact: true }).click(), { loseReply: true });
+      () => repair.getByRole("button", { name: "Use part", exact: true }).click(), { replaceReplyStatus: 503 });
     check("an Arabic keypad quantity issues one searched part on the selected repair and shelf",
       posted.body.product_id === part && posted.body.location_id === selectedShelf && posted.body.quantity === 1
         && !!posted.data.stock_entry);
@@ -4180,7 +4180,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await pending.waitFor();
     await admin.reload();
     await pending.waitFor();
-    check("a lost repair part reply retains its pending SKU and quantity after reload",
+    check("a temporary repair part error retains its pending SKU and quantity after reload",
       (await pending.innerText()).includes("RAM-001 × 1"));
     let issuePosts = 0;
     const observeParts = request => {

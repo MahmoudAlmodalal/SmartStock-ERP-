@@ -4891,7 +4891,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const issueTracked = detail.getByRole("button", { name: "Use part", exact: true });
     assert(await issueTracked.isDisabled(), "Approval alone is not enough to issue an unidentified serialized part");
     await detail.locator('[data-test="repair-part-serial"]').fill(stockSerial);
-    const lostScan = await fixturePostReply(admin, "issue_repair_part", () => issueTracked.click(), { loseReply: true });
+    const lostScan = await fixturePostReply(admin, "issue_repair_part", () => issueTracked.click(), { replaceReplyStatus: 503 });
     assert.equal(lostScan.body.part_serial, stockSerial);
     assert.equal(lostScan.body.product_id, trackedProduct);
     assert.equal(lostScan.body.location_id, trackedShelf);
@@ -4909,7 +4909,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     });
     await trackedHistory.getByText(stockSerial, { exact: true }).waitFor();
     await trackedHistory.getByText("Issued from stock. Installation not confirmed.", { exact: true }).waitFor();
-    check("real: repair scan survives a lost response and reload with the same native stock entry", true);
+    check("real: repair scan survives a temporary server error and reload with the same native stock entry", true);
 
     const tracePart = identifier => admin.evaluate(async criteria => {
       const query = new URLSearchParams(criteria);
@@ -5140,7 +5140,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert(await saveLabor.isDisabled());
     }
     await laborRate.fill("٦٢٫٥٠");
-    const sentLabor = await fixturePostReply(admin, "record_repair_labor", () => saveLabor.click(), { loseReply: true });
+    const sentLabor = await fixturePostReply(admin, "record_repair_labor", () => saveLabor.click(), { replaceReplyStatus: 503 });
     const laborPending = panel.locator('[data-test="repair-labor-pending"]');
     await laborPending.waitFor();
     const replayedLabor = await fixturePostReply(admin, "record_repair_labor",
@@ -5150,7 +5150,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await recordedLabor.waitFor();
     await detail.getByText(/Labor cost 31\.25 EUR/).waitFor();
     const afterLabor = await readShelf();
-    check("real: Arabic keypad labor minutes record one exact activity without an extra charge or stock movement",
+    check("real: a temporary labor error recovers one exact Arabic-keypad activity without an extra charge or stock movement",
       sentLabor.body.minutes === 30 && sentLabor.body.hourly_cost === "62.50"
         && replayedLabor.data.activity_id === sentLabor.data.activity_id
         && await recordedLabor.count() === 1 && beforeLabor.quantity === afterLabor.quantity);
