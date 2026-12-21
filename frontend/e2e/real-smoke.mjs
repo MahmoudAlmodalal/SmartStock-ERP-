@@ -1478,7 +1478,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     let firstPart;
     setRateSafe(fixtureProduct, 13);
     try {
-      firstPart = await receivePart({ loseReply: true });
+      firstPart = await receivePart({ replaceReplyStatus: 503 });
     } finally {
       setRateSafe(fixtureProduct, 10);
     }
@@ -1492,7 +1492,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       () => admin.locator('[data-test="supplier-receipt-retry"]').click({ timeout: 30000 }));
     await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden", timeout: 30000 });
     assert.deepEqual(replay.body, firstPart.body);
-    check("real: an Arabic keypad partial supplier receipt posts two units once",
+    check("real: a partial supplier receipt after a temporary server error keeps one stock entry and two units",
       firstPart.body.lines.length === 1 && firstPart.body.lines[0].quantity === 2 &&
         replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");

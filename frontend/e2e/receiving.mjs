@@ -15,12 +15,13 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME ?? "/
 const results = [];
 const check = (name, ok) => { results.push([name, ok]); console.log(ok ? "PASS" : "FAIL", name); };
 
-async function open(user, locale = "en", reset = true) {
+async function open(user, locale = "en", reset = true, beforeNavigation) {
   if (reset) await scenario({ reset: true });
   await scenario({ user });
   const context = await browser.newContext({ viewport: { width: 900, height: 1100 }, locale });
   const page = await context.newPage();
   page.on("pageerror",e=>console.error(e.message));
+  if (beforeNavigation) await beforeNavigation(page);
   await page.goto(BASE);
   await page.waitForSelector('[data-test="dashboard"]');
   if (["single", "both"].includes(user)) await page.click('[data-test="nav-receiving"]');
@@ -1872,12 +1873,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await two.locator('[data-test="part-qty"]').last().getAttribute("aria-invalid") === "true");
   await two.locator('[data-test="part-qty"]').last().fill("");
   const firstPart = await fixturePostReply(admin, "receive_supplier_order",
-    () => two.locator('[data-test="order-receive-part"]').click({ timeout: 30000 }), { loseReply: true });
+    () => two.locator('[data-test="order-receive-part"]').click({ timeout: 30000 }), { replaceReplyStatus: 503 });
   await admin.locator('[data-test="supplier-receipt-pending"]').waitFor();
   await admin.reload();
   await admin.locator('[data-test="supplier-receipt-pending"]').waitFor();
   await two.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
-  check("an unresolved partial receipt survives reload and blocks a fresh receipt for its order", await two.locator('[data-test="order-receive"]').isDisabled());
+  check("a partial supplier receipt after a temporary server error keeps its reference and blocks a new receipt", await two.locator('[data-test="order-receive"]').isDisabled());
   const partReplay = await fixturePostReply(admin, "receive_supplier_order",
     () => admin.locator('[data-test="supplier-receipt-retry"]').click({ timeout: 30000 }));
   await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden" });
@@ -6428,28 +6429,35 @@ for (const interruptedBy of ["pagehide", "camera-ended"]) {
 }
 // Older movements remain available after the ten most recent rows.
 {
-  const page = await open("single");
   const prefix = "a0000000-0000-4000-";
   const company = prefix + "8000-000000000001";
-  for (let quantity = 1; quantity <= 12; quantity++) {
-    const response = await fetch(`${mockBase}/api/method/smartstock.api.v1.post_receipt`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        company_id: company, warehouse_id: prefix + "8001-000000000001",
-        location_id: prefix + "8003-000000000001", product_id: prefix + "8002-000000000001",
-        operation_ref: `00000000-0000-4000-8000-${String(quantity).padStart(12, "0")}`,
-        quantity: String(quantity), expected_unit_code: "pcs",
-      }),
-    });
-    assert.equal(response.ok, true, `could not seed fixture movement ${quantity}: HTTP ${response.status}`);
-  }
   const oldLayout = url => url.pathname.endsWith(".workspace_preference") && url.searchParams.get("category") === "movements-table";
-  await page.route(oldLayout, route => route.fulfill({ json: { message: {
-    revision: 1, value: {
-      settings: ["time", "shelf", "quantity", "actor"].map(id => ({ id, hidden: id === "actor", width: 0 })),
-      keys: [], pinned: "shelf",
-    },
-  } } }));
+  let layoutReads = 0;
+  // Receiving and Stock can reuse RecordTable. Install the old preference before
+  // either route is visited, so a fast Receiving mount cannot miss the fixture.
+  const page = await open("single", "en", true, async fixturePage => {
+    await fixturePage.route(oldLayout, route => {
+      layoutReads++;
+      return route.fulfill({ json: { message: {
+        revision: 1, value: {
+          settings: ["time", "shelf", "quantity", "actor"].map(id => ({ id, hidden: id === "actor", width: 0 })),
+          keys: [], pinned: "shelf",
+        },
+      } } });
+    });
+    for (let quantity = 1; quantity <= 12; quantity++) {
+      const response = await fetch(`${mockBase}/api/method/smartstock.api.v1.post_receipt`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          company_id: company, warehouse_id: prefix + "8001-000000000001",
+          location_id: prefix + "8003-000000000001", product_id: prefix + "8002-000000000001",
+          operation_ref: `00000000-0000-4000-8000-${String(quantity).padStart(12, "0")}`,
+          quantity: String(quantity), expected_unit_code: "pcs",
+        }),
+      });
+      assert.equal(response.ok, true, `could not seed fixture movement ${quantity}: HTTP ${response.status}`);
+    }
+  });
   const isLocations = url => url.pathname.endsWith(".list_locations") && url.searchParams.get("company_id") === company;
   const staleLocations = async route => {
     const response = await route.fetch();
@@ -6473,7 +6481,7 @@ for (const interruptedBy of ["pagehide", "camera-ended"]) {
   assert.equal(await history.locator('[data-test="movement"]:visible').count(), 10);
   await history.locator("thead th.pinned").waitFor();
   check("movement SKU is visible without losing the existing pinned shelf or hidden column",
-    await history.locator('[data-test="movement"]').first().getByText("RAM-001", { exact: true }).isVisible() &&
+    layoutReads >= 1 && await history.locator('[data-test="movement"]').first().getByText("RAM-001", { exact: true }).isVisible() &&
     await history.locator("thead th.pinned").getByRole("button", { name: "Shelf", exact: true }).isVisible() &&
     await history.locator("thead th").count() === 4);
   check("movement history shows the authorized warehouse and shelf despite stale location labels",

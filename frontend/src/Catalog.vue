@@ -664,9 +664,11 @@ async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boole
   savedSupplierReceipt.value = null;
   try {
     const updated = await api.receiveSupplierOrder(attempt.request);
-    if (updated.receipt_stock_entry) {
-      savedSupplierReceipt.value = { reference: attempt.request.reference, stockEntry: updated.receipt_stock_entry };
+    if (updated?.order_id !== attempt.request.order_id ||
+        typeof updated.receipt_stock_entry !== "string" || !updated.receipt_stock_entry.trim()) {
+      throw new ApiError("server", 502, "Could not verify the saved supplier receipt.");
     }
+    savedSupplierReceipt.value = { reference: attempt.request.reference, stockEntry: updated.receipt_stock_entry };
     clearSupplierReceipt(attempt);
     ++replenishmentRevision.value;
     closeSupplierHistory(attempt.request.order_id);
@@ -676,8 +678,9 @@ async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boole
     const apiError = failure as ApiError;
     // An excess-quantity response is definitive even on a retry: the server
     // checks the saved reference before testing the remaining quantity.
-    const quantityChanged = apiError.code === "receipt_exceeds_order";
-    if (quantityChanged || (!retry && !apiError.uncertain)) clearSupplierReceipt(attempt);
+    const quantityChanged = apiError.code === "receipt_exceeds_order" && apiError.status === 409;
+    const receiptUncertain = apiError.uncertain || apiError.status >= 500;
+    if (quantityChanged || (!retry && !receiptUncertain)) clearSupplierReceipt(attempt);
     error.value = apiError;
     if (!quantityChanged) return;
   } finally {
