@@ -120,6 +120,47 @@ describe("manufacturing planning", () => {
     expect(release).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { company_id: "different-company" },
+    { period_start: "2027-01-15" },
+    { period_end: "2027-01-17" },
+  ])("holds an acknowledged work order when its planning reply has the wrong scope (%j)", async mismatch => {
+    const key = "smartstock:pending-build:company:fixture";
+    const saved = JSON.stringify({
+      request: { company_id: "company", bom: "BOM-FIXTURE", planned_start: "2027-01-16T10:00",
+        quantity: 1, operation_reference: "fixture-operation" },
+      label: "Synthetic assembly",
+      released: { start: "2027-01-16", end: "2027-01-16", work: work.work_order },
+    });
+    const verified = { ...report, company_id: "company", period_start: "2027-01-16", period_end: "2027-01-16" };
+    const response = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const read = vi.fn().mockResolvedValueOnce(response({ ...verified, ...mismatch })).mockResolvedValueOnce(response(verified));
+    vi.stubGlobal("fetch", read);
+    sessionStorage.setItem(key, saved);
+    try {
+      app.mount(host);
+      await flush();
+      field("reload-released").click();
+      await flush();
+      expect(field("release-readback")).not.toBeNull();
+      expect(field("applied-period")).toBeNull();
+      expect(sessionStorage.getItem(key)).toBe(saved);
+      expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(true);
+      field("reload-released").click();
+      await flush();
+      expect(field("release-readback")).toBeNull();
+      expect(field("applied-period").textContent).toContain("2027-01-16 – 2027-01-16");
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(read).toHaveBeenCalledTimes(2);
+      for (const [url, options] of read.mock.calls) {
+        expect(url).toBe("/api/method/smartstock.api.v1.manufacturing_overview?company_id=company&period_start=2027-01-16&period_end=2027-01-16");
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps acknowledged recovery read-only while planning access is refused", async () => {
     const key = "smartstock:pending-build:company:fixture";
     const saved = JSON.stringify({

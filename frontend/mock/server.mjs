@@ -982,7 +982,8 @@ createServer(async (req, res) => {
       const work_orders = schedule.filter((build) => start <= build.planned_start.slice(0, 10) && build.planned_start.slice(0, 10) <= end);
       const capacity = work_orders.length ? [{ workstation: "Fixture station", date: work_orders[0].planned_start.slice(0, 10),
                                                scheduled_minutes: "30", capacity_minutes: "480" }] : [];
-      return send(res, 200, { message: { currency: "EUR", work_orders, capacity } });
+      return send(res, 200, { message: { company_id: companyId, period_start: start, period_end: end,
+                                        currency: "EUR", work_orders, capacity } });
     }
     case "list_datev_batches":
     case "create_datev_batch":

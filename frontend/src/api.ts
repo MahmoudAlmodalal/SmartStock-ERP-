@@ -938,7 +938,16 @@ export const api = {
       return data;
     }),
   manufacturingOverview: (company_id: string, period_start: string, period_end: string) =>
-    call<ManufacturingOverview>("GET", "manufacturing_overview", { company_id, period_start, period_end }, "no-store").then((r) => r.data),
+    call<ManufacturingOverview & { company_id: string; period_start: string; period_end: string }>(
+      "GET", "manufacturing_overview", { company_id, period_start, period_end }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.period_start !== period_start || data.period_end !== period_end
+          || !Array.isArray(data.work_orders) || !Array.isArray(data.capacity)) {
+        throw new ApiError("server", 502, "Manufacturing plan did not match the requested company and period.");
+      }
+      const { currency, work_orders, capacity } = data;
+      return { currency, work_orders, capacity } satisfies ManufacturingOverview;
+    }),
   manufacturingBoms: (company_id: string, search?: string) =>
     call<{ boms: { name: string; item_name: string }[] }>("GET", "manufacturing_boms", { company_id, search }).then((r) => r.data),
   scheduleBuild: (body: { company_id: string; bom: string; quantity: number; planned_start: string; operation_reference: string }) =>

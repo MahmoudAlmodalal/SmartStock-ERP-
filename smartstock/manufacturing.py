@@ -82,8 +82,9 @@ def overview(company_id, period_start, period_end):
     upper = datetime.combine(end + timedelta(days=1), time.min)
     orders = _orders(access.erpnext_company, lower, upper)
     currency = frappe.get_cached_value("Company", access.erpnext_company, "default_currency")
+    scope = {"company_id": access.company_id, "period_start": str(start), "period_end": str(end), "currency": currency}
     if not orders:
-        return {"currency": currency, "work_orders": [], "capacity": []}
+        return {**scope, "work_orders": [], "capacity": []}
     order_ids = [row.name for row in orders]
     boms = {row.name: row for row in frappe.get_all("BOM", {"name": ["in", list({row.bom_no for row in orders})], "company": access.erpnext_company},
                                                     ["name", "quantity", "base_raw_material_cost"])}
@@ -115,7 +116,7 @@ def overview(company_id, period_start, period_end):
             "planned_labor": _amount(planned_labor), "actual_labor": _amount(actual_labor),
             "additional_cost": _amount(_number(row.additional_operating_cost)), "operations": operations[row.name],
         })
-    return {"currency": currency, "work_orders": result, "capacity": _capacity(slots, start, end)}
+    return {**scope, "work_orders": result, "capacity": _capacity(slots, start, end)}
 
 
 def _orders(company, lower, upper):

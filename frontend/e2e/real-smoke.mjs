@@ -6387,12 +6387,31 @@ try {
         assert.equal(await dates.inputValue(), future);
         assert.equal(planningReads.length, 0, "Reload must wait for an explicit planning read.");
         assert.equal(releases, 1, "Reload must not issue another work order.");
+        await admin.route(overview, async route => {
+          const response = await route.fetch();
+          const envelope = await response.json();
+          await route.fulfill({ response, json: { ...envelope, message: {
+            ...envelope.message, period_start: "1900-01-01",
+          } } });
+        }, { times: 1 });
+        const [wrongPlan] = await Promise.all([
+          admin.waitForResponse(response => response.ok() && response.request().method() === "GET"
+            && overview(new URL(response.url())), { timeout: 30000 }),
+          retry.click(),
+        ]);
+        await plan.getByRole("alert").waitFor({ timeout: 30000 });
+        const wrongPlanData = (await wrongPlan.json()).message;
+        assert(wrongPlanData.work_orders.some(row => row.work_order === id), "Fixture must contain the same work order");
+        assert.equal(wrongPlanData.period_start, "1900-01-01");
+        assert(await readback.isVisible());
+        assert(await plan.locator('[data-test="planning-schedule-open"]').isDisabled());
+        assert.equal(releases, 1);
         [recovered] = await Promise.all([
           admin.waitForResponse(response => response.ok() && response.request().method() === "GET"
             && overview(new URL(response.url())), { timeout: 30000 }),
           retry.click(),
         ]);
-        assert.equal(planningReads.length, 1);
+        assert.deepEqual(planningReads, [wrongPlan.url(), wrongPlan.url()]);
       } finally {
         admin.off("request", observeRead);
       }
@@ -6400,13 +6419,15 @@ try {
       assert.equal(query.get("period_start"), future);
       assert.equal(query.get("period_end"), future);
       const { message } = await recovered.json();
+      assert.deepEqual([message.company_id, message.period_start, message.period_end], [company, future, future]);
+      check("real: a wrong-period planning reply cannot clear an acknowledged work order, and the retry stays read-only", true);
       const rows = message.work_orders.filter(row => row.sku === "SMOKE-PLAN-DEVICE");
       assert.deepEqual(rows.map(row => [row.work_order, Number(row.quantity), row.produced_quantity]), [[id, 1, "0"]]);
       check("real: Arabic keypad build release schedules exactly one unit on the planned date", true);
       await retry.waitFor({ state: "detached" });
       await plan.locator('button[aria-expanded="true"]').filter({ hasText: id }).waitFor();
       assert.equal(releases, 1);
-      check("real: an acknowledged work order survives tab reload and reopens with one explicit read and no second release", true);
+      check("real: an acknowledged work order survives tab reload and reopens without a second release", true);
       const capacityByStation = new Map(message.capacity.map(slot => [slot.workstation, slot]));
       const nativeWarning = station => plan.locator('[data-test="planning-capacity-row"]')
         .filter({ hasText: station }).locator('[data-test="planning-capacity-warning"]');
