@@ -2988,7 +2988,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="import-seller"]', returnSeller);
     await admin.fill('[data-test="import-marketplace"]', returnMarket);
     const cancellationRef = "SMOKE-CANCEL-READBACK-1";
-    await admin.fill('[data-test="import-file"]', [H, `${cancellationRef}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
+    await admin.fill('[data-test="import-file"]', [H, `${cancellationRef}\ti1\t2026-12-01\tRAM-001\t2`].join("\n"));
     const cancellationImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
     assert.equal(cancellationImport.data.orders_new, 1);
     const cancellationOrder = admin.locator('[data-test="order"]').filter({
@@ -3005,9 +3005,62 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert(Number.isFinite(stagedBefore));
     await cancellationOrder.locator('[data-test="order-confirm"]').click();
     await cancellationOrder.locator('[data-status="confirmed"]').waitFor({ timeout: 60000 });
-    await cancellationOrder.locator('[data-test="order-pick"]').click();
+    const recoveryPickList = cancellationOrder.locator('[data-test="order-picklist"]');
+    const recoveryQuantities = cancellationOrder.locator('[data-test="collect-qty"]');
+    const recoveryConfirm = cancellationOrder.locator('[data-test="pick-collected"]');
+    await recoveryPickList.click();
+    await recoveryQuantities.first().waitFor();
+    const quantityCount = await recoveryQuantities.count();
+    let reservedTotal = 0;
+    for (let index = 0; index < quantityCount; index++) {
+      const input = recoveryQuantities.nth(index);
+      reservedTotal += Number(await input.inputValue());
+      await input.fill(index === 0 ? "1" : "0");
+    }
+    assert.equal(reservedTotal, 2);
+    const recoveryPosts = [];
+    const watchRecoveryPick = req => { if (isFixturePost(req, "confirm_pick")) recoveryPosts.push(req); };
+    admin.on("request", watchRecoveryPick);
+    try {
+      const committedPick = await fixturePostReply(admin, "confirm_pick", () => recoveryConfirm.click(), { loseReply: true });
+      assert.equal(committedPick.data.status, "picking");
+      assert.equal(committedPick.body.picked.reduce((sum, line) => sum + line.quantity, 0), 1);
+      assert(committedPick.body.picked.find(line => line.quantity === 1)?.reservation_id);
+      await cancellationOrder.locator('[data-test="pick-result-unconfirmed"]').waitFor();
+      await recoveryConfirm.waitFor({ state: "detached" });
+      assert(await cancellationOrder.locator('[data-test="order-pick"]').isDisabled());
+      assert.equal(await stagingQuantity(), stagedBefore + 1);
+
+      const [reply] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && response.request().method() === "GET" && pickRead(url) &&
+            url.searchParams.get("company_id") === committedPick.body.company_id &&
+            url.searchParams.get("order_id") === committedPick.body.order_id;
+        }, { timeout: 30000 }),
+        recoveryPickList.click(),
+      ]);
+      const readback = (await reply.json()).message;
+      assert.equal(readback.order_id, committedPick.body.order_id);
+      assert.equal(readback.company_id, committedPick.body.company_id);
+      assert.equal(readback.lines.length, 1);
+      assert.equal(readback.lines[0].quantity, 1);
+      assert.equal(readback.picked.reduce((sum, line) => sum + line.quantity, 0), 1);
+      await cancellationOrder.locator('[data-test="picked-line"]').waitFor();
+      assert.equal(await recoveryQuantities.inputValue(), "1");
+      assert.equal(recoveryPosts.length, 1);
+      assert.equal(await stagingQuantity(), stagedBefore + 1);
+      check("real: a lost partial pick reply reads one staged and one remaining without another write", true);
+
+      const remainingPick = await fixturePostReply(admin, "confirm_pick", () => recoveryConfirm.click());
+      assert.equal(remainingPick.data.status, "picked");
+      assert.equal(remainingPick.body.picked.length, 1);
+      assert.equal(remainingPick.body.picked[0].reservation_id, readback.lines[0].reservation_id);
+      assert.equal(remainingPick.body.picked[0].quantity, 1);
+      assert.equal(recoveryPosts.length, 2);
+    } finally { admin.off("request", watchRecoveryPick); }
     await cancellationOrder.locator('[data-status="picked"]').waitFor({ timeout: 60000 });
-    assert.equal(await stagingQuantity(), stagedBefore + 1);
+    assert.equal(await stagingQuantity(), stagedBefore + 2);
     // An isolated tab interrupts the request before transport; one read cannot authorize a retry.
     const unconfirmedCancelTab = await adminCtx.newPage();
     try {
@@ -3038,7 +3091,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(cancellationsSent, 0);
       assert(await held.locator('[data-test="order-dispatch"]').isDisabled());
       assert.equal(await held.locator('[data-test="order-return"]').count(), 0);
-      assert.equal(await stagingQuantity(), stagedBefore + 1);
+      assert.equal(await stagingQuantity(), stagedBefore + 2);
       check("real: cancellation lost before transport stays unresolved after reload and leaves staging untouched", true);
     } finally {
       await unconfirmedCancelTab.close();
@@ -3067,16 +3120,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.locator('[data-test="order-cancel-readback"]').getByText(cancellationRef, { exact: true }).waitFor();
     await cancellationOrder.locator('[data-status="return_pending"]').waitFor({ timeout: 60000 });
     assert.equal(cancellationPosts, 1);
-    assert.equal(await stagingQuantity(), stagedBefore + 1);
+    assert.equal(await stagingQuantity(), stagedBefore + 2);
     admin.off("request", watchCancellation);
-    check("real: a temporary cancellation error leaves the unit in staging and reads it without another cancel", true);
+    check("real: a temporary cancellation error leaves the units in staging and reads it without another cancel", true);
     assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-order-cancellations:"))));
     check("real: refreshing a held cancellation restores the exact order and never resends the cancel", true);
     const returned = await fixturePostReply(admin, "confirm_return", () => cancellationOrder.locator('[data-test="order-return"]').click());
     assert.equal(returned.data.status, "cancelled");
     await cancellationOrder.locator('[data-status="cancelled"]').waitFor();
     assert.equal(await stagingQuantity(), stagedBefore);
-    check("real: separately confirming the physical return releases the staged unit", true);
+    check("real: separately confirming the physical return releases the staged units", true);
 
     const confirmRef = "SMOKE-ORDER-CONFIRM-READBACK-1";
     await admin.fill('[data-test="import-seller"]', returnSeller);
