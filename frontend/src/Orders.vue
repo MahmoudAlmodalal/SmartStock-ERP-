@@ -1115,8 +1115,11 @@ const pickCollected = (o: Order) =>
     picklist.value = null;
   });
 const printParts = (o: Order) => openPrint(() => api.printBuildPickList(props.companyId, o.work_order ?? ""));
-const print = (o: Order, document: "pick_list" | "delivery_note", shipmentId?: string) =>
-  openPrint(() => api.printDocument(props.companyId, o.order_id, document, shipmentId));
+const print = (o: Order, document: "pick_list" | "delivery_note", shipmentId?: string) => {
+  const delivery = shipmentId ? o.shipments?.find(row => row.shipment_id === shipmentId)?.delivery_note : undefined;
+  if (document === "delivery_note" && shipmentId && !delivery) return;
+  return openPrint(() => api.printDocument(props.companyId, o.order_id, document, shipmentId, delivery));
+};
 type ShipmentLine = { item_code: string; quantity: number };
 type DispatchAttempt = {
   request: { company_id: string; order_id: string; operation_reference: string; lines: ShipmentLine[] };

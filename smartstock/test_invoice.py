@@ -1802,7 +1802,12 @@ class TestReturn(IntegrationTestCase):
                 "invoice": initial["invoice"], "locale": "ar",
             })
             self.assertIn(initial["invoice"], printed["html"])
-            self.assertIn("Lieferschein", print_delivery_note(COMPANY_A, order, shipment_id=dispatched["shipment_id"])["html"])
+            delivery_print = print_delivery_note(COMPANY_A, order, shipment_id=dispatched["shipment_id"])
+            self.assertIn("Lieferschein", delivery_print["html"])
+            self.assertEqual(delivery_print["scope"], {
+                "company_id": COMPANY_A, "order_id": order, "shipment_id": dispatched["shipment_id"],
+                "delivery_note": dispatched["delivery_note"], "locale": "de",
+            })
             self.assertEqual(code(self, lambda: get_invoice(COMPANY_A, order, str(uuid4()))), "shipment_not_found")
 
             back = return_shipment({**first_shipment, "operation_reference": "return-1",

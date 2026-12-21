@@ -453,7 +453,12 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html", sh
     access = _manager(public_uuid(company_id, "company_id"))
     order, _status = _locked_order(access, order_id)
     shipment = shipments.locate(order, shipment_id)
-    return render_delivery_note(order, shipment, format, locale)
+    printed = render_delivery_note(order, shipment, format, locale)
+    return {**printed, "scope": {
+        "company_id": access.company_id, "order_id": order.name,
+        "shipment_id": shipment.name if shipment else None,
+        "delivery_note": (shipment or order).delivery_note, "locale": locale,
+    }}
 
 
 def render_delivery_note(order, shipment, format, locale="de"):

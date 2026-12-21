@@ -2473,7 +2473,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await ord.locator('[data-test="order-dispatch"]').click();
     await admin.waitForSelector('[data-status="dispatched"]', { timeout: 45000 });
     check("real: the order is dispatched", true);
-    const [dn] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-delivery"]').click()]);
+    const deliveryPrintRead = url => url.pathname.endsWith(".print_delivery_note");
+    await admin.route(deliveryPrintRead, async route => {
+      const response = await route.fetch();
+      const envelope = await response.json();
+      await route.fulfill({ response, json: { ...envelope, message: {
+        ...envelope.message, scope: { ...envelope.message.scope, shipment_id: "wrong-shipment-fixture" },
+      } } });
+    }, { times: 1 });
+    const tabsBeforeDelivery = adminCtx.pages().length;
+    const printDelivery = ord.locator('[data-test="order-print-delivery"]');
+    await printDelivery.click();
+    await admin.locator('[data-test="orders-error"]').waitFor({ timeout: 30000 });
+    const wrongDeliveryWithheld = adminCtx.pages().length === tabsBeforeDelivery;
+    const [dn, deliveryResponse] = await Promise.all([
+      adminCtx.waitForEvent("page", { timeout: 45000 }),
+      admin.waitForResponse(response => deliveryPrintRead(new URL(response.url())) && response.ok(), { timeout: 45000 }),
+      printDelivery.click(),
+    ]);
+    const deliveryScope = (await deliveryResponse.json()).message.scope;
+    const deliveryQuery = new URL(deliveryResponse.url()).searchParams;
+    check("real: an unrelated shipment print stays closed and an exact retry opens the selected delivery note",
+      wrongDeliveryWithheld && deliveryResponse.request().method() === "GET" &&
+      deliveryScope.company_id === deliveryQuery.get("company_id") && deliveryScope.order_id === deliveryQuery.get("order_id") &&
+      deliveryScope.shipment_id === null && deliveryScope.locale === "en" && !!deliveryScope.delivery_note);
     await dn.waitForLoadState();
     await dn.getByRole("heading", { name: "Delivery note", exact: true }).waitFor();
     check("real: the delivery note printout opens from the backend in the selected language", await dn.locator("html").getAttribute("lang") === "en");

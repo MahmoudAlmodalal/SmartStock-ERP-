@@ -1049,8 +1049,23 @@ export const api = {
     call<AssignedPickPreview>("GET", "assigned_pick_preview", { company_id, order_id }, "no-store").then((r) => r.data),
   pickList: (company_id: string, order_id: string) =>
     call<{ lines: PickLine[]; picked?: PickLine[] }>("GET", "get_pick_list", { company_id, order_id }).then((r) => r.data),
-  printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string) =>
-    call<{ html: string }>("GET", document === "pick_list" ? "print_pick_list" : "print_delivery_note", { company_id, order_id, shipment_id, locale: locale.value }).then((r) => r.data.html),
+  printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string, delivery_note?: string) => {
+    const language = locale.value;
+    const query = { company_id, order_id, shipment_id, locale: language };
+    if (document === "pick_list") return call<{ html: string }>("GET", "print_pick_list", query).then((r) => r.data.html);
+    return call<{ document: string; html: string; scope: {
+      company_id: string; order_id: string; shipment_id: string | null; delivery_note: string; locale: string;
+    } }>("GET", "print_delivery_note", query, "no-store").then(({ data }) => {
+      if (data?.document !== "delivery_note" || data.scope?.company_id !== company_id || data.scope.order_id !== order_id
+          || data.scope.shipment_id !== (shipment_id ?? null) || data.scope.locale !== language
+          || typeof data.scope.delivery_note !== "string" || !data.scope.delivery_note.trim()
+          || (delivery_note !== undefined && data.scope.delivery_note !== delivery_note)
+          || typeof data.html !== "string" || !data.html.trim()) {
+        throw new ApiError("server", 502, "The delivery note did not match the selected order and shipment.");
+      }
+      return data.html;
+    });
+  },
   confirmPick: (body: { company_id: string; order_id: string; picked?: { reservation_id?: string; location_id: string; sku: string; quantity: number; serial_numbers?: string[] }[] }) =>
     call<{ status: string }>("POST", "confirm_pick", body).then((r) => r.data),
   shipmentOptions: (company_id: string, order_id: string) =>
