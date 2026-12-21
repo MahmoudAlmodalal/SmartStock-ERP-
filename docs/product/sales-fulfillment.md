@@ -36,4 +36,16 @@ Capture the SmartStock screen, ERPNext records, integration test and operator re
 - Return one of two invoiced serialized devices. Reject a foreign or repeated serial and excess lot quantities. Verify quarantine, inspection, one credit and unchanged history for the other device.
 - Retry failed customer email and replay dispatch. Verify one successful notice per shipment, correct recipient, printable fallback and no prohibited marketplace contact.
 
-Review of main at `e19fd00` and the hardening branch at `89266de` identified four gaps to verify before release. Dispatch requires completed picking, labels require posted delivery, cancellation rejects a split balance and final dispatch email targets the company contact. These checks remain open.
+## Partial fulfillment: verified baseline and next acceptance
+
+[SS-08 (#44)](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/44) depends on [SS-07 (#43)](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/43) for confirmed-order quantities, backorders and cancelling only the outstanding balance. The [synthetic ERPNext characterization run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50906658023) verified the current behavior, not the target. Use one ordinary stocked SKU on one shelf for the first accounting and stock reconciliation. Do not connect a carrier or send a customer notice for this fixture.
+
+| Checkpoint | Verified current behavior | Acceptance target |
+|---|---|---|
+| Confirm an order for five with four available | No reservation is made. | Reserve four and record one backorder without a reservation. |
+| Stage three and hand off two | A fully reserved four-unit control refuses handoff while one remains on the shelf. After staging all four, it posts one two-unit Delivery Note; replay returns that note. | With explicit approval, post one two-unit Delivery Note. Verify one unit remains staged, one remains reserved on the original shelf, and one remains backordered. |
+| Cancel only the outstanding balance | After shipping two in the control, cancellation is refused. Replay and the refusal leave the posted note and the two staged units unchanged. | Close the backorder and release the shelf reservation, but leave the staged unit unavailable until a confirmed physical return. Preserve the shipment and any invoice. |
+
+Verify each quantity from its own record: the original order line and outstanding balance, shelf and staging reservations at their actual locations, and the submitted Delivery Note. In a separate case, hand off **all** staged units while a shelf reservation or backorder remains. The order must stay open and must not queue a full-order completion notice. Operator acceptance in the SmartStock interface, carrier behavior and Finance sign-off remain separate from this synthetic test.
+
+The earlier review also identified two open release gaps outside this stock-only fixture: label purchase requires a posted delivery, and the final dispatch email targets the company contact rather than the authorized recipient.
