@@ -91,6 +91,68 @@ def pending(reservations, key):
     return result
 
 
+def line_quantity_evidence(ordered, shelf, staged, outbound, registered_notes):
+    """Reconcile already scoped native facts; an unexplained balance is not a backorder.
+
+    The caller supplies the authorized Sales Order's ordinary stock lines,
+    submitted reservations split by physical location, submitted non-return
+    Delivery Note details, and this SmartStock order's registered note IDs.
+    No data is read or written here and no result authorizes a shipment.
+    """
+    def unverified():
+        return AccessError("order_state", 409, "The fulfillment quantities need review.")
+
+    def units(value, *, allow_zero=False):
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, ValueError) as error:
+            raise unverified() from error
+        if (not number.is_finite() or number < int(not allow_zero)
+                or number != number.to_integral_value()):
+            raise unverified()
+        return int(number)
+
+    if not ordered:
+        raise unverified()
+    evidence = {}
+    for row in ordered:
+        if (not row.name or not row.item_code or row.name in evidence or units(row.conversion_factor) != 1):
+            raise unverified()
+        evidence[row.name] = {"item_code": row.item_code, "ordered": units(row.stock_qty),
+                              "shelf_reserved": 0, "staged": 0, "shipped": 0}
+
+    seen_reservations = set()
+    for bucket, rows in (("shelf_reserved", shelf), ("staged", staged)):
+        for row in rows:
+            line = evidence.get(row.voucher_detail_no)
+            if not row.name or row.name in seen_reservations or not line or line["item_code"] != row.item_code:
+                raise unverified()
+            seen_reservations.add(row.name)
+            line[bucket] += units(pending([row], "voucher_detail_no").get(row.voucher_detail_no, 0), allow_zero=True)
+
+    expected_notes = set(registered_notes)
+    if len(expected_notes) != len(registered_notes) or not all(expected_notes):
+        raise unverified()
+    delivered_notes, seen_details = set(), set()
+    for row in outbound:
+        line = evidence.get(row.so_detail)
+        if (not row.name or row.name in seen_details or row.parent not in expected_notes
+                or not line or line["item_code"] != row.item_code or units(row.conversion_factor) != 1):
+            raise unverified()
+        seen_details.add(row.name)
+        delivered_notes.add(row.parent)
+        line["shipped"] += units(row.stock_qty)
+    if delivered_notes != expected_notes:
+        raise unverified()
+
+    for line in evidence.values():
+        unexplained = line["ordered"] - line["shelf_reserved"] - line["staged"] - line["shipped"]
+        if unexplained < 0:
+            raise unverified()
+        line["unclassified"] = unexplained
+    return evidence
+
+
 def lines(company_id, counts):
     if not counts:
         return []

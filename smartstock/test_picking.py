@@ -414,6 +414,36 @@ class TestPicking(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: shipments.pending([row(), invalid], "voucher_detail_no")),
                                  "reservation_failed")
 
+    def test_fulfillment_line_evidence_keeps_same_sku_lines_and_open_quantities_distinct(self):
+        item = "SYNTH-ITEM"
+        order = [frappe._dict(name="line-a", item_code=item, stock_qty=5, conversion_factor=1),
+                 frappe._dict(name="line-b", item_code=item, stock_qty=1, conversion_factor=1)]
+        shelf = [frappe._dict(name="shelf-a", voucher_detail_no="line-a", item_code=item,
+                              reserved_qty=1, delivered_qty=0),
+                 frappe._dict(name="shelf-b", voucher_detail_no="line-b", item_code=item,
+                              reserved_qty=1, delivered_qty=0)]
+        staged = [frappe._dict(name="stage-a", voucher_detail_no="line-a", item_code=item,
+                               reserved_qty=3, delivered_qty=2)]
+        shipped = [frappe._dict(name="out-a", parent="DN-1", so_detail="line-a", item_code=item,
+                                stock_qty=2, conversion_factor=1)]
+        self.assertEqual(shipments.line_quantity_evidence(order, shelf, staged, shipped, ["DN-1"]), {
+            "line-a": {"item_code": item, "ordered": 5, "shelf_reserved": 1,
+                       "staged": 1, "shipped": 2, "unclassified": 1},
+            "line-b": {"item_code": item, "ordered": 1, "shelf_reserved": 1,
+                       "staged": 0, "shipped": 0, "unclassified": 0},
+        })
+        for bad_shelf, bad_outbound, notes in [
+            (shelf + [staged[0]], shipped, ["DN-1"]),
+            (shelf, shipped * 2, ["DN-1"]),
+            (shelf, shipped, ["OTHER-NOTE"]),
+            (shelf, shipped, ["DN-1", "DN-1"]),
+            (shelf, [frappe._dict(shipped[0], so_detail="line-b")], ["DN-1"]),
+            (shelf, [frappe._dict(shipped[0], stock_qty=4)], ["DN-1"]),
+        ]:
+            with self.subTest(notes=notes, outbound=bad_outbound):
+                self.assertEqual(code(self, lambda: shipments.line_quantity_evidence(
+                    order, bad_shelf, staged, bad_outbound, notes)), "order_state")
+
     def test_ss08_current_shortage_and_partial_handoff_boundaries(self):
         """Characterize the current policy, not the future 5/4/3/2 acceptance."""
         with signed_in_as(ADMINISTRATOR):
@@ -471,6 +501,17 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(counts(), before)
             self.assertEqual(staging_bin(), (2, 2))
             self.assertEqual(frappe.db.get_value("Delivery Note", note.name, "docstatus"), 1)
+
+            native_order = frappe.get_doc("Sales Order", note.items[0].against_sales_order)
+            stage_rows = frappe.get_all("Stock Reservation Entry", {
+                "voucher_type": "Sales Order", "voucher_no": native_order.name,
+                "warehouse": note.items[0].warehouse, "docstatus": 1,
+            }, ["name", "voucher_detail_no", "item_code", "reserved_qty", "delivered_qty"])
+            observed = shipments.line_quantity_evidence(native_order.items, [], stage_rows, note.items, [note.name])
+            self.assertEqual(observed, {native_order.items[0].name: {
+                "item_code": item, "ordered": 4, "shelf_reserved": 0, "staged": 2, "shipped": 2, "unclassified": 0,
+            }})
+            self.assertEqual(counts(), before)
 
     def test_a_short_pick_keeps_the_missing_piece_reserved_and_blocks_dispatch(self):
         with signed_in_as(ADMINISTRATOR):
