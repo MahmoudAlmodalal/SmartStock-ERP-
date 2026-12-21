@@ -8,7 +8,7 @@ let root: HTMLDivElement;
 let app: App | undefined;
 const createObjectURL = vi.fn(() => "blob:stock-ageing");
 const revokeObjectURL = vi.fn();
-const report = { filename: "stock-ageing.csv", csv: "sku,on_hand\nSAMPLE,3\n", rows: 1 };
+const report = { company_id: "company-a", as_of: "2026-12-12", filename: "stock-ageing-2026-12-12.csv", csv: "sku,on_hand\nSAMPLE,3\n", rows: 1 };
 
 async function mount(canSchedule = false) {
   root = document.createElement("div");
@@ -49,6 +49,24 @@ describe("stock ageing report download", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it.each([
+    { company_id: "not-the-selected-company" },
+    { as_of: "2026-12-11" },
+    { filename: "wrong.csv" },
+  ])("refuses an ageing export outside the selected scope (%j)", async mismatch => {
+    const load = vi.spyOn(api, "stockAgeing").mockResolvedValueOnce({ ...report, ...mismatch }).mockResolvedValueOnce(report);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await mount();
+    download().click();
+    await flush();
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+    download().click();
+    await flush();
+    expect(load.mock.calls).toEqual([["company-a", "2026-12-12"], ["company-a", "2026-12-12"]]);
+    expect(click).toHaveBeenCalledTimes(1);
   });
 
   it("does not download a late report after leaving the reports view", async () => {
@@ -116,7 +134,7 @@ describe("stock ageing report download", () => {
     let reject!: (failure: ApiError) => void;
     const first = new Promise<typeof report>((ok, fail) => { resolve = ok; reject = fail; });
     const request = vi.spyOn(api, "stockAgeing").mockReturnValueOnce(first)
-      .mockResolvedValue({ ...report, filename: "stock-ageing-2026-12-10.csv" });
+      .mockResolvedValue({ ...report, as_of: "2026-12-10", filename: "stock-ageing-2026-12-10.csv" });
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     await mount();
     download().click();
@@ -147,7 +165,7 @@ describe("stock ageing report download", () => {
       stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
     };
     const load = vi.spyOn(api, "operationsSummary").mockResolvedValue(summary);
-    const request = vi.spyOn(api, "stockAgeing").mockResolvedValue({ ...report, filename: "stock-ageing-2027-01-01.csv" });
+    const request = vi.spyOn(api, "stockAgeing").mockResolvedValue({ ...report, as_of: "2027-01-01", filename: "stock-ageing-2027-01-01.csv" });
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     await mount();
     const dates = [...root.querySelectorAll<HTMLInputElement>('input[type="date"]')];
@@ -342,7 +360,7 @@ describe("stock ageing report download", () => {
     download().click();
     await flush();
     expect(click).toHaveBeenCalledTimes(1);
-    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe("stock-ageing.csv");
+    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe("stock-ageing-2026-12-12.csv");
     await vi.advanceTimersByTimeAsync(1000);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:stock-ageing");
   });

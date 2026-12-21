@@ -1532,4 +1532,5 @@ def stock_ageing(company_id, as_of):
             if warehouse in shelves and sku:
                 label, shelf = shelves[warehouse]
                 writer.writerow([_cell(sku), _cell(label), _cell(shelf), *(data[field] for field in fields)])
-    return {"filename": f"stock-ageing-{cutoff}.csv", "csv": output.getvalue()}
+    return {"company_id": access.company_id, "as_of": str(cutoff),
+            "filename": f"stock-ageing-{cutoff}.csv", "csv": output.getvalue()}

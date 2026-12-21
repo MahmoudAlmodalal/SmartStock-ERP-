@@ -3526,13 +3526,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await reports.getByRole("button", { name: "Apply" }).first().click().catch(() => {});
     await admin.waitForTimeout(1500);
     check("real: changing the period keeps the report open without an error", (await reports.locator('[role="alert"]').count()) === 0);
-    const [download] = await Promise.all([
+    const [download, exportReply] = await Promise.all([
       admin.waitForEvent("download", { timeout: 30000 }),
+      admin.waitForResponse(reply => reply.ok() && new URL(reply.url()).pathname.endsWith(".stock_ageing_csv")),
       reports.getByRole("button", { name: /ageing/i }).click(),
     ]);
     const cutoff = await reports.locator('input[type="date"]').nth(1).inputValue();
-    check("real: the stock ageing CSV filename uses the displayed cutoff", !!cutoff &&
-      download.suggestedFilename() === `stock-ageing-${cutoff}.csv`);
+    const ageingScope = (await exportReply.json()).message;
+    check("real: the stock ageing CSV matches the requested company and displayed cutoff", !!cutoff &&
+      download.suggestedFilename() === `stock-ageing-${cutoff}.csv` && ageingScope.as_of === cutoff &&
+      ageingScope.company_id === new URL(exportReply.url()).searchParams.get("company_id"));
     // Hold one genuine ERPNext export while the operator changes the date.
     const ageingButton = reports.getByRole("button", { name: /ageing/i });
     const endDate = reports.locator('input[type="date"]').nth(1);

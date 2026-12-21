@@ -950,7 +950,7 @@ createServer(async (req, res) => {
         return send(res, 200, { message: { rows: [], page: 1, page_size: 25, total: 0 } });
       }
       if (m[1] === "stock_ageing_csv") {
-        return send(res, 200, { message: { filename: `stock-ageing-${q.get("as_of")}.csv`, csv: "sku,warehouse,shelf,quantity,average_age_days\n" } });
+        return send(res, 200, { message: { company_id: companyId, as_of: q.get("as_of"), filename: `stock-ageing-${q.get("as_of")}.csv`, csv: "sku,warehouse,shelf,quantity,average_age_days\n" } });
       }
       const business_date = new Date().toISOString().slice(0, 10);
       const period_start = q.get("period_start") ?? business_date.slice(0, 8) + "01";

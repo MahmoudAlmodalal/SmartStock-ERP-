@@ -139,6 +139,10 @@ const downloadAgeing = () => run(async () => {
     ageingPending.value = false;
   }
   if (!current()) return;
+  if (report?.company_id !== company || report.as_of !== cutoff
+      || report.filename !== `stock-ageing-${cutoff}.csv` || typeof report.csv !== "string") {
+    throw new ApiError("server", 502, "The export did not match the requested company or cutoff.");
+  }
   const url = URL.createObjectURL(new Blob(["\ufeff" + report.csv], { type: "text/csv" }));
   const link = document.createElement("a");
   link.href = url;
