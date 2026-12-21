@@ -271,4 +271,5 @@ def print_quote(company_id, quote_id, format="html", locale="de"):
     from smartstock.picking import _document
     from smartstock.printouts import quote_page
 
-    return _document(quote.name, "quote", quote_page(view, access.erpnext_company, quote.shipping_address, locale), format)
+    rendered = _document(quote.name, "quote", quote_page(view, access.erpnext_company, quote.shipping_address, locale), format)
+    return {**rendered, "company_id": access.company_id, "quote_id": quote.name, "locale": locale} if format == "pdf" else rendered

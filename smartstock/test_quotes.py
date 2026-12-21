@@ -37,7 +37,10 @@ class TestQuotes(IntegrationTestCase):
                 self.assertIn(f"<h1>{label}</h1>", rendered)
                 for value in (quote["quote_id"], quote["valid_until"], "RAM-001", "15.50", "31.00"):
                     self.assertIn(value, rendered)
-                self.assertTrue(print_quote(COMPANY_A, quote["quote_id"], "pdf", locale=language)["pdf_base64"].startswith("JVBER"))
+                document = print_quote(COMPANY_A, quote["quote_id"], "pdf", locale=language)
+                self.assertEqual((document["company_id"], document["quote_id"], document["locale"]),
+                                 (COMPANY_A, quote["quote_id"], language))
+                self.assertTrue(document["pdf_base64"].startswith("JVBER"))
             save_price_list({"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": "Spring", "expected_revision": price_list["revision"], "prices": {PRODUCT_A: "28"}})
             update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32"})
             request = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}

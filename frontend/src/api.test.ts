@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { locale } from "./i18n";
 import { api, toApiError } from "./api";
 
 describe("API error normalization", () => {
@@ -357,6 +358,27 @@ describe("live verification reads", () => {
         expect(url).toBe("/api/method/smartstock.api.v1.create_sales_quote");
         expect(options.method).toBe("POST");
         expect(JSON.parse(options.body)).toEqual(request);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { company_id: "other-company" }, { quote_id: "other-quote" },
+    { locale: "wrong-locale" }, { pdf_base64: "bm90IGEgcGRm" },
+  ])("refuses quote PDF content outside its requested company, quote or language (%j)", async mismatch => {
+    const file = { company_id: "company", quote_id: "quote", locale: locale.value, pdf_base64: "JVBERi0xLjQKJSVFT0Y=" };
+    const response = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const read = vi.fn().mockResolvedValueOnce(response({ ...file, ...mismatch })).mockResolvedValueOnce(response(file));
+    vi.stubGlobal("fetch", read);
+    try {
+      await expect(api.salesQuotePdf("company", "quote")).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(api.salesQuotePdf("company", "quote")).resolves.toEqual({ pdf_base64: file.pdf_base64 });
+      expect(read).toHaveBeenCalledTimes(2);
+      for (const [url, options] of read.mock.calls) {
+        expect(url).toBe(`/api/method/smartstock.api.v1.print_sales_quote?company_id=company&quote_id=quote&format=pdf&locale=${file.locale}`);
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
       }
     } finally {
       vi.unstubAllGlobals();

@@ -3926,6 +3926,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const printQuote = admin.locator('[data-test="quote-result"]').filter({ hasText: quoteReference }).locator('[data-test="quote-pdf"]');
   const expectedQuotePdf = `quote-${quoteReference}.pdf`;
   const quotePdfEndpoint = url => url.pathname.endsWith(".print_sales_quote");
+  let wrongPdfDownloads = 0;
+  const countWrongPdf = () => wrongPdfDownloads++;
+  admin.on("download", countWrongPdf);
+  try {
+    await admin.route(quotePdfEndpoint, async route => {
+      const response = await route.fetch();
+      const envelope = await response.json();
+      await route.fulfill({ response, json: { ...envelope, message: { ...envelope.message, quote_id: "wrong-quote-fixture" } } });
+    }, { times: 1 });
+    await printQuote.click();
+    await admin.locator('[data-test="sales-quotes"]').getByRole("alert").waitFor();
+    check("quote PDF refuses another quote before starting a download", wrongPdfDownloads === 0);
+  } finally {
+    admin.off("download", countWrongPdf);
+  }
   for (const language of ["ar", "de", "en"]) {
     await admin.locator('[data-test="locale"]').selectOption(language);
     await admin.locator(`html[lang="${language}"]`).waitFor({ state: "attached" });

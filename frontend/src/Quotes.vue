@@ -6,7 +6,7 @@ import SectionLinks from "./SectionLinks.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type PortalContact, type Product, type QuoteSubmission, type SalesPriceList, type SalesQuote } from "./api";
-import { t } from "./i18n";
+import { locale, t } from "./i18n";
 import { formatRoute } from "./route";
 
 const props = defineProps<{ companyId: string; initial?:string; userLogin?: string }>();
@@ -554,8 +554,9 @@ let quoteViewActive = true;
 onBeforeUnmount(() => { quoteViewActive = false; });
 const download = (quote: SalesQuote) => run(async () => {
   const company = props.companyId;
-  const { pdf_base64 } = await api.salesQuotePdf(company, quote.quote_id);
-  if (!quoteViewActive || company !== props.companyId) return;
+  const language = locale.value;
+  const { pdf_base64 } = await api.salesQuotePdf(company, quote.quote_id, language);
+  if (!quoteViewActive || company !== props.companyId || language !== locale.value) return;
   const bytes = Uint8Array.from(atob(pdf_base64), char => char.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
   const link = document.createElement("a");

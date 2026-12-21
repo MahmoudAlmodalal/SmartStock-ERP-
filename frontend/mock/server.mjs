@@ -295,7 +295,8 @@ createServer(async (req, res) => {
         const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === id);
         if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");
         if (m[1] === "print_sales_quote") return send(res, 200, {
-          message: { pdf_base64: Buffer.from("%PDF-1.4\nSynthetic test quote\n%%EOF").toString("base64") },
+          message: { company_id: companyId, quote_id: quote.quote_id, locale: q.get("locale"),
+            pdf_base64: Buffer.from("%PDF-1.4\nSynthetic test quote\n%%EOF").toString("base64") },
         });
         return send(res, 200, { message: quote });
       }
