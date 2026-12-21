@@ -360,7 +360,9 @@ function send(dry: boolean) {
       }
       result.value = response;
     } catch (problem) {
-      if (!dry && (problem instanceof TypeError || (problem instanceof ApiError && problem.uncertain))) {
+      // A structured gateway error can arrive after the order import committed.
+      if (!dry && (problem instanceof TypeError ||
+          (problem instanceof ApiError && (problem.uncertain || problem.status >= 500)))) {
         importUnconfirmed.value = true;
         importNeedsReconciliation.value = false;
         return;

@@ -2214,7 +2214,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   };
   admin.on("request", watchSave);
   const unconfirmed = await fixturePostReply(admin, "import_orders",
-    () => admin.locator('[data-test="import-run"]').click(), { loseReply: true });
+    () => admin.locator('[data-test="import-run"]').click(), { replaceReplyStatus: 503 });
   const importHold = admin.locator('[data-test="import-unconfirmed"]');
   await importHold.waitFor();
   assert(await admin.locator('[data-test="import-run"]').isDisabled());
@@ -2246,7 +2246,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await importHold.waitFor({ state: "detached" });
   await admin.locator('[data-test="import-already-present"]').waitFor();
   assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-seller-import:"))));
-  check("a held seller import survives tab refresh without saving file contents and previews only the original", saveRequests === 1
+  check("a seller import after a temporary server error survives tab refresh and previews only the original without another save", saveRequests === 1
     && await importFields[2].inputValue() === "" && await admin.locator('[data-test="order"]').count() === 2);
   admin.off("request", watchSave);
   const heldImports = await admin.context().newPage();

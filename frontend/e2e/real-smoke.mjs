@@ -2166,10 +2166,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       if (isFixturePost(request, "import_orders") && request.postDataJSON().dry_run === "0") ++importSaves;
     };
     admin.on("request", countImportSaves);
-    const saved = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'), { loseReply: true });
+    const saved = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'), { replaceReplyStatus: 503 });
     const unconfirmed = admin.locator('[data-test="import-unconfirmed"]');
     await unconfirmed.waitFor();
-    check("real: a lost import reply keeps the original draft for a read-only check",
+    check("real: a seller import after a temporary server error keeps the original draft for a read-only check",
       saved.data.orders_new === 1 && await admin.inputValue('[data-test="import-file"]') === csv);
     await admin.reload();
     await unconfirmed.waitFor();
@@ -2197,7 +2197,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const reconciled = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-preview"]'));
     assert.deepEqual(reconciled.body, { ...saved.body, dry_run: "1" });
     await unconfirmed.waitFor({ state: "hidden" });
-    check("real: preview after a lost reply recognizes the saved order without adding another",
+    check("real: preview after a temporary server error recognizes the saved order without adding another",
       reconciled.data.dry_run === true && reconciled.data.orders_new === 0 && reconciled.data.orders_duplicate === 1);
     await admin.locator('[data-test="import-already-present"]').waitFor();
     assert.equal(await admin.inputValue('[data-test="import-file"]'), "");
