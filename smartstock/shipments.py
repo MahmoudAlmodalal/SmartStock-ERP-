@@ -1,7 +1,7 @@
 """Company-scoped shipment records for orders dispatched in installments."""
 
 from collections import Counter
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 import frappe
 
@@ -68,9 +68,27 @@ def open_reservations(order, warehouse, *, for_update=False):
 
 def pending(reservations, key):
     result = Counter()
+
+    def unverified():
+        return AccessError("reservation_failed", 409, "The staged reservations need review before shipping.")
+
     for row in reservations:
-        result[row[key]] += Decimal(str(row.reserved_qty)) - Decimal(str(row.delivered_qty or 0))
-    return +result
+        identity = row.get(key)
+        if not isinstance(identity, str) or not identity.strip():
+            raise unverified()
+        try:
+            reserved = Decimal(str(row.reserved_qty))
+            delivered = Decimal(str(row.delivered_qty if row.delivered_qty is not None else 0))
+        except (InvalidOperation, ValueError) as error:
+            raise unverified() from error
+        # Reject an inconsistent row before it can hide units from another
+        # reservation for the same SKU or Sales Order line in the total.
+        if not reserved.is_finite() or not delivered.is_finite() or not 0 <= delivered <= reserved:
+            raise unverified()
+        remaining = reserved - delivered
+        if remaining:
+            result[identity] += remaining
+    return result
 
 
 def lines(company_id, counts):

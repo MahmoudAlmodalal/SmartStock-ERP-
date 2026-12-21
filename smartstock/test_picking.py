@@ -5,6 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from smartstock import shipments
 from smartstock.fixture_data import (
     ADMINISTRATOR,
     BOTH_RECEIVER,
@@ -28,6 +29,7 @@ from smartstock.picking import (
     get_pick_list,
     print_delivery_note,
     print_pick_list,
+    shipment_options,
 )
 from smartstock.stock_reads import list_balances
 from smartstock.test_orders import ADDRESS_HEADER, balance, code, put_stock, run
@@ -383,6 +385,34 @@ class TestPicking(IntegrationTestCase):
             self.assertIn("Hauptstr. 1", letter)
             self.assertIn("10115 Berlin", letter)
             self.assertNotIn("A-01", letter)
+
+    def test_shipping_refuses_inconsistent_staging_before_aggregating_or_posting(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("STAGE-CHECK\ti1\t2026-12-01\tRAM-001\t3")
+            scope = {"company_id": COMPANY_A, "order_id": order}
+            self.assertEqual(confirm_pick(scope)["status"], "picked")
+            item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+            request = {**scope, "operation_reference": "a31eead9-a89d-4f43-9d70-ed588794b9ed",
+                       "lines": [{"item_code": item, "quantity": 1}]}
+            staged = frappe._dict(item_code=item, voucher_detail_no="original-line", reserved_qty=3, delivered_qty=0)
+            inconsistent = frappe._dict(item_code=item, voucher_detail_no="original-line", reserved_qty=1, delivered_qty=2)
+            before = (staging_bin(), balance(), frappe.db.count("Delivery Note"), frappe.db.count("Stock Entry"))
+            with patch.object(shipments, "open_reservations", return_value=[staged, inconsistent]):
+                self.assertEqual(code(self, lambda: shipment_options(COMPANY_A, order)), "reservation_failed")
+                self.assertEqual(code(self, lambda: dispatch_order(request)), "reservation_failed")
+            self.assertEqual((staging_bin(), balance(), frappe.db.count("Delivery Note"), frappe.db.count("Stock Entry")), before)
+            self.assertEqual(shipment_options(COMPANY_A, order)["lines"][0]["quantity"], 3)
+
+    def test_open_staging_quantities_validate_each_row_before_summing(self):
+        row = lambda reserved=3, delivered=0, detail="line": frappe._dict(
+            reserved_qty=reserved, delivered_qty=delivered, voucher_detail_no=detail)
+        self.assertEqual(dict(shipments.pending([row(3, 1), row(2, None), row(1, 1, "closed")], "voucher_detail_no")),
+                         {"line": 4})
+        self.assertEqual(dict(shipments.pending([row(3, 3)], "voucher_detail_no")), {})
+        for invalid in (row(1, 2), row(1, -1), row("NaN", 0), row(3, "Infinity"), row("bad", 0), row(3, 1, None)):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(code(self, lambda: shipments.pending([row(), invalid], "voucher_detail_no")),
+                                 "reservation_failed")
 
     def test_ss08_current_shortage_and_partial_handoff_boundaries(self):
         """Characterize the current policy, not the future 5/4/3/2 acceptance."""
