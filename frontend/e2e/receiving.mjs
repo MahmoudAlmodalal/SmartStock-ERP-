@@ -3815,8 +3815,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
         && submitted.lines[0].quantity === 2 && Object.keys(submitted.lines[0]).length === 2);
     const pending = admin.locator('[data-test="quote-pending"]');
     await pending.waitFor();
+    const salesRead = url => url.pathname.endsWith(".list_sales");
+    await admin.route(salesRead, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
     await admin.reload();
+    const waitingForLists = admin.locator('[data-test="quote-recovery-waiting"]');
+    const reloadLists = admin.locator('[data-test="quote-lists-retry"]');
+    await reloadLists.waitFor();
+    const keptLine = (await waitingForLists.innerText()).includes("RAM-001 × 2");
+    const noWriteControl = await admin.locator('[data-test="quote-create"],[data-test="quote-retry"]').count() === 0;
+    const [listRead] = await Promise.all([
+      admin.waitForResponse(response => salesRead(new URL(response.url())) && response.ok()),
+      reloadLists.click(),
+    ]);
     await pending.waitFor();
+    check("quote recovery reloads the unavailable lists before enabling the original submission",
+      keptLine && noWriteControl && quotePosts === 1 && listRead.request().method() === "GET");
     check("a temporary quote error survives reload and blocks a new submission",
       (await pending.innerText()).includes("RAM-001 × 2") && (await admin.locator('[data-test="quote-create"]').count()) === 0);
     let retry;

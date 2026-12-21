@@ -4436,8 +4436,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       sentQuote.body.lines.length === 1 && sentQuote.body.lines[0].product_id === ram && sentQuote.body.lines[0].quantity === 2);
     const quotePending = admin.locator('[data-test="quote-pending"]');
     await quotePending.waitFor();
-    await admin.reload();
-    await quotePending.waitFor();
+    const quoteLists = url => url.pathname.endsWith(".list_sales");
+    await admin.route(quoteLists, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    const unexpectedQuoteWrites = [];
+    const observeQuoteWrites = request => {
+      if (isFixturePost(request, "create_sales_quote")) unexpectedQuoteWrites.push(request);
+    };
+    admin.on("request", observeQuoteWrites);
+    try {
+      await admin.reload();
+      const reloadLists = admin.locator('[data-test="quote-lists-retry"]');
+      const storedQuote = admin.locator('[data-test="quote-recovery-waiting"]');
+      await reloadLists.waitFor({ timeout: 30000 });
+      assert((await storedQuote.innerText()).includes("RAM-001 × 2"));
+      assert.equal(await admin.locator('[data-test="quote-create"], [data-test="quote-retry"]').count(), 0);
+      const [read] = await Promise.all([
+        admin.waitForResponse(response => quoteLists(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+        reloadLists.click(),
+      ]);
+      await quotePending.waitFor({ timeout: 30000 });
+      check("real: a temporary quote-list outage preserves the original quote and reloads it without a write",
+        read.request().method() === "GET" && unexpectedQuoteWrites.length === 0);
+    } finally {
+      admin.off("request", observeQuoteWrites);
+    }
     check("real: a temporary quote error remains pending after reload",
       (await quotePending.innerText()).includes("RAM-001 × 2") && (await admin.locator('[data-test="quote-create"]').count()) === 0);
     const retriedQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-retry"]'));

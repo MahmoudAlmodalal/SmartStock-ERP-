@@ -165,18 +165,31 @@ function applyBusinessDate(date: string) {
   if (!validUntil.value || validUntil.value < date) validUntil.value = date;
 }
 
-onMounted(() => run(async () => {
-  const [sales, catalog] = await Promise.all([api.sales(props.companyId,term.value), api.catalog(props.companyId)]);
-  applyBusinessDate(sales.business_date);
+const initialAccessDenied = computed(() => !data.value && !!error.value &&
+  ([401, 403].includes(error.value.status) ||
+    ["authentication_required", "permission_denied", "company_inactive"].includes(error.value.code)));
+const canRetryLists = computed(() => !data.value && !initialAccessDenied.value && !!error.value &&
+  (!(error.value instanceof ApiError) || error.value.uncertain || error.value.status >= 500));
+
+function loadLists() {
+  if (busy.value || data.value) return;
+  return run(async () => {
+    const [sales, catalog] = await Promise.all([api.sales(props.companyId, term.value), api.catalog(props.companyId)]);
+    applyBusinessDate(sales.business_date);
+    data.value = sales;
+    products.value = catalog.products.filter(product => product.active);
+  });
+}
+
+onMounted(() => {
   try {
     const id = sessionStorage.getItem(priceSaveKey);
     if (id && /^[0-9a-z-]{1,64}$/i.test(id)) pendingPriceSave.value = { id };
   } catch { priceSaveStorageError.value = true; }
   try { pendingQuote.value = readPendingQuote(); }
   catch { quoteStorageError.value = "blocked"; }
-  data.value = sales;
-  products.value = catalog.products.filter(product => product.active);
-}));
+  void loadLists();
+});
 
 const addCustomer = () => run(async () => {
   const customer = await api.createSalesCustomer({ company_id: props.companyId, display_name: customerName.value, shipping_address: address.value, destination_country: country.value, buyer_type: buyerType.value });
@@ -474,7 +487,16 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
     <p v-else-if="unavailableDraftLine" role="alert" class="rounded border border-red-600 p-3" data-test="quote-unavailable-draft-sku">
       {{ t("quoteUnavailableDraftSku", { sku: unavailableDraftLine.sku }) }}
     </p>
-    <p v-else-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t("errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
+    <p v-else-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t(canRetryLists ? "loadFailed" : "errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
+    <template v-if="!data && !initialAccessDenied">
+      <div v-if="pendingQuote" class="panel space-y-2" data-test="quote-recovery-waiting">
+        <p role="status">{{ t("quotePendingLists") }}</p>
+        <ul><li v-for="line in pendingQuote.draft" :key="line.product_id">{{ line.sku }} × {{ line.quantity }}</li></ul>
+      </div>
+      <p v-if="busy && !pendingQuote" role="status">{{ t("loading") }}</p>
+      <button v-if="canRetryLists" type="button" :class="button" :disabled="busy"
+        data-test="quote-lists-retry" @click="loadLists">{{ t("quoteReloadLists") }}</button>
+    </template>
     <template v-if="data">
       <SectionLinks :sections="['quoteAddCustomer', 'quotePriceLists', 'quoteNew']" />
       <form :class="card" @submit.prevent="addCustomer">

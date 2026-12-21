@@ -1172,6 +1172,8 @@ const de: typeof en = {
   quoteApplyQuantity: "Menge übernehmen",
   quoteWholeQuantity: "Geben Sie eine ganze Menge von 1 bis 999.999 ein.",
   quoteAddLine: "Position hinzufügen",
+  quoteReloadLists: "Angebotslisten neu laden",
+  quotePendingLists: "Das gespeicherte Angebot wartet auf Bestätigung. Laden Sie zuerst die Listen neu.",
   quotePending: "Dieses Angebot wartet auf Bestätigung. Wiederholen Sie dieselbe Übermittlung, bevor Sie ein neues Angebot erstellen.",
   quoteRetry: "Dieses Angebot erneut senden",
   quoteStorageError: "Der Browser konnte keine Wiederholungsreferenz speichern. Es wurde kein neues Angebot gesendet.",

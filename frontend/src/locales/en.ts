@@ -1170,6 +1170,8 @@ export default {
   quoteApplyQuantity: "Apply quantity",
   quoteWholeQuantity: "Enter a whole quantity from 1 to 999,999.",
   quoteAddLine: "Add line",
+  quoteReloadLists: "Reload quote lists",
+  quotePendingLists: "Your saved quote is still waiting for confirmation. Reload the lists before retrying it.",
   quotePending: "This quote is awaiting confirmation. Retry the same submission before creating another quote.",
   quoteRetry: "Retry this quote",
   quoteStorageError: "The browser could not keep a retry reference. No new quote was sent.",

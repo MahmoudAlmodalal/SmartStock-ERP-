@@ -604,3 +604,78 @@ it("keeps the exact structured 503 quote request across reopen until replay", as
     expect(root.textContent).toContain("QUOTE-FIXTURE");
   } finally { app.unmount(); }
 });
+
+it.each(["sales", "catalog"] as const)(
+  "keeps a saved quote recoverable when the %s list read fails after reload", async failedRead => {
+    const key = "smartstock:pending-quote:company:buyer-user";
+    const request = { company_id: "company", customer_id: "buyer", valid_until: "2027-01-16",
+      operation_ref: "fixture-quote-reference", lines: [{ product_id: "product", quantity: 2 }] };
+    const raw = JSON.stringify({ request, draft: [{ product_id: "product", sku: "RAM-FIXTURE", quantity: 2 }] });
+    sessionStorage.setItem(key, raw);
+    const listing = { business_date: "2027-01-15", customers: [], price_lists: [], quotes: [] };
+    const products = { products: [], total: 0 };
+    const sales = vi.spyOn(api, "sales").mockResolvedValue(listing);
+    const catalog = vi.spyOn(api, "catalog").mockResolvedValue(products);
+    const interruption = new ApiError("server", 503, "Temporary fixture list error");
+    if (failedRead === "sales") sales.mockRejectedValueOnce(interruption);
+    else catalog.mockRejectedValueOnce(interruption);
+    vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
+    const submit = vi.spyOn(api, "createSalesQuote").mockResolvedValue({
+      quote_id: "QUOTE-FIXTURE", customer_id: "buyer", price_list_id: null, valid_until: "2027-01-16",
+      currency: "EUR", order_id: null, total: "20.00", lines: [
+        { product_id: "product", sku: "RAM-FIXTURE", quantity: 2, unit_price: "10.00" },
+      ],
+    });
+    const root = document.createElement("div");
+    const app = createApp(Quotes, { companyId: "company", userLogin: "buyer-user" });
+    const flush = async () => { for (let i = 0; i < 10; ++i) await Promise.resolve(); await nextTick(); };
+    const find = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>(`[data-test="${id}"]`);
+    app.mount(root);
+    try {
+      await flush();
+      expect(find("quote-recovery-waiting")?.textContent).toContain("RAM-FIXTURE × 2");
+      expect(find("quote-retry")).toBeNull();
+      expect(find("quote-create")).toBeNull();
+      expect(sessionStorage.getItem(key)).toBe(raw);
+      expect(submit).not.toHaveBeenCalled();
+      find<HTMLButtonElement>("quote-lists-retry")!.click();
+      await flush();
+      expect(find("quote-pending")?.textContent).toContain("RAM-FIXTURE × 2");
+      expect(sales).toHaveBeenCalledTimes(2);
+      expect(catalog).toHaveBeenCalledTimes(2);
+      expect(submit).not.toHaveBeenCalled();
+      find<HTMLButtonElement>("quote-retry")!.click();
+      await flush();
+      expect(submit).toHaveBeenCalledExactlyOnceWith(request);
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(find("quote-result")?.textContent).toContain("QUOTE-FIXTURE");
+    } finally {
+      app.unmount();
+    }
+  },
+);
+
+it("does not display the saved quote or offer a list retry when access is explicitly refused", async () => {
+  const key = "smartstock:pending-quote:company:buyer-user";
+  const raw = JSON.stringify({ request: { company_id: "company", operation_ref: "retained", lines: [] },
+    draft: [{ product_id: "product", sku: "RAM-FIXTURE", quantity: 2 }] });
+  sessionStorage.setItem(key, raw);
+  vi.spyOn(api, "sales").mockRejectedValue(new ApiError("permission_denied", 403, "Access refused"));
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [], total: 0 });
+  vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
+  const submit = vi.spyOn(api, "createSalesQuote");
+  const root = document.createElement("div");
+  const app = createApp(Quotes, { companyId: "company", userLogin: "buyer-user" });
+  app.mount(root);
+  try {
+    for (let i = 0; i < 10; ++i) await Promise.resolve();
+    await nextTick();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain(t("errors.permission_denied"));
+    expect(root.querySelector('[data-test="quote-lists-retry"]')).toBeNull();
+    expect(root.textContent).not.toContain("RAM-FIXTURE");
+    expect(sessionStorage.getItem(key)).toBe(raw);
+    expect(submit).not.toHaveBeenCalled();
+  } finally {
+    app.unmount();
+  }
+});
