@@ -214,7 +214,9 @@ class TestAssemblyToOrder(IntegrationTestCase):
             fail = {**build, "item_code": item, "serial": "", "reason": "damaged", "operation_reference": "failure"}
             paused = change_component(fail, FAILED)
             self.assertEqual(paused["status"], "paused")
-            sheet = print_build_pick_list(COMPANY_A, wo, locale="en")["html"]
+            printed = print_build_pick_list(COMPANY_A, wo, locale="en")
+            self.assertEqual(printed["scope"], {"company_id": COMPANY_A, "work_order": wo, "locale": "en"})
+            sheet = printed["html"]
             self.assertIn("Replacement needed", sheet)
             self.assertNotIn("<td>2</td>", sheet)
             self.assertEqual(paused["shortages"], [{"item_code": item, "missing": 1}])

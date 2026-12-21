@@ -895,8 +895,18 @@ export const api = {
     call<SupplierOrder>("POST", "record_supplier_invoice", body).then((r) => r.data),
   recordSupplierPayment: (body: { company_id: string; order_id: string; amount: string; reference: string; expected_invoice?: string }) =>
     call<SupplierOrder>("POST", "record_supplier_payment", body).then((r) => r.data),
-  printBuildPickList: (company_id: string, work_order: string) =>
-    call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order, locale: locale.value }).then((r) => r.data.html),
+  printBuildPickList: (company_id: string, work_order: string) => {
+    const language = locale.value;
+    return call<{ document: string; html: string; scope: {
+      company_id: string; work_order: string; locale: string;
+    } }>("GET", "print_build_pick_list", { company_id, work_order, locale: language }, "no-store").then(({ data }) => {
+      if (data?.document !== "build_pick_list" || data.scope?.company_id !== company_id || data.scope.work_order !== work_order
+          || data.scope.locale !== language || typeof data.html !== "string" || !data.html.trim()) {
+        throw new ApiError("server", 502, "The parts list did not match the selected work order.");
+      }
+      return data.html;
+    });
+  },
   issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string; billing?: BillingDetails; shipment_id?: string }) =>
     call<Invoice>("POST", "issue_invoice", body).then((r) => r.data),
   getInvoice: (company_id: string, order_id: string, shipment_id?: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id, shipment_id }, "no-store").then((r) => r.data),

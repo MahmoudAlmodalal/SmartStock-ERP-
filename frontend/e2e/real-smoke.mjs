@@ -4137,7 +4137,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const started = (await action("assemble_order", '[data-test="order-assemble"]')).data;
     await order.locator('[data-status="assembling"]').waitFor();
     check("real: assembly reserves a work order for the default BOM", started.status === "assembling" && !!started.work_order);
-    const [parts] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="build-print"]').click()]);
+    const partsPrintRead = url => url.pathname.endsWith(".print_build_pick_list");
+    await admin.route(partsPrintRead, async route => {
+      const response = await route.fetch();
+      const envelope = await response.json();
+      await route.fulfill({ response, json: { ...envelope, message: {
+        ...envelope.message, scope: { ...envelope.message.scope, work_order: "wrong-work-order-fixture" },
+      } } });
+    }, { times: 1 });
+    const tabsBeforeParts = ctx.pages().length;
+    const printParts = order.locator('[data-test="build-print"]');
+    await printParts.click();
+    await admin.locator('[data-test="orders-error"]').waitFor({ timeout: 30000 });
+    const wrongPartsWithheld = ctx.pages().length === tabsBeforeParts;
+    const [parts, partsResponse] = await Promise.all([
+      ctx.waitForEvent("page", { timeout: 30000 }),
+      admin.waitForResponse(response => partsPrintRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+      printParts.click(),
+    ]);
+    const partsScope = (await partsResponse.json()).message.scope;
+    const partsQuery = new URL(partsResponse.url()).searchParams;
+    check("real: an unrelated build print stays closed and an exact retry opens the selected parts list",
+      wrongPartsWithheld && partsResponse.request().method() === "GET" && partsScope.company_id === company &&
+      partsScope.work_order === started.work_order && partsScope.locale === partsQuery.get("locale"));
     await parts.getByRole("heading", { name: "Parts list", exact: true }).waitFor();
     const partRow = parts.locator("tbody tr").filter({ hasText: part });
     const partCells = await partRow.locator("td").allTextContents();

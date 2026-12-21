@@ -576,4 +576,6 @@ def print_build_pick_list(company_id: str, work_order: str, format: str = "html"
     separator = "\u200f × " if locale == "ar" else " × "
     reference = f"{t['work_order']} {identifier(wo.name, locale)}, {product}{separator}{int(wo.qty)}"
     html = page(t["parts"], reference, [t["location"], t["sku"], t["description"], t["quantity"]], rows, locale=locale)
-    return _document(wo.name, "build_pick_list", html, format)
+    return {**_document(wo.name, "build_pick_list", html, format), "scope": {
+        "company_id": access.company_id, "work_order": wo.name, "locale": locale,
+    }}

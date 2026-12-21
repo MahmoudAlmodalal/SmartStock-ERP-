@@ -885,8 +885,12 @@ createServer(async (req, res) => {
     case "print_build_pick_list": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      if (!state.orders.some((x) => x.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
-      return send(res, 200, { message: { document: "build_pick_list", html: printPage(q, { de: "Kommissionierliste Montage", en: "Parts list", ar: "قائمة القطع" }, "A-01 RAM-001 2") } });
+      const order = state.orders.find((x) => x.work_order === q.get("work_order"));
+      if (!order) return fail(res, 404, "work_order_not_found", "Not found.");
+      return send(res, 200, { message: { document: "build_pick_list",
+        html: printPage(q, { de: "Kommissionierliste Montage", en: "Parts list", ar: "قائمة القطع" }, "A-01 RAM-001 2"),
+        scope: { company_id: companyId, work_order: order.work_order, locale: q.get("locale") ?? "de" },
+      } });
     }
     case "stock_report_csv": {
       if (company(companyId) !== true) return;
