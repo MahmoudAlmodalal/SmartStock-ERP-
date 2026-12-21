@@ -760,7 +760,7 @@ async function send(request: ReceiptRequest) {
   error.value = null;
   try {
     const { status, data } = await api.postReceipt(request);
-    if (!matchesPendingReceipt(data, request)) {
+    if (!matchesPendingReceipt(data, request) || !matchesReceiptTracking(data, request)) {
       throw new ApiError("server", 502, "Stock receipt did not match the reviewed movement.");
     }
     clearSettledReceipt(receiptKey, request.operation_ref);
@@ -923,6 +923,17 @@ function matchesPendingReceipt(record: ReceiptResult | undefined, request: Recei
     record.operation_ref === request.operation_ref && record.warehouse_id === request.warehouse_id &&
     record.location_id === request.location_id && record.product_id === request.product_id &&
     record.quantity === request.quantity && record.unit === request.expected_unit_code;
+}
+
+// Direct POST returns reviewed tracking identities; the read-only status endpoint intentionally redacts them.
+function matchesReceiptTracking(record: ReceiptResult, request: ReceiptRequest): boolean {
+  if (record.batch_number !== request.batch_number) return false;
+  if (!request.serial_numbers) return record.serial_numbers === undefined;
+  const actual = record.serial_numbers;
+  if (!Array.isArray(actual) || actual.some(serial => typeof serial !== "string") ||
+      actual.length !== request.serial_numbers.length) return false;
+  const expected = [...request.serial_numbers].sort();
+  return [...actual].sort().every((serial, index) => serial === expected[index]);
 }
 
 async function checkPendingReceipt() {

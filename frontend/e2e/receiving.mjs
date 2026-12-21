@@ -4900,8 +4900,31 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await receiver.locator('[data-test="receipt-batch"]').fill("TEST-LOT");
   await receiver.click('[data-test="review"]');
   await receiver.getByText("TEST-A, TEST-B", { exact: true }).waitFor();
-  await receiver.click('[data-test="confirm"]');
-  await receiver.locator('[data-test="done"]').getByText(/MOCK-SLE-/).waitFor();
+  let trackedReceiptPosts = 0;
+  let trackedMovement;
+  const observeTrackedReceipt = request => { if (isFixturePost(request, "post_receipt")) trackedReceiptPosts++; };
+  receiver.on("request", observeTrackedReceipt);
+  try {
+    await receiver.route(url => url.pathname.endsWith(".post_receipt"), async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 201);
+      const { message } = await response.json();
+      trackedMovement = message.movement_id;
+      assert.equal(message.batch_number, "TEST-LOT");
+      await route.fulfill({ response, json: { message: { ...message, serial_numbers: ["TEST-A", "WRONG-FIXTURE-SERIAL"] } } });
+    }, { times: 1 });
+    await receiver.click('[data-test="confirm"]');
+    const pending = receiver.locator('[data-test="pending"]');
+    await pending.waitFor();
+    await receiver.locator('[data-test="receipt-check-result"]').click();
+    await pending.locator('[data-test="view-recorded-receipt"]').click();
+    const readback = receiver.locator('[data-test="done"]');
+    await readback.locator('[data-test="receipt-read-only"]').waitFor();
+    check("a wrong tracked acknowledgement keeps the original movement for readback without another receipt",
+      trackedReceiptPosts === 1 && !!trackedMovement &&
+      (await readback.textContent()).includes(trackedMovement) &&
+      !(await readback.textContent()).includes("WRONG-FIXTURE-SERIAL"));
+  } finally { receiver.off("request", observeTrackedReceipt); }
 
   await scenario({ user: "admin" });
   const trace = admin.locator('[data-test="inventory-trace"]');
