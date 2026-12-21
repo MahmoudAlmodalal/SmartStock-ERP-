@@ -2254,6 +2254,51 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   } finally { admin.off("request", countRecoveryWrites); }
 }
 
+{
+  const admin = await open("admin");
+  const companyShelves = url => url.pathname.endsWith(".list_company_locations");
+  let failedScope;
+  let shelfWrites = 0;
+  const trackShelfWrites = request => {
+    if (["create_location", "update_location", "count_stock", "receive_supplier_order"].some(method => isFixturePost(request, method))) shelfWrites++;
+  };
+  admin.on("request", trackShelfWrites);
+  try {
+    await admin.route(companyShelves, async route => {
+      const requested = new URL(route.request().url());
+      failedScope = { company: requested.searchParams.get("company_id"), warehouse: requested.searchParams.get("warehouse_id") };
+      assert.equal(route.request().method(), "GET");
+      const valid = { location_id: "a0000000-0000-4000-8000-000000000008",
+        warehouse_id: failedScope.warehouse, location_code: "FIXTURE-VALID-SHELF", label: "", active: true };
+      const foreign = { ...valid, location_id: "a0000000-0000-4000-8000-000000000009",
+        warehouse_id: "a0000000-0000-4000-8000-000000000007", location_code: "FIXTURE-OTHER-SHELF" };
+      await route.fulfill({ json: { message: { warehouse_id: failedScope.warehouse, locations: [valid, foreign], total: 2 } } });
+    }, { times: 1 });
+    await admin.click('[data-test="nav-catalog"]');
+    const retryShelves = admin.locator('[data-test="shelf-read-retry"]');
+    await retryShelves.waitFor();
+    assert.equal(await admin.locator('[data-test="shelf"]').count(), 0);
+    assert.equal(await admin.locator('[data-test="count-shelf"] option').count(), 1);
+    const [verified] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return companyShelves(url) && response.ok() && response.request().method() === "GET"
+          && url.searchParams.get("company_id") === failedScope.company
+          && url.searchParams.get("warehouse_id") === failedScope.warehouse;
+      }),
+      retryShelves.click(),
+    ]);
+    const { message: recovered } = await verified.json();
+    await admin.locator('[data-test="shelves-loading"]').waitFor({ state: "detached" });
+    check("catalog rejects another warehouse's shelves and restores the selected list without a write",
+      !!failedScope.company && !!failedScope.warehouse && recovered.warehouse_id === failedScope.warehouse
+        && await admin.locator('[data-test="warehouse"]').inputValue() === failedScope.warehouse
+        && (await admin.locator('[data-test="shelf"]').count()) === recovered.locations.length
+        && recovered.locations.every(row => row.warehouse_id === failedScope.warehouse) && shelfWrites === 0
+        && await retryShelves.count() === 0);
+  } finally { admin.off("request", trackShelfWrites); }
+}
+
 // Orders: import, preview, duplicates, review, reserve, shortage, cancel (mock API).
 {
   const admin = await open("admin");

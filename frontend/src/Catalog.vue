@@ -69,6 +69,10 @@ const shelves = ref<ShelfRow[]>([]);
 const warehouseId = ref("");
 const loadingShelves = ref(false);
 const shelfError = ref<ApiError | null>(null);
+const canRetryShelves = computed(() => {
+  const issue = shelfError.value;
+  return issue !== null && (issue.uncertain || issue.status >= 500);
+});
 let shelfRevision = 0;
 const activeShelves = computed(() => loadingShelves.value || shelfError.value
   ? [] : shelves.value.filter((shelf) => shelf.active && shelf.warehouse_id === warehouseId.value));
@@ -1222,15 +1226,24 @@ async function loadShelves(id: string) {
   if (!id) return;
   try {
     const result = await api.shelves(props.companyId, id);
-    if (request === shelfRevision) shelves.value = result.locations;
+    if (request !== shelfRevision) return;
+    if (result?.warehouse_id !== id || !Array.isArray(result.locations)
+        || result.locations.some(row => row?.warehouse_id !== id || !row.location_id
+          || typeof row.location_code !== "string" || typeof row.active !== "boolean")) {
+      throw new ApiError("server", 502, "Shelf list did not match the selected warehouse.");
+    }
+    shelves.value = result.locations;
   } catch (failure) {
     if (request === shelfRevision) {
       shelves.value = [];
-      shelfError.value = failure as ApiError;
+      shelfError.value = failure instanceof ApiError ? failure : new ApiError("unknown", 0, "Could not read shelves.");
     }
   } finally {
     if (request === shelfRevision) loadingShelves.value = false;
   }
+}
+function retryShelves() {
+  if (warehouseId.value && canRetryShelves.value && !loadingShelves.value) void loadShelves(warehouseId.value);
 }
 watch(warehouseId, (id) => {
   shelves.value = [];
@@ -1339,7 +1352,10 @@ const catalogColumns=computed(()=>[
           <select v-model="warehouseId" :class="input" data-test="warehouse"><option v-for="w in warehouses" :key="w.warehouse_id" :value="w.warehouse_id">{{ w.name }} ({{ w.locations }})</option></select>
         </label>
         <p v-if="loadingShelves" role="status" class="mt-3" data-test="shelves-loading">{{ t("loading") }}</p>
-        <p v-else-if="shelfError" role="alert" class="mt-3 text-red-800 dark:text-red-300">{{ t("errors." + shelfError.code) }}</p>
+        <div v-else-if="shelfError" class="mt-3 space-y-2">
+          <p role="alert" class="text-red-800 dark:text-red-300">{{ t(canRetryShelves ? "loadFailed" : "errors." + shelfError.code) }}</p>
+          <button v-if="canRetryShelves" type="button" :class="button" data-test="shelf-read-retry" @click="retryShelves">{{ t("retry") }}</button>
+        </div>
         <ul class="mt-3 space-y-2" :aria-busy="loadingShelves">
           <li v-for="s in shelves" :key="s.location_id" class="flex flex-wrap items-center gap-3 text-sm" data-test="shelf">
             <span class="code">{{ s.location_code }}</span>

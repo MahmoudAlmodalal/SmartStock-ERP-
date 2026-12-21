@@ -814,7 +814,7 @@ describe("catalog warehouse switching", () => {
   const warehouses = ["A", "B", "C"].map((id) => ({
     warehouse_id: id, name: "Warehouse " + id, active: true, locations: 1,
   }));
-  const locations = (id: string) => ({ locations: [{
+  const locations = (id: string) => ({ warehouse_id: id, locations: [{
     location_id: id + "-01", warehouse_id: id, location_code: id + "-01", label: "", active: true,
   }] });
 
@@ -1195,6 +1195,27 @@ describe("catalog warehouse switching", () => {
     expect(acknowledgement).toContain("same-receipt");
     expect(acknowledgement).not.toContain("latest-order-entry");
     sessionStorage.clear();
+  });
+
+  it.each(["envelope", "row"] as const)("blocks a mismatched warehouse %s before a read-only retry", async mismatch => {
+    const bad = mismatch === "envelope"
+      ? { ...locations("A"), warehouse_id: "B" }
+      : { ...locations("A"), locations: [...locations("A").locations, ...locations("B").locations] };
+    const read = vi.spyOn(api, "shelves").mockResolvedValueOnce(bad).mockResolvedValueOnce(locations("A"));
+    const update = vi.spyOn(api, "updateShelf");
+    const count = vi.spyOn(api, "countStock");
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    expect(listedShelves()).toEqual([]);
+    expect(countShelfValue()).toBe("");
+    root.querySelector<HTMLButtonElement>('[data-test="shelf-read-retry"]')!.click();
+    await flush();
+    expect(listedShelves()).toEqual(["A-01"]);
+    expect(read.mock.calls).toEqual([["company", "A"], ["company", "A"]]);
+    expect(update).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
   });
 
   it("clears the previous shelf choice immediately and rejects out-of-order warehouse results", async () => {
