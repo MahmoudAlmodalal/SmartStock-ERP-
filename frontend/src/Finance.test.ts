@@ -28,10 +28,10 @@ describe("DATEV readback after an unclear write", () => {
   });
   afterEach(() => { app.unmount(); host.remove(); vi.restoreAllMocks(); });
 
-  it("requires the batch list after an unclear creation and does not submit the dates again", async () => {
+  it.each(["server", "unknown"] as const)("requires the batch list after an unclear %s creation without sending dates again", async code => {
     const read = vi.spyOn(api, "datevBatches").mockResolvedValueOnce({ batches: [] }).mockRejectedValueOnce(unavailable())
       .mockResolvedValueOnce({ batches: [prepared] });
-    const create = vi.spyOn(api, "createDatevBatch").mockRejectedValueOnce(unavailable());
+    const create = vi.spyOn(api, "createDatevBatch").mockRejectedValueOnce(new ApiError(code, 503, "Fixture result unavailable"));
     app.mount(host);
     await flush();
     enter("start", prepared.period_start);
@@ -81,10 +81,10 @@ describe("DATEV readback after an unclear write", () => {
     expect(decide).not.toHaveBeenCalled();
   });
 
-  it("reads a saved import decision and never sends the acceptance twice", async () => {
-    vi.spyOn(api, "datevBatches").mockResolvedValueOnce({ batches: [prepared] })
-      .mockResolvedValueOnce({ batches: [accepted] });
-    const decide = vi.spyOn(api, "decideDatevBatch").mockRejectedValueOnce(unavailable());
+  it.each(["server", "unknown"] as const)("reads an off-page %s import decision without sending acceptance twice", async code => {
+    const read = vi.spyOn(api, "datevBatches").mockResolvedValueOnce({ batches: [prepared] })
+      .mockResolvedValueOnce({ batches: [] }).mockResolvedValueOnce({ batches: [accepted] });
+    const decide = vi.spyOn(api, "decideDatevBatch").mockRejectedValueOnce(new ApiError(code, 503, "Fixture result unavailable"));
     app.mount(host);
     await flush();
     enter("reference", accepted.decision_reference!);
@@ -98,6 +98,8 @@ describe("DATEV readback after an unclear write", () => {
     await flush();
     expect(field("accept")).toBeNull();
     expect(field("batch").textContent).toContain("FIXTURE-IMPORT");
+    expect(field("batch-id").textContent).toBe(prepared.batch_id);
+    expect(read.mock.calls).toEqual([["company-a"], ["company-a"], ["company-a", prepared.batch_id]]);
     expect(decide).toHaveBeenCalledExactlyOnceWith({
       company_id: "company-a", batch_id: prepared.batch_id, status: "accepted", reference: "FIXTURE-IMPORT",
     });

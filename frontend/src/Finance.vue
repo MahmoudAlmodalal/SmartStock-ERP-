@@ -269,7 +269,8 @@ async function run(action: () => Promise<void>, write = false) {
     await action();
   } catch (failure) {
     error.value = failure instanceof ApiError ? failure : new ApiError("unknown", 0, "Could not complete the DATEV request.");
-    if (write && (!(failure instanceof ApiError) || failure.uncertain || failure.code === "idempotency_conflict")) {
+    if (write && (!(failure instanceof ApiError) || failure.uncertain || failure.status >= 500
+      || failure.code === "idempotency_conflict")) {
       readNeeded.value = true;
       outcomeUnclear.value = true;
     }
