@@ -341,7 +341,7 @@ On a disposable site, rehearse both interruption points with synthetic orders. A
 
 ## Check a supplier return after a missing reply
 
-In the same browser tab, open the supplier orders and choose **Check return status** for the affected order. Refreshing the tab keeps the order to check, not the original return command. The check does not issue stock or credit again. If there is no matching return voucher, keep the order on hold and give Operations the company, supplier order reference, most recent receipt reference and last confirmed state. An empty result is not permission to resend. If the tab was closed, have Operations reconcile before any new attempt.
+If the reply is missing or a temporary server error appears, open the supplier orders in the same tab and choose **Check return status** for the affected order. Refreshing the tab keeps the order to check, not the original return command. The check does not issue stock or credit again. If there is no matching return voucher, keep the order on hold and give Operations the company, supplier order reference, most recent receipt reference and last confirmed state. An empty result is not permission to resend. If the tab was closed, have Operations reconcile before any new attempt.
 
 A matching stock return voucher confirms the inventory movement, not the supplier's credit or payment. If SmartStock shows a distinct linked credit from a posted supplier bill, record both references. If the bill was recorded only as a reference, record the stock voucher and hand the bill reference to Finance for reconciliation. Do not mark the supplier credit or a refund as confirmed based on the stock voucher alone.
 

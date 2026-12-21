@@ -1801,7 +1801,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }
     await two.locator('[data-test="order-return"]').click();
     const lostReturn = await fixturePostReply(admin, "reverse_supplier_order",
-      () => review.locator('[data-test="supplier-return-confirm"]').click(), { loseReply: true });
+      () => review.locator('[data-test="supplier-return-confirm"]').click(), { replaceReplyStatus: 503 });
     const postedReturn = lostReturn.data;
     assert.equal(postedReturn.status, "returned");
     assert.ok(postedReturn.return_stock_entry);
@@ -1859,7 +1859,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }
     if (!exactReturn) console.log("fixture return balances before/after:", JSON.stringify([beforeReturn, await readReturnBalances()]));
     check("real: confirming one supplier return removes the previewed quantity from each receipt shelf", exactReturn);
-    check("real: lost supplier return recovers its original stock voucher after reload without a second write or a credit claim",
+    check("real: supplier return after a temporary server error recovers the stock voucher without a second write or credit claim",
       exactReturn && returnPosts === 1);
     check("real: returning the invoiced order voids the invoice", (await two.innerText()).includes("returned"));
     await stage("real-catalog-supplier-voided");
@@ -6966,7 +6966,7 @@ if (results.every(([, ok]) => ok)) {
     await confirmReturn.waitFor();
     let returnPosts = 0;
     finance.on("request", request => { if (isFixturePost(request, "reverse_supplier_order")) ++returnPosts; });
-    const originalReturn = await fixturePostReply(finance, "reverse_supplier_order", () => confirmReturn.click(), { loseReply: true });
+    const originalReturn = await fixturePostReply(finance, "reverse_supplier_order", () => confirmReturn.click(), { replaceReplyStatus: 503 });
     assert.ok(originalReturn.data.return_stock_entry && originalReturn.data.purchase_credit);
     assert.equal(originalReturn.data.purchase_invoice, returnBill.data.purchase_invoice);
     assert.notEqual(originalReturn.data.purchase_credit, returnBill.data.purchase_invoice);
@@ -6981,7 +6981,7 @@ if (results.every(([, ok]) => ok)) {
     await hold.waitFor({ state: "detached" });
     assert.equal(returnPosts, 1);
     assert.ok(!(await returned.innerText()).includes("supplier credit not verified"));
-    check("real: lost supplier return recovers the original stock issue and linked native credit without a second return", true);
+    check("real: supplier return after a temporary server error recovers the original stock issue and linked native credit", true);
 
     // A separate, newly received order keeps the two backup evidence orders and
     // the return rehearsal unchanged. The fixture Cash account is only a ledger.

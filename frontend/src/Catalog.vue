@@ -834,7 +834,9 @@ async function reverseOrder(o: SupplierOrder, review?: ReturnReview) {
       rememberSupplierOrder(updated);
       ++replenishmentRevision.value;
     } catch (failure) {
-      if (target && (failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain))) {
+      // A proxy can report a 5xx after either the stock issue or linked credit was saved.
+      if (target && (failure instanceof TypeError ||
+          (failure instanceof ApiError && (failure.uncertain || failure.status >= 500)))) {
         if (returnReview.value === review) returnReview.value = null;
         return;
       }

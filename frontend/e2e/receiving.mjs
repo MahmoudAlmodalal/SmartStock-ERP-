@@ -1793,9 +1793,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await invoicedOrder.locator('[data-test="order-invoice"]').isVisible());
   supplierReturns = 0;
   await invoicedOrder.locator('[data-test="order-return"]').click();
-  await review.locator('[data-test="supplier-return-confirm"]').click();
+  const postedSupplierReturn = await fixturePostReply(admin, "reverse_supplier_order",
+    () => review.locator('[data-test="supplier-return-confirm"]').click(), { replaceReplyStatus: 503 });
+  const pendingSupplierReturn = admin.locator('[data-test="supplier-return-hold"]');
+  await pendingSupplierReturn.getByText(postedSupplierReturn.body.order_id, { exact: true }).waitFor();
+  await admin.reload();
+  await pendingSupplierReturn.getByText(postedSupplierReturn.body.order_id, { exact: true }).waitFor();
+  await pendingSupplierReturn.locator('[data-test="supplier-return-check"]').click();
+  const recoveredSupplierReturn = admin.locator('[data-test="supplier-return-recovered"]');
+  await recoveredSupplierReturn.getByText(postedSupplierReturn.data.return_stock_entry, { exact: true }).waitFor();
+  await pendingSupplierReturn.waitFor({ state: "detached" });
   await admin.waitForSelector('[data-test="order-invoice-voided"]');
-  check("confirming a supplier return posts exactly once", supplierReturns === 1);
+  check("a supplier return with a temporary server error reads the original stock voucher without a second return",
+    supplierReturns === 1 && postedSupplierReturn.data.status === "returned");
   admin.off("request", countReturns);
   const returnedInvoice = admin.locator('[data-test="supplier-order"]').first();
   const returnEntry = await returnedInvoice.locator('[data-test="supplier-return-stock-entry"] bdi').textContent();
