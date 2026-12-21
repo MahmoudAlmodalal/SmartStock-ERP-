@@ -1,6 +1,10 @@
 """Quote pricing, fulfillment, and authorization on the fixture ERPNext site."""
 
+from base64 import b64decode
 from datetime import timedelta
+import json
+import os
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -31,6 +35,13 @@ class TestQuotes(IntegrationTestCase):
             quote = create_quote({"company_id": COMPANY_A, "customer_id": customer["customer_id"], "valid_until": frappe.utils.nowdate(),
                                   "price_list_id": price_list["price_list_id"], "lines": [{"product_id": PRODUCT_A, "quantity": 2}]})
             self.assertEqual(quote["total"], "31.00")
+            evidence = None
+            if os.environ.get("SMARTSTOCK_PILOT_PDF_EVIDENCE") == "1":
+                from smartstock.fixtures import _require_browser_fixture
+
+                _require_browser_fixture()
+                evidence = Path("/tmp/smartstock-synthetic-pilot-pdfs")
+                evidence.mkdir(mode=0o700, exist_ok=True)
             for language, direction, label in (("ar", "rtl", "عرض سعر"), ("en", "ltr", "Quote"), ("de", "ltr", "Angebot")):
                 rendered = print_quote(COMPANY_A, quote["quote_id"], locale=language)["html"]
                 self.assertIn(f'lang="{language}" dir="{direction}"', rendered)
@@ -41,6 +52,13 @@ class TestQuotes(IntegrationTestCase):
                 self.assertEqual((document["company_id"], document["quote_id"], document["locale"]),
                                  (COMPANY_A, quote["quote_id"], language))
                 self.assertTrue(document["pdf_base64"].startswith("JVBER"))
+                if evidence is not None and language in ("ar", "en"):
+                    (evidence / f"offer-{language}-quote.pdf").write_bytes(b64decode(document["pdf_base64"], validate=True))
+            if evidence is not None:
+                # Read back only synthetic quote identity and date; the verifier
+                # derives the expected SKU and amounts independently.
+                (evidence / "quote-expected.json").write_text(
+                    json.dumps({"reference": quote["quote_id"], "expiry": quote["valid_until"]}), encoding="utf-8")
             save_price_list({"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": "Spring", "expected_revision": price_list["revision"], "prices": {PRODUCT_A: "28"}})
             update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32"})
             request = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}

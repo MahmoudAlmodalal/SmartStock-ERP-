@@ -48,6 +48,41 @@ class TestPilotPDFEvidence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "assembled-ar-invoice.pdf: net, tax and total"):
                     verify(path)
 
+    def test_actual_quote_checks_identity_and_amounts_in_either_direction(self):
+        verify = VERIFIER["_verify_offer"]
+        reference = "abcd1234-abcd-4abc-babc-abcd12345678"
+        expiry = "2026-12-21"
+        english = f"Quote\n{reference} Valid until {expiry}\nRAM-001 2 15.50 31.00\nTotal excl. tax   EUR   31.00"
+        arabic = f"عرض سعر\n{expiry} صالح حتى {reference}\n31.00 15.50 2 RAM-001\n31.00   EUR   الإجمالي"
+        verify(english, english, reference, expiry)
+        verify(arabic, arabic, reference, expiry)
+        for source, replacement, reason in (
+            (reference, "aaaa" + reference[4:], "reference"),
+            (expiry, "2026-12-22", "expiry"),
+            ("RAM-001", "RAM-010", "line"),
+            ("RAM-001 2", "RAM-001 3", "line"),
+            ("2 15.50 31.00", "2 31.00 15.50", "line"),
+            ("EUR   31.00", "USD   31.00", "currency"),
+            ("EUR   31.00", "EUR   32.00", "currency"),
+        ):
+            with self.subTest(reason=reason, replacement=replacement):
+                wrong = english.replace(source, replacement)
+                with self.assertRaisesRegex(ValueError, reason):
+                    verify(wrong, wrong, reference, expiry)
+        with self.assertRaisesRegex(ValueError, "reference"):
+            verify(english.replace(reference, "a" + reference), english, reference, expiry)
+
+    def test_manifest_holds_only_canonical_synthetic_quote_identity(self):
+        load = VERIFIER["_offer_identity"]
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            manifest = path / "quote-expected.json"
+            manifest.write_text('{"reference":"abcd1234-abcd-4abc-babc-abcd12345678","expiry":"2026-12-21"}')
+            self.assertEqual(load(path), ("abcd1234-abcd-4abc-babc-abcd12345678", "2026-12-21"))
+            manifest.write_text('{"reference":"abcd1234-abcd-4abc-babc-abcd12345678","expiry":"20261221"}')
+            with self.assertRaisesRegex(ValueError, "expiry"):
+                load(path)
+
     def test_address_margin_uses_visual_edges_even_with_mixed_font_boxes(self):
         edges = VERIFIER["_address_edges"]
         base = """<html xmlns="http://www.w3.org/1999/xhtml"><body><page>

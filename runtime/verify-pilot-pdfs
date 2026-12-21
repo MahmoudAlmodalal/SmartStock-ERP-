@@ -1,7 +1,9 @@
 """Verify essential identifiers in synthetic ERPNext PDFs, not human print quality."""
 
 import argparse
+from datetime import date
 from decimal import Decimal
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -10,6 +12,9 @@ from xml.etree import ElementTree
 LANGUAGES = ("ar", "en", "de")
 KINDS = {"stocked": ("pick", "delivery", "invoice"), "assembled": ("parts", "delivery", "invoice")}
 QUOTED_LANGUAGES = ("ar", "en")
+OFFER_SKU = "RAM-001"
+OFFER_LINE = tuple(map(Decimal, ("2", "15.50", "31.00")))
+_UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 QUOTED_SERIAL = "DIRECT-QUOTE-PC-001"
 QUOTED_AMOUNT = Decimal("425.50")
 REPLACEMENT_PRICE = Decimal("499.00")
@@ -40,7 +45,7 @@ def _extract(path: Path, layout: str) -> str:
 def _contains(text: str, identifier: str) -> bool:
     # Poppler may insert spaces or line breaks between text runs. Preserve
     # identifier ordering and reject a substring within another SKU.
-    pattern = r"(?<![A-Z0-9-])" + r"\s*".join(map(re.escape, identifier)) + r"(?![A-Z0-9-])"
+    pattern = r"(?<![A-Za-z0-9-])" + r"\s*".join(map(re.escape, identifier)) + r"(?![A-Za-z0-9-])"
     return re.search(pattern, text) is not None
 
 
@@ -94,6 +99,7 @@ def _expected_pdfs():
     expected = {f"{flow}-{language}-{kind}.pdf": (flow, kind)
                 for flow, kinds in KINDS.items() for language in LANGUAGES for kind in kinds}
     expected.update({f"quoted-{language}-invoice.pdf": ("quoted", "invoice") for language in QUOTED_LANGUAGES})
+    expected.update({f"offer-{language}-quote.pdf": ("offer", "quote") for language in QUOTED_LANGUAGES})
     return expected
 
 
@@ -107,11 +113,37 @@ def _verify_quoted_invoice(text: str, layout_text: str) -> None:
         raise ValueError("quoted invoice total differs from the agreed amount")
 
 
+def _offer_identity(directory: Path) -> tuple[str, str]:
+    value = json.loads((directory / "quote-expected.json").read_text(encoding="utf-8"))
+    if not isinstance(value, dict) or value.keys() != {"reference", "expiry"}:
+        raise ValueError("invalid synthetic quote identity")
+    reference, expiry = value["reference"], value["expiry"]
+    if not isinstance(reference, str) or not _UUID.fullmatch(reference):
+        raise ValueError("invalid synthetic quote reference")
+    if not isinstance(expiry, str) or date.fromisoformat(expiry).isoformat() != expiry:
+        raise ValueError("invalid synthetic quote expiry")
+    return reference, expiry
+
+
+def _verify_offer(text: str, layout_text: str, reference: str, expiry: str) -> None:
+    if not _contains(text, reference):
+        raise ValueError("quote reference is not extractable in its original order")
+    if not _contains(text, expiry):
+        raise ValueError("quote expiry is not extractable in its original order")
+    rows = [tuple(map(Decimal, _NUMBER.findall(line))) for line in layout_text.splitlines()
+            if _contains(line, OFFER_SKU)]
+    if rows not in ([OFFER_LINE], [OFFER_LINE[::-1]]):
+        raise ValueError("quote line does not show the expected SKU, two units, unit price and line amount")
+    if _summary_amounts(layout_text) != (OFFER_LINE[-1],):
+        raise ValueError("quote net total or currency differs from the synthetic offer")
+
+
 def verify(directory: Path) -> int:
     expected = _expected_pdfs()
     found = {path.name for path in directory.glob("*.pdf")}
     if found != expected.keys():
         raise ValueError(f"Missing synthetic PDFs: {sorted(expected.keys() - found)}; unexpected: {sorted(found - expected.keys())}")
+    # Load only for the actual offer so previous document checks remain independent.
     for name, (flow, kind) in sorted(expected.items()):
         path = directory / name
         data = path.read_bytes()
@@ -122,6 +154,13 @@ def verify(directory: Path) -> int:
         internal = kind in {"pick", "parts"}
         if not internal and any(_contains(text, shelf) for shelf in SHELF_CODES):
             raise ValueError(f"{name}: a customer PDF exposed an internal shelf code")
+        if flow == "offer":
+            try:
+                _verify_offer(text, layout_text, *_offer_identity(directory))
+            except ValueError as error:
+                raise ValueError(f"{name}: {error}") from error
+            print(f"PASS {name}: pre-conversion reference, expiry, SKU, quantity and net EUR amounts verified")
+            continue
         if flow == "quoted":
             try:
                 _verify_quoted_invoice(text, layout_text)
