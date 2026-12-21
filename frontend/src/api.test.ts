@@ -18,6 +18,10 @@ describe("API error normalization", () => {
   it("treats server errors as uncertain", () => {
     expect(toApiError(502, null).uncertain).toBe(true);
   });
+  it("preserves a return quantity mismatch as a definitive reconciliation hold", () => {
+    const error = toApiError(409, { error: { code: "return_quantity_conflict" } });
+    expect([error.code, error.status, error.uncertain]).toEqual(["return_quantity_conflict", 409, false]);
+  });
   it("does not trust unknown codes", () => {
     expect(toApiError(409, { error: { code: "made_up", message: "x" } }).code).toBe("unknown");
   });

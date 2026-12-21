@@ -1190,6 +1190,7 @@ const de: typeof en = {
     supplier_payment_invoice_changed: "Die Lieferantenrechnung hat sich seit der Prüfung geändert. Bei diesem Versuch wurde keine Zahlung erfasst. Lade und prüfe die aktuelle Rechnung.",
     supplier_payment_draft_mismatch: "Der Zahlungsentwurf passte nicht zur Rechnung und zu den Zahlungsdaten. Bei diesem Versuch wurde keine Zahlung erfasst. Prüfe die Rechnung vor einem neuen Versuch.",
     payables_configuration: "Vor der Buchung den freigegebenen Lieferanten und die Konten zuordnen.",
+    return_quantity_conflict: "Die erfassten Rückgabemengen stimmen nicht mit dieser Lieferung überein. Kläre die Mengen vor dem Fortfahren mit der Lagerleitung.",
     return_quarantine_unavailable: "Die Retourenquarantäne muss aktiv und von Verkaufsbeständen getrennt sein.",
     invoice_billing_review: "Bitte Käuferdaten und freigegebene Steuereinstellungen vor der Rechnung prüfen.",
     datev_batch_not_found: "Der DATEV-Buchungsstapel wurde nicht gefunden.",

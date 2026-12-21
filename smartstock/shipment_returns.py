@@ -1,6 +1,5 @@
 """Quantities and history for installment returns against one ERPNext delivery."""
 
-from collections import Counter
 from decimal import Decimal
 
 import frappe
@@ -9,20 +8,22 @@ from smartstock import return_identities
 from smartstock.access import AccessError
 from smartstock.orders import PRODUCT, _invalid
 from smartstock.receipt_rules import serial_numbers
+from smartstock.return_quantities import ReturnQuantityConflict, remaining_by_item
 
 SHIPMENT_RETURN = "SmartStock Shipment Return"
 
 
 def remaining(order):
     original = frappe.get_doc("Delivery Note", order.delivery_note)
-    counts = Counter()
-    for item in original.items:
-        counts[item.item_code] += Decimal(str(item.qty))
     names = frappe.get_all("Delivery Note", {"return_against": original.name, "is_return": 1, "docstatus": 1}, pluck="name")
-    if names:
-        for item in frappe.get_all("Delivery Note Item", {"parent": ["in", names], "parenttype": "Delivery Note"}, ["item_code", "qty"]):
-            counts[item.item_code] -= abs(Decimal(str(item.qty)))
-    return original, +counts
+    returned = frappe.get_all("Delivery Note Item", {"parent": ["in", names], "parenttype": "Delivery Note"},
+                              ["item_code", "qty"]) if names else ()
+    try:
+        counts = remaining_by_item(((item.item_code, item.qty) for item in original.items),
+                                  ((item.item_code, item.qty) for item in returned))
+    except ReturnQuantityConflict:
+        raise AccessError("return_quantity_conflict", 409, "The recorded returns do not match the original delivery quantities.") from None
+    return original, counts
 
 
 def _remaining_installment(order):

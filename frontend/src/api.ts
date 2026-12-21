@@ -92,6 +92,7 @@ export type ApiErrorCode =
   | "order_cost_rehearsal_unavailable"
   | "payables_cutoff_unverified"
   | "receivables_unverified"
+  | "return_quantity_conflict"
   | "return_quarantine_unavailable"
   | "payables_configuration"
   | "supplier_payment_draft_mismatch"
@@ -181,6 +182,7 @@ const KNOWN: ApiErrorCode[] = [
   "datev_batch_not_found",
   "datev_configuration",
   "datev_empty",
+  "return_quantity_conflict",
   "return_quarantine_unavailable",
   "payables_configuration",
   "supplier_payment_draft_mismatch",
