@@ -5602,17 +5602,25 @@ function setCompanyBFixtureMembership(enabled) {
     } finally { admin.off("request", observePreparation); }
     check("real: opening the native serial scanner only reads the tracking mode",
       JSON.stringify(preparationCalls) === JSON.stringify([["GET", "build_completion_options"]]));
-    const lost = await act("complete_build", "build-serial-confirm", { loseReply: true });
-    const pending = admin.locator('[data-test="build-serial-pending"]');
-    await pending.waitFor();
-    await admin.reload();
-    await pending.getByText(serial, { exact: true }).waitFor();
-    const replay = await fixturePostReply(admin, "complete_build", () => admin.locator('[data-test="build-serial-retry"]').click());
-    await order.locator('[data-status="picked"]').waitFor();
-    assert.deepEqual(replay.body, lost.body);
-    assert.equal(replay.data.device_serial, serial);
-    assert.equal(replay.data.stock_entry, lost.data.stock_entry);
-    check("real: reloading and retrying a tracked build preserves its serial and native entry", true);
+    let completionWrites = 0;
+    const countCompletion = request => { if (isFixturePost(request, "complete_build")) completionWrites++; };
+    admin.on("request", countCompletion);
+    let replay;
+    try {
+      const lost = await act("complete_build", "build-serial-confirm", { replaceReplyStatus: 503 });
+      const pending = admin.locator('[data-test="build-serial-pending"]');
+      await pending.waitFor();
+      await admin.reload();
+      await pending.getByText(serial, { exact: true }).waitFor();
+      assert.equal(completionWrites, 1);
+      replay = await fixturePostReply(admin, "complete_build", () => admin.locator('[data-test="build-serial-retry"]').click());
+      await order.locator('[data-status="picked"]').waitFor();
+      assert.deepEqual(replay.body, lost.body);
+      assert.equal(replay.data.device_serial, serial);
+      assert.equal(replay.data.stock_entry, lost.data.stock_entry);
+      check("real: a temporary tracked completion error recovers the original serial and native entry after reload",
+        completionWrites === 2);
+    } finally { admin.off("request", countCompletion); }
 
     const inspect = order.locator('[data-test="assembly-inspection-status"]');
     const hold = order.locator('[data-test="assembly-dispatch-block"]');

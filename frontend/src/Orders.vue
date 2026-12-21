@@ -917,7 +917,7 @@ async function sendTrackedCompletion(attempt: TrackedCompletion) {
     clearTrackedCompletion(attempt);
     buildSerialForm.value = null;
   } catch (error) {
-    if (error instanceof ApiError && !error.uncertain
+    if (error instanceof ApiError && !error.uncertain && error.status < 500
       && !["authentication_required", "permission_denied"].includes(error.code)) clearTrackedCompletion(attempt);
     throw error;
   }

@@ -2532,21 +2532,22 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const sellerInput = admin.locator('[data-test="import-seller"]');
     const marketInput = admin.locator('[data-test="import-marketplace"]');
     const [savedSeller, savedMarket] = await Promise.all([sellerInput.inputValue(), marketInput.inputValue()]);
-    const lostCompletion = await fixturePostReply(admin, "complete_build", () => confirmSerial.click(), { loseReply: true });
+    const lostCompletion = await fixturePostReply(admin, "complete_build", () => confirmSerial.click(), { replaceReplyStatus: 503 });
     const pendingBuild = admin.locator('[data-test="build-serial-pending"]');
     await pendingBuild.waitFor();
     await admin.reload();
     await pendingBuild.getByText("FINISHED-FIXTURE-001", { exact: true }).waitFor();
-    check("a reload recovers the scanned completion without posting it automatically", buildPostBodies.length === 1);
+    check("a temporary tracked completion error survives reload without a second submission", buildPostBodies.length === 1);
     const replay = await fixturePostReply(admin, "complete_build", () => admin.locator('[data-test="build-serial-retry"]').click(), {
       failNextRead: "list_orders",
     });
     const acknowledged = build.locator('[data-test="build-serial-confirmed"]');
     await acknowledged.getByText("FINISHED-FIXTURE-001", { exact: true }).waitFor();
     await admin.locator('[data-test="orders-refresh"]').waitFor();
-    check("an interrupted assembly completion after reload reuses the scanned serial and original request",
+    check("retrying a tracked completion reuses the scanned serial and original request",
       JSON.stringify(replay.body) === JSON.stringify(lostCompletion.body) && buildPostBodies.length === 2
-        && replay.data.device_serial === "FINISHED-FIXTURE-001");
+        && replay.data.device_serial === "FINISHED-FIXTURE-001"
+        && replay.data.work_order === lostCompletion.data.work_order && replay.data.work_order === lostCompletion.body.work_order);
     await admin.locator('[data-test="orders-refresh"]').click();
     await acknowledged.waitFor();
     await admin.locator('[data-test="orders-refresh"]').waitFor({ state: "detached" });
