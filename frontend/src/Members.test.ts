@@ -129,7 +129,12 @@ it("does not expose blank company settings when the first read fails", async () 
   }
 });
 
-it.each([true, false])("checks saved settings by reading when the save reply was lost (match %s)", async matches => {
+it.each([
+  ["network", 0, true],
+  ["network", 0, false],
+  ["unknown", 503, true],
+  ["unknown", 503, false],
+] as const)("checks saved settings by reading after %s (%s), match %s", async (code, status, matches) => {
   vi.spyOn(api, "members").mockResolvedValue({
     members: [{ user: "admin", name: "Admin", role: "Administrator", active: true, enabled: true, can_receive: false }], total: 1,
   });
@@ -139,7 +144,7 @@ it.each([true, false])("checks saved settings by reading when the save reply was
   const read = vi.spyOn(api, "profile").mockResolvedValueOnce(profile)
     .mockRejectedValueOnce(new ApiError("server", 503, "Read temporarily unavailable"))
     .mockResolvedValueOnce(matches ? { ...profile, legal_name: "After", profile_revision: "c".repeat(64) } : profile);
-  const save = vi.spyOn(api, "saveProfile").mockRejectedValueOnce(new ApiError("network", 0, "Reply lost"));
+  const save = vi.spyOn(api, "saveProfile").mockRejectedValueOnce(new ApiError(code, status, "Reply unavailable"));
   const root = document.createElement("div");
   const app = createApp(Members, { companyId: "A", selfLogin: "admin", canManageOwners: false, canEditProfile: true });
   try {

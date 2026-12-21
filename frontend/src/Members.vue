@@ -168,7 +168,7 @@ async function saveProfile() {
     } catch (failure) {
       if (revision !== profileReadRevision || !props.canEditProfile) return;
       if (failure instanceof ApiError && failure.code === "stale_company_profile") profileConflict.value = true;
-      else if (failure instanceof ApiError && failure.uncertain) profileSaveReadback.value = body;
+      else if (failure instanceof ApiError && (failure.uncertain || failure.status >= 500)) profileSaveReadback.value = body;
       else throw failure;
     }
   }, false);

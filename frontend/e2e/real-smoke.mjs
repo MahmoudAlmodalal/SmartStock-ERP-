@@ -3154,7 +3154,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       }
     };
     admin.on("request", trackProfileWrites);
-    const savedProfile = await fixturePostReply(admin, "update_company_profile", () => saveProfile.click(), { loseReply: true });
+    const savedProfile = await fixturePostReply(admin, "update_company_profile",
+      () => saveProfile.click(), { replaceReplyStatus: 503 });
     const checkProfileSave = admin.locator('[data-test="profile-check-save"]');
     await checkProfileSave.waitFor();
     assert(await saveProfile.isDisabled());
@@ -3165,12 +3166,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const checked = (await observedProfile.json()).message;
     await admin.locator('[data-test="profile-save-readback"]').getByText("The saved settings match your changes.").waitFor();
     admin.off("request", trackProfileWrites);
-    check("real: a lost company profile save reply is verified by reading without a second write",
+    check("real: a temporary company profile error reads the saved settings without a second write",
       writes.join(",") === "update_company_profile" && savedProfile.body.max_line_quantity === 500
         && savedProfile.body.notify_dispatch === true && savedProfile.data.legal_name === "Smoke Company GmbH"
         && checked.company_id === savedProfile.data.company_id && checked.max_line_quantity === 500
         && /^[0-9a-f]{64}$/.test(savedProfile.body.expected_revision)
         && savedProfile.body.expected_revision === restoredProfile.profile_revision
+        && checked.profile_revision === savedProfile.data.profile_revision
         && checked.profile_revision !== restoredProfile.profile_revision);
     await admin.reload();
     await admin.waitForSelector('[data-test="profile-legal-name"]', { timeout: 45000 });

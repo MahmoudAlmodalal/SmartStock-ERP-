@@ -1470,15 +1470,27 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   let profileWrites = 0;
   const track = request => { if (isFixturePost(request, "update_company_profile")) profileWrites++; };
   page.on("request", track);
-  const profileReply = await fixturePostReply(page, "update_company_profile", () => page.click('[data-test="profile-save"]'), { loseReply: true });
-  const checkProfileSave = page.locator('[data-test="profile-check-save"]');
-  await checkProfileSave.waitFor();
-  assert(await page.locator('[data-test="profile-save"]').isDisabled());
-  await checkProfileSave.click();
-  await page.locator('[data-test="profile-save-readback"]').getByText("The saved settings match your changes.").waitFor();
-  page.off("request", track);
-  check("a missing profile acknowledgement is checked without a second write",
-    profileWrites === 1 && profileReply.body.max_line_quantity === 25);
+  try {
+    const profileReply = await fixturePostReply(page, "update_company_profile",
+      () => page.click('[data-test="profile-save"]'), { replaceReplyStatus: 503 });
+    const checkProfileSave = page.locator('[data-test="profile-check-save"]');
+    await checkProfileSave.waitFor();
+    assert(await page.locator('[data-test="profile-save"]').isDisabled());
+    const [observedProfile] = await Promise.all([
+      page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.request().method() === "GET" && response.ok() && getProfile(url)
+          && url.searchParams.get("company_id") === profileReply.body.company_id;
+      }),
+      checkProfileSave.click(),
+    ]);
+    const { message: checked } = await observedProfile.json();
+    await page.locator('[data-test="profile-save-readback"]').getByText("The saved settings match your changes.").waitFor();
+    check("a temporary company profile error reads the saved settings without a second write",
+      profileWrites === 1 && checked.company_id === profileReply.body.company_id
+        && checked.profile_revision === profileReply.data.profile_revision
+        && checked.max_line_quantity === 25 && checked.notify_dispatch === true);
+  } finally { page.off("request", track); }
   await shot(page, "erp-company-profile");
   await page.reload();
   await page.waitForSelector('[data-test="profile-notify-dispatch"]');
