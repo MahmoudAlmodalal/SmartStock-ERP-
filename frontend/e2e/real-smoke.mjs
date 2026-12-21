@@ -3693,13 +3693,49 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       firstAuditCompany = new URL(route.request().url()).searchParams.get("company_id");
       result.total = Math.max(result.total, result.page_size + 1);
       await route.fulfill({ response, json: envelope });
-    }, { times: 1 });
+    }, { times: 2 });
     await admin.click('[data-test="nav-reports"]');
     await Promise.all([
       auditRows.first().waitFor({ timeout: 30000 }),
       workFigure.waitFor({ timeout: 30000 }),
     ]);
     const secondAuditPage = url => url.pathname.endsWith(".operations_audit") && url.searchParams.get("page") === "2";
+    const auditPage = auditPanel.locator('[data-test="reports-audit-page"]');
+    const initialAuditPage = await auditPage.innerText();
+    const firstAuditRows = await auditRows.allTextContents();
+    await admin.route(secondAuditPage, async route => {
+      const response = await route.fetch();
+      const envelope = await response.json();
+      await route.fulfill({ response, json: { ...envelope, message: {
+        ...envelope.message, page: 1, rows: [],
+      } } });
+    }, { times: 1 });
+    const [wrongAuditPage] = await Promise.all([
+      admin.waitForResponse(response => secondAuditPage(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+      auditPanel.getByRole("button", { name: "Next", exact: true }).click(),
+    ]);
+    await retry.waitFor({ timeout: 30000 });
+    const keptAuditPage = await auditPage.innerText() === initialAuditPage &&
+      JSON.stringify(await auditRows.allTextContents()) === JSON.stringify(firstAuditRows);
+    const [exactAuditPage] = await Promise.all([
+      admin.waitForResponse(response => secondAuditPage(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+      retry.click(),
+    ]);
+    await retry.waitFor({ state: "detached", timeout: 30000 });
+    const pageTextIs = (text, same) =>
+      admin.waitForFunction(([expected, equal]) => {
+        const pager = document.querySelector('[data-test="reports-audit-page"]');
+        return pager && (pager.textContent?.trim() === expected.trim()) === equal;
+      }, [text, same], { timeout: 30000 });
+    await pageTextIs(initialAuditPage, false);
+    const exactAuditData = (await exactAuditPage.json()).message;
+    check("real: audit rejects the wrong page without replacing verified rows and retries the exact ERPNext page",
+      keptAuditPage && (await wrongAuditPage.json()).message.page === 1 && exactAuditPage.request().method() === "GET" &&
+      wrongAuditPage.url() === exactAuditPage.url() && exactAuditData.company_id === firstAuditCompany &&
+      exactAuditData.page === 2 && (await auditPage.innerText()) !== initialAuditPage);
+    await auditPanel.getByRole("button", { name: "Previous", exact: true }).click();
+    await pageTextIs(initialAuditPage, true);
+    await auditRows.first().waitFor({ timeout: 30000 });
     await admin.route(secondAuditPage, route => route.fulfill({
       status: 403, json: { error: { code: "permission_denied", message: "Fixture: audit access refused." } },
     }), { times: 1 });

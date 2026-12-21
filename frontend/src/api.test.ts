@@ -307,6 +307,31 @@ describe("live verification reads", () => {
     }
   });
 
+  it.each([
+    { company_id: "another-company" },
+    { page: 1 },
+    { page_size: 0 },
+    { total: -1 },
+    { rows: null },
+  ])("rejects an unverified audit page (%j)", async mismatch => {
+    const page = { company_id: "company", page: 2, page_size: 25, total: 26,
+      rows: [{ name: "audit-26", creation: "2026-12-12 10:00:00", action: "verified", actor: "operator", target_user: "warehouse" }] };
+    const response = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const fetchRead = vi.fn().mockResolvedValueOnce(response({ ...page, ...mismatch })).mockResolvedValueOnce(response(page));
+    vi.stubGlobal("fetch", fetchRead);
+    try {
+      await expect(api.operationsAudit("company", 2)).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(api.operationsAudit("company", 2)).resolves.toEqual(page);
+      expect(fetchRead).toHaveBeenCalledTimes(2);
+      for (const [url, options] of fetchRead.mock.calls) {
+        expect(url).toBe("/api/method/smartstock.api.v1.operations_audit?company_id=company&page=2");
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("requests one opted-in partial bill review without caching or a write", async () => {
     const get = vi.fn().mockResolvedValue({
       ok: true, status: 200, json: async () => ({ message: { order_id: "order", currency: "EUR", invoices: [], receipt_lines: [] } }),

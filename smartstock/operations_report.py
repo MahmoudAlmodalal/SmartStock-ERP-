@@ -1493,7 +1493,8 @@ def audit(company_id, page=None, page_size=None):
     page, size, offset = page_window(page, page_size)
     filters = {"company": access.company_id}
     rows = frappe.get_all(AUDIT, filters, ["name", "creation", "action", "actor", "target_user"], order_by="creation desc, name asc", limit_start=offset, limit_page_length=size)
-    return {"rows": rows, "page": page, "page_size": size, "total": frappe.db.count(AUDIT, filters)}
+    return {"company_id": access.company_id, "rows": rows, "page": page, "page_size": size,
+            "total": frappe.db.count(AUDIT, filters)}
 
 
 def stock_ageing(company_id, as_of):

@@ -920,7 +920,16 @@ export const api = {
   scheduleBuild: (body: { company_id: string; bom: string; quantity: number; planned_start: string; operation_reference: string }) =>
     call<{ work_order: string | null; status: string; shortages: { item_code: string; missing: number }[] }>("POST", "schedule_build", body).then((r) => r.data),
   operationsAudit: (company_id: string, page: number) =>
-    call<{ rows: AuditRow[]; page: number; page_size: number; total: number }>("GET", "operations_audit", { company_id, page }).then((r) => r.data),
+    call<{ company_id: string; rows: AuditRow[]; page: number; page_size: number; total: number }>(
+      "GET", "operations_audit", { company_id, page }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.page !== page || !Number.isSafeInteger(data.page_size)
+          || data.page_size < 1 || !Number.isSafeInteger(data.total) || data.total < 0
+          || !Array.isArray(data.rows) || data.rows.length > data.page_size) {
+        throw new ApiError("server", 502, "Audit history did not match the requested company and page.");
+      }
+      return data;
+    }),
   stockAgeing: (company_id: string, as_of: string) =>
     call<{ company_id: string; as_of: string; filename: string; csv: string }>("GET", "stock_ageing_csv", { company_id, as_of }, "no-store").then((r) => r.data),
   recordAssemblyInspection: (body: AssemblyInspectionRequest) =>

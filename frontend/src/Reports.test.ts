@@ -40,7 +40,7 @@ describe("stock ageing report download", () => {
       sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
       stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
     });
-    vi.spyOn(api, "operationsAudit").mockResolvedValue({ rows: [], total: 0, page: 1, page_size: 20 });
+    vi.spyOn(api, "operationsAudit").mockResolvedValue({ company_id: "company-a", rows: [], total: 0, page: 1, page_size: 20 });
   });
 
   afterEach(() => {
@@ -273,7 +273,7 @@ describe("stock ageing report download", () => {
     const pending = new Promise<typeof summary>(done => { resolve = done; });
     const summaryRead = vi.mocked(api.operationsSummary).mockRejectedValueOnce(new Error("Offline")).mockReturnValueOnce(pending);
     const auditRead = vi.mocked(api.operationsAudit).mockResolvedValueOnce({
-      rows: [{ name: "audit-1", creation: "2026-12-12 10:00:00", action: "Existing audit action", actor: "operator", target_user: "warehouse" }],
+      company_id: "company-a", rows: [{ name: "audit-1", creation: "2026-12-12 10:00:00", action: "Existing audit action", actor: "operator", target_user: "warehouse" }],
       total: 1, page: 1, page_size: 20,
     });
     const backlogRead = vi.spyOn(api, "backlog").mockResolvedValue([]);
@@ -301,7 +301,7 @@ describe("stock ageing report download", () => {
     const row = (name: string) => ({
       name, creation: "2026-12-12 10:00:00", action: name, actor: "operator", target_user: "warehouse",
     });
-    const first = { rows: [row("Newest audit action")], total: 21, page: 1, page_size: 20 };
+    const first = { company_id: "company-a", rows: [row("Newest audit action")], total: 21, page: 1, page_size: 20 };
     const second = { ...first, rows: [row("Earlier audit action")], page: 2 };
     const auditRead = vi.mocked(api.operationsAudit).mockResolvedValueOnce(first)
       .mockRejectedValueOnce(new Error("Temporary read failure")).mockResolvedValueOnce(second);
@@ -334,7 +334,7 @@ describe("stock ageing report download", () => {
   ] as const)("clears the previous audit page and stops retry on access refusal (%s)", async (code, status, label) => {
     const backlogRead = vi.spyOn(api, "backlog").mockResolvedValue([]);
     const auditRead = vi.mocked(api.operationsAudit).mockResolvedValueOnce({
-      rows: [{ name: "audit-1", creation: "2026-12-12 10:00:00", action: "Prior audit event", actor: "operator", target_user: "warehouse" }],
+      company_id: "company-a", rows: [{ name: "audit-1", creation: "2026-12-12 10:00:00", action: "Prior audit event", actor: "operator", target_user: "warehouse" }],
       total: 21, page: 1, page_size: 20,
     }).mockRejectedValueOnce(new ApiError(code, status, "Audit unavailable"));
     await mount();

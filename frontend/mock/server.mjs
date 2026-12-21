@@ -947,7 +947,7 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       if (!["Owner", "Administrator"].includes(u.role)) return fail(res, 403, "permission_denied", "Reporting access is required.");
       if (m[1] === "operations_audit") {
-        return send(res, 200, { message: { rows: [], page: 1, page_size: 25, total: 0 } });
+        return send(res, 200, { message: { company_id: companyId, rows: [], page: Number(q.get("page") ?? 1), page_size: 25, total: 0 } });
       }
       if (m[1] === "stock_ageing_csv") {
         return send(res, 200, { message: { company_id: companyId, as_of: q.get("as_of"), filename: `stock-ageing-${q.get("as_of")}.csv`, csv: "sku,warehouse,shelf,quantity,average_age_days\n" } });
