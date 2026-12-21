@@ -415,6 +415,31 @@ describe("order pick list selection", () => {
     ] });
   });
 
+  it.each(["picking", "confirmed"] as const)(
+    "reviews staged and remaining quantities before any write, even when the list status is %s",
+    async status => {
+      const fresh = { ...pick("A").lines[0], quantity: 2, reservation_id: "remaining-reservation" };
+      vi.mocked(api.orders).mockResolvedValue({ orders: [{ ...order("A"), status }, order("B")], total: 2 });
+      const read = vi.spyOn(api, "pickList").mockResolvedValue({
+        lines: [fresh], picked: [{ ...fresh, quantity: 3, reservation_id: "staged-reservation" }],
+      });
+      const post = vi.spyOn(api, "confirmPick").mockResolvedValue({ status: "picked" });
+      await mount();
+      expect(row("A").querySelector('[data-test="pick-result-unconfirmed"]')).toBeNull();
+      row("A").querySelector<HTMLButtonElement>('[data-test="order-pick"]')!.click();
+      await flush();
+      expect(read.mock.calls).toEqual([["fixture-company", "A"]]);
+      expect(post).not.toHaveBeenCalled();
+      expect(row("A").querySelector('[data-test="picked-line"]')?.textContent).toContain("× 3");
+      expect(row("A").querySelector<HTMLInputElement>('[data-test="collect-qty"]')?.value).toBe("2");
+      row("A").querySelector<HTMLButtonElement>('[data-test="pick-collected"]')!.click();
+      await flush();
+      expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        order_id: "A", picked: [{ reservation_id: "remaining-reservation", location_id: "A-shelf", sku: "RAM-001", quantity: 2 }],
+      }));
+    },
+  );
+
   it("does not submit a quick pick when an exact reservation reference is missing", async () => {
     const line = pick("A").lines[0];
     vi.spyOn(api, "pickList").mockResolvedValue({ lines: [{ ...line, reservation_id: " " }] });

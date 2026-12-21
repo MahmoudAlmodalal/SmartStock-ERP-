@@ -787,6 +787,7 @@ const ar: typeof en = {
   carrierParcel: {"weight":"الوزن (كغ)","length":"الطول (سم)","width":"العرض (سم)","height":"الارتفاع (سم)"},
   orderPickList: "قائمة الجمع",
   orderPick: "تأكيد الجمع",
+  orderReviewRemainingPick: "مراجعة الكميات المتبقية للجمع",
   orderDispatch: "شحن",
   orderConfirmReturn: "تأكيد إعادة القطع",
   statusPicking: "جمع جزئي",

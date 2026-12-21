@@ -1110,9 +1110,9 @@ const pick = (o: Order) => run(async () => {
   const revision = pickListRevision;
   const data = await api.pickList(props.companyId, o.order_id);
   if (revision !== pickListRevision) return;
-  if (data.lines.some((line) => line.requires_serials)) {
+  if (o.status === "picking" || data.picked?.length || data.lines.some((line) => line.requires_serials)) {
     openPickList(o, data);
-    return;
+    return READ_ONLY_ORDER_ACTION;
   }
   if (!data.lines.length || data.lines.some(line => !line.reservation_id?.trim())) {
     throw new ApiError("server", 502, "The current reservations could not be verified. Refresh the pick list.");
@@ -1582,7 +1582,7 @@ onMounted(() => {
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :aria-expanded="carrierTarget === o.order_id" @click="carrierTarget = carrierTarget === o.order_id ? '' : o.order_id">{{ t("carrierLabel") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" :aria-busy="loadingPickOrder === o.order_id" :aria-expanded="picklist?.order_id === o.order_id" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
-                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || pickNeedsReview(o.order_id)" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
+                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || pickNeedsReview(o.order_id)" data-test="order-pick" @click="pick(o)">{{ t(o.status === "picking" ? "orderReviewRemainingPick" : "orderPick") }}</button>
                 <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
                 <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>
                 <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-dispatch-remaining" @click="dispatchShipment(o)">{{ t("shipmentDispatchRemaining") }}</button>
@@ -1790,7 +1790,7 @@ onMounted(() => {
             </div>
             <p v-if="['confirmed', 'picking'].includes(o.status) && pickNeedsReview(o.order_id)" role="status"
               class="mt-2 text-sm" data-test="pick-result-unconfirmed">{{ t("pickResultUnconfirmed") }}</p>
-            <p v-for="(l, index) in o.status === 'picking' && picklist?.order_id === o.order_id ? picklist.picked : []" :key="index" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
+            <p v-for="(l, index) in picklist?.order_id === o.order_id ? picklist.picked : []" :key="index" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>
             </fieldset>
           </li>

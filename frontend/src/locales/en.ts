@@ -785,6 +785,7 @@ export default {
   carrierParcel: {"weight":"Weight (kg)","length":"Length (cm)","width":"Width (cm)","height":"Height (cm)"},
   orderPickList: "Pick list",
   orderPick: "Confirm pick",
+  orderReviewRemainingPick: "Review remaining pick",
   orderDispatch: "Dispatch",
   orderConfirmReturn: "Confirm pieces returned",
   statusPicking: "Partly picked",

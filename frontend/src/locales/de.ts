@@ -787,6 +787,7 @@ const de: typeof en = {
   carrierParcel: {"weight":"Gewicht (kg)","length":"Länge (cm)","width":"Breite (cm)","height":"Höhe (cm)"},
   orderPickList: "Kommissionierliste",
   orderPick: "Kommissionierung bestätigen",
+  orderReviewRemainingPick: "Restmengen zum Kommissionieren prüfen",
   orderDispatch: "Versenden",
   orderConfirmReturn: "Rückgabe der Teile bestätigen",
   statusPicking: "Teilweise kommissioniert",

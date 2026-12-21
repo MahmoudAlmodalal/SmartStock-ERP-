@@ -2596,6 +2596,17 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3") &&
       (await open2.locator('[data-test="picklist"]').innerText()).includes("× 2"));
   } finally { admin.off("request", countPickPost); }
+  await admin.reload();
+  await open2.locator('[data-status="picking"]').waitFor();
+  pickPosts = 0;
+  admin.on("request", countPickPost);
+  try {
+    await open2.locator('[data-test="order-pick"]').click();
+    await open2.locator('[data-test="picked-line"]').waitFor();
+    check("after a reload the remaining-pick button reviews staged and shelf quantities without a write",
+      pickPosts === 0 && await collectedInput.inputValue() === "2" &&
+      (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3"));
+  } finally { admin.off("request", countPickPost); }
   await shot(admin, "erp-orders-short-pick");
   await checkPrintLocales(admin, open2.locator('[data-test="order-print-picklist"]'), { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" });
   const remainingPick = await fixturePostReply(admin, "confirm_pick", () => confirmCollected.click());
