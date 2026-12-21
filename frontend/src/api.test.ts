@@ -268,6 +268,45 @@ describe("live verification reads", () => {
     }
   });
 
+  it.each([
+    { company_id: "another-company" },
+    { period_start: "2026-11-01" },
+    { period_end: "2026-12-10" },
+  ])("rejects a summary outside the requested company or period (%j)", async mismatch => {
+    const summary = { company_id: "company", business_date: "2026-12-12",
+      period_start: "2026-12-01", period_end: "2026-12-11" };
+    const result = (message: typeof summary) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const fetchRead = vi.fn().mockResolvedValueOnce(result({ ...summary, ...mismatch })).mockResolvedValueOnce(result(summary));
+    vi.stubGlobal("fetch", fetchRead);
+    try {
+      const load = () => api.operationsSummary("company", "2026-12-01", "2026-12-11");
+      await expect(load()).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(load()).resolves.toEqual(summary);
+      for (const [url, options] of fetchRead.mock.calls) {
+        expect(url).toBe("/api/method/smartstock.api.v1.operations_summary?company_id=company&period_start=2026-12-01&period_end=2026-12-11");
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("matches default summary scope against the ERPNext business month and company", async () => {
+    const summary = { company_id: "company", business_date: "2027-01-02",
+      period_start: "2027-01-01", period_end: "2027-01-02" };
+    const result = (message: Partial<typeof summary>) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const fetchRead = vi.fn().mockResolvedValueOnce(result({ ...summary, period_start: "2026-12-01" }))
+      .mockResolvedValueOnce(result({ ...summary, company_id: undefined })).mockResolvedValueOnce(result(summary));
+    vi.stubGlobal("fetch", fetchRead);
+    try {
+      await expect(api.operationsSummary("company")).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(api.operationsSummary("company")).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(api.operationsSummary("company")).resolves.toEqual(summary);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("requests one opted-in partial bill review without caching or a write", async () => {
     const get = vi.fn().mockResolvedValue({
       ok: true, status: 200, json: async () => ({ message: { order_id: "order", currency: "EUR", invoices: [], receipt_lines: [] } }),

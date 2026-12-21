@@ -3723,6 +3723,32 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const datesBefore = await reportForm.locator('input[type="date"]').evaluateAll(nodes => nodes.map(node => node.value));
     const workCard = workFigure.locator("..");
     const metricBefore = await workCard.innerText();
+    await admin.route(attemptedPeriod, async route => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      await route.fulfill({ response, json: { ...payload, message: {
+        ...payload.message, period_start: "1900-01-01", orders_waiting: 987654321,
+      } } });
+    }, { times: 1 });
+    const summaryError = reports.getByRole("alert").filter({ hasText: /^Could not load this section\.$/ });
+    const [wrongPeriod] = await Promise.all([
+      admin.waitForResponse(response => attemptedPeriod(new URL(response.url())) && response.ok()),
+      applyPeriod.click(),
+    ]);
+    await summaryError.waitFor();
+    const keptVerifiedFigure = await workCard.innerText() === metricBefore;
+    const [exactPeriod] = await Promise.all([
+      admin.waitForResponse(response => attemptedPeriod(new URL(response.url())) && response.ok()),
+      applyPeriod.click(),
+    ]);
+    await summaryError.waitFor({ state: "detached" });
+    const exactScope = (await exactPeriod.json()).message;
+    check("real: reports rejects totals from the wrong period and reinstates the exact ERPNext read on retry",
+      keptVerifiedFigure && (await wrongPeriod.json()).message.period_start === "1900-01-01" &&
+      wrongPeriod.url() === exactPeriod.url() && exactPeriod.request().method() === "GET" &&
+      exactScope.company_id === firstAuditCompany &&
+      exactScope.period_start === datesBefore[0] && exactScope.period_end === datesBefore[1] &&
+      (await workCard.innerText()) === metricBefore);
     await admin.route(attemptedPeriod, route => route.fulfill({
       status: 503, json: { error: { code: "server", message: "Fixture: summary temporarily unavailable." } },
     }), { times: 1 });

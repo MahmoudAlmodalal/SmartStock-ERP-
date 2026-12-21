@@ -36,7 +36,7 @@ describe("stock ageing report download", () => {
       static revokeObjectURL = revokeObjectURL;
     });
     vi.spyOn(api, "operationsSummary").mockResolvedValue({
-      business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
+      company_id: "company-a", business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
       sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
       stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
     });
@@ -89,7 +89,7 @@ describe("stock ageing report download", () => {
     ["permission_denied", 403], ["authentication_required", 401], ["company_inactive", 409],
   ] as const)("clears the previous summary and comparison after %s", async (code, status) => {
     const operations = vi.mocked(api.operationsSummary);
-    const base = { business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
+    const base = { company_id: "company-a", business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
       sales: [{ currency: "EUR", total: "501" }], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
       stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" } };
     operations.mockResolvedValueOnce(base)
@@ -160,7 +160,7 @@ describe("stock ageing report download", () => {
   it("uses the site date and month even when the browser still shows December", async () => {
     vi.setSystemTime(new Date("2026-12-31T22:30:00Z"));
     const summary = {
-      business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+      company_id: "company-a", business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
       sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
       stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
     };
@@ -202,7 +202,7 @@ describe("stock ageing report download", () => {
     const businessDate = ["year", "month", "day"].map(type => parts.find(part => part.type === type)!.value).join("-");
     expect(businessDate).toBe(expected);
     vi.mocked(api.operationsSummary).mockResolvedValue({
-      business_date: businessDate, period_start: "2026-12-01", period_end: businessDate,
+      company_id: "company-a", business_date: businessDate, period_start: "2026-12-01", period_end: businessDate,
       sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
       stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
     });
@@ -238,7 +238,7 @@ describe("stock ageing report download", () => {
   it("starts manufacturing on the site month and preserves a manually chosen period", async () => {
     vi.setSystemTime(new Date("2026-12-31T22:30:00Z"));
     const summary = {
-      business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+      company_id: "company-a", business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
       sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
       stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
     };
@@ -265,7 +265,7 @@ describe("stock ageing report download", () => {
 
   it("announces only the pending summary while an initial retry leaves audit rows usable", async () => {
     const summary = {
-      business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
+      company_id: "company-a", business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
       sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
       stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
     };

@@ -59,7 +59,8 @@ def summary(company_id, period_start=None, period_end=None):
     purchase_docs = {ref for row in purchases for ref in (row.purchase_invoice, row.purchase_credit) if ref}
     inventory = stock_report(access.company_id)
     return {
-        "business_date": str(business_date), "period_start": str(start), "period_end": str(end),
+        "company_id": access.company_id, "business_date": str(business_date),
+        "period_start": str(start), "period_end": str(end),
         "sales": _financial_totals("Sales Invoice", sales_docs, access, start, end),
         "purchases": _financial_totals("Purchase Invoice", purchase_docs, access, start, end),
         "orders_waiting": sum(row.status in WAITING for row in orders),

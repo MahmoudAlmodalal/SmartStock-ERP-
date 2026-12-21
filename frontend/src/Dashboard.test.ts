@@ -151,7 +151,7 @@ describe("waiting order preview", () => {
     const again = pending();
     const orders = vi.spyOn(api, "orders").mockRejectedValueOnce(new Error("Interrupted")).mockReturnValueOnce(again.promise);
     const summary = vi.spyOn(api, "operationsSummary").mockResolvedValue({
-      business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+      company_id: "company-a", business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
       sales: [], purchases: [], orders_waiting: 1, supplier_orders_waiting: 0,
       stock: { on_hand: "0", reserved: "0", unavailable: "0", value: null, currency: "" },
     });
@@ -184,7 +184,7 @@ describe("waiting order preview", () => {
     const old = pending(), current = pending();
     const orders = vi.spyOn(api, "orders").mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
     vi.spyOn(api, "operationsSummary").mockResolvedValue({
-      business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+      company_id: "company-a", business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
       sales: [], purchases: [], orders_waiting: 1, supplier_orders_waiting: 0,
       stock: { on_hand: "0", reserved: "0", unavailable: "0", value: null, currency: "" },
     });
@@ -222,7 +222,7 @@ describe("dashboard layout recovery", () => {
 
   it("recovers saved layout without refreshing dashboard figures or saving default settings", async () => {
     const summary = vi.spyOn(api, "operationsSummary").mockResolvedValue({
-      business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+      company_id: "company-a", business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
       sales: [], purchases: [], orders_waiting: 1, supplier_orders_waiting: 0,
       stock: { on_hand: "0", reserved: "0", unavailable: "0", value: null, currency: "" },
     });

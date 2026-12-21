@@ -955,7 +955,7 @@ createServer(async (req, res) => {
       const business_date = new Date().toISOString().slice(0, 10);
       const period_start = q.get("period_start") ?? business_date.slice(0, 8) + "01";
       const period_end = q.get("period_end") ?? business_date;
-      return send(res, 200, { message: { business_date, period_start, period_end, sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: "EUR" } } });
+      return send(res, 200, { message: { company_id: companyId, business_date, period_start, period_end, sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: "EUR" } } });
     }
     case "manufacturing_boms":
     case "manufacturing_overview":
