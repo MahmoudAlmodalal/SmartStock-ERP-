@@ -25,7 +25,8 @@ class TestManufacturing(IntegrationTestCase):
                          "operation_reference": str(uuid4()), "planned_start": f"{day}T08:00"}
             build = schedule_build(scheduled)
             work_order = build["work_order"]
-            self.assertEqual(schedule_build(scheduled)["work_order"], work_order)
+            self.assertEqual({key: build[key] for key in scheduled}, scheduled)
+            self.assertEqual(schedule_build(scheduled), build)
             self.assertEqual(code(self, lambda: schedule_build({**scheduled, "quantity": 2})), "idempotency_conflict")
             payload = {"company_id": COMPANY_A, "work_order": work_order}
             pick_build({**payload, "operation_reference": "overview-pick"})

@@ -951,7 +951,19 @@ export const api = {
   manufacturingBoms: (company_id: string, search?: string) =>
     call<{ boms: { name: string; item_name: string }[] }>("GET", "manufacturing_boms", { company_id, search }).then((r) => r.data),
   scheduleBuild: (body: { company_id: string; bom: string; quantity: number; planned_start: string; operation_reference: string }) =>
-    call<{ work_order: string | null; status: string; shortages: { item_code: string; missing: number }[] }>("POST", "schedule_build", body).then((r) => r.data),
+    call<typeof body & { work_order: string | null; status: string; shortages: { item_code: string; missing: number }[] }>(
+      "POST", "schedule_build", body,
+    ).then(({ data }) => {
+      if (data?.company_id !== body.company_id || data.operation_reference !== body.operation_reference
+          || data.bom !== body.bom || data.quantity !== body.quantity || data.planned_start !== body.planned_start
+          || !Array.isArray(data.shortages)
+          || (data.status === "released" ? typeof data.work_order !== "string" || !data.work_order.trim()
+            : data.status !== "awaiting_stock" || data.work_order !== null)) {
+        throw new ApiError("server", 502, "Build acknowledgement did not match the pending release.");
+      }
+      const { work_order, status, shortages } = data;
+      return { work_order, status, shortages };
+    }),
   operationsAudit: (company_id: string, page: number) =>
     call<{ company_id: string; rows: AuditRow[]; page: number; page_size: number; total: number }>(
       "GET", "operations_audit", { company_id, page }, "no-store",

@@ -53,16 +53,17 @@ def schedule_build(payload):
     snapshot = {"bom": bom, "quantity": quantity, "planned_start": planned.isoformat(timespec="minutes")}
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     scope = {"company": access.company_id, "operation_reference": reference}
+    acknowledgement = {"company_id": access.company_id, "operation_reference": reference, **snapshot}
     saved = frappe.db.get_value(SCHEDULE, scope, ["work_order", "request_snapshot"], as_dict=True, for_update=True)
     if saved:
         if frappe.parse_json(saved.request_snapshot) != snapshot:
             raise AccessError("idempotency_conflict", 409, "Another scheduled build uses this reference.")
-        return {"work_order": saved.work_order, "status": "released", "shortages": []}
+        return {**acknowledgement, "work_order": saved.work_order, "status": "released", "shortages": []}
     result = _release(access, bom, quantity, planned_start=planned)
     if result["work_order"]:
         frappe.get_doc({"doctype": SCHEDULE, **scope, "work_order": result["work_order"],
                         "request_snapshot": frappe.as_json(snapshot)}).insert(ignore_permissions=True)
-    return {key: result[key] for key in ("work_order", "status", "shortages")}
+    return {**acknowledgement, **{key: result[key] for key in ("work_order", "status", "shortages")}}
 
 
 def _number(value):

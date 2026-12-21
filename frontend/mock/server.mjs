@@ -966,20 +966,28 @@ createServer(async (req, res) => {
       if (m[1] === "manufacturing_boms") return send(res, 200, { message: { boms: [{ name: "BOM-MOCK-001", item_name: "Fixture device" }] } });
       const schedule = state.production ??= [];
       if (m[1] === "schedule_build") {
-        const earlier = schedule.find((item) => item.reference === body.operation_reference);
-        if (earlier) return send(res, 200, { message: { status: "released", work_order: earlier.work_order, shortages: [] } });
+        const acknowledgement = { company_id: companyId, operation_reference: body.operation_reference,
+          bom: body.bom, quantity: body.quantity, planned_start: body.planned_start };
+        const earlier = schedule.find((item) => item.reference === body.operation_reference && item.company_id === companyId);
+        if (earlier) {
+          if (earlier.bom !== body.bom || Number(earlier.quantity) !== body.quantity || earlier.planned_start !== body.planned_start) {
+            return fail(res, 409, "idempotency_conflict", "Another scheduled build uses this reference.");
+          }
+          return send(res, 200, { message: { ...acknowledgement, status: "released", work_order: earlier.work_order, shortages: [] } });
+        }
         const build = {
-          reference: body.operation_reference, work_order: "WO-MOCK-" + (schedule.length + 1), sku: "DEV-MOCK",
+          reference: body.operation_reference, company_id: companyId, bom: body.bom, work_order: "WO-MOCK-" + (schedule.length + 1), sku: "DEV-MOCK",
           status: "Not Started", quantity: String(body.quantity), produced_quantity: "0",
           planned_start: body.planned_start, planned_end: null, planned_material: "20", actual_material: null,
           planned_labor: "10", actual_labor: "0", additional_cost: "0",
           operations: [{ job_card: "JOB-MOCK-1", operation: "Fixture build", workstation: "Fixture station", from_time: body.planned_start, to_time: body.planned_start }],
         };
         schedule.push(build);
-        return send(res, 200, { message: { status: "released", work_order: build.work_order, shortages: [] } });
+        return send(res, 200, { message: { ...acknowledgement, status: "released", work_order: build.work_order, shortages: [] } });
       }
       const start = q.get("period_start"), end = q.get("period_end");
-      const work_orders = schedule.filter((build) => start <= build.planned_start.slice(0, 10) && build.planned_start.slice(0, 10) <= end);
+      const work_orders = schedule.filter((build) => build.company_id === companyId &&
+        start <= build.planned_start.slice(0, 10) && build.planned_start.slice(0, 10) <= end);
       const capacity = work_orders.length ? [{ workstation: "Fixture station", date: work_orders[0].planned_start.slice(0, 10),
                                                scheduled_minutes: "30", capacity_minutes: "480" }] : [];
       return send(res, 200, { message: { company_id: companyId, period_start: start, period_end: end,

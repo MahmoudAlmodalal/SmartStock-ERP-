@@ -236,6 +236,46 @@ describe("manufacturing planning", () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it.each(["different reference", "different company", "wrong shortage"])(
+    "keeps the exact pending build after an acknowledgement with %s", async mismatch => {
+      const key = "smartstock:pending-build:company:fixture";
+      vi.spyOn(api, "manufacturingBoms").mockResolvedValue({ boms: [{ name: "BOM-FIXTURE", item_name: "Synthetic assembly" }] });
+      vi.spyOn(api, "manufacturingOverview").mockResolvedValue(report);
+      const requests: Record<string, unknown>[] = [];
+      const send = vi.fn().mockImplementation(async (_url: string, options: RequestInit) => {
+        const request = JSON.parse(String(options.body));
+        requests.push(request);
+        const exact = { ...request, work_order: work.work_order, status: "released", shortages: [] };
+        const bad = requests.length === 1 ? (mismatch === "different company" ? { company_id: "another-company" } :
+          { operation_reference: "different-reference", ...(mismatch === "wrong shortage" ? { status: "awaiting_stock", work_order: null } : {}) }) : {};
+        return { ok: true, status: 200, json: async () => ({ message: { ...exact, ...bad } }) };
+      });
+      vi.stubGlobal("fetch", send);
+      try {
+        app.mount(host);
+        field("schedule-open").click();
+        await flush();
+        set("bom", "BOM-FIXTURE", "change");
+        set("time", "2027-01-16T10:00");
+        field("time").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+        await flush();
+        expect(field("pending")).not.toBeNull();
+        expect(field("release-readback")).toBeNull();
+        expect(JSON.parse(sessionStorage.getItem(key)!).request).toEqual(requests[0]);
+        expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(true);
+        field("retry").click();
+        await flush();
+        expect(requests).toHaveLength(2);
+        expect(requests[1]).toEqual(requests[0]);
+        expect(field("pending")).toBeNull();
+        expect(sessionStorage.getItem(key)).toBeNull();
+        expect(field("applied-period")).not.toBeNull();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("restores an acknowledged work order after reload and retries only its saved readback", async () => {
     vi.spyOn(api, "manufacturingBoms").mockResolvedValue({ boms: [{ name: "BOM-FIXTURE", item_name: "Synthetic assembly" }] });
     const release = vi.spyOn(api, "scheduleBuild").mockResolvedValue({ work_order: work.work_order, status: "released", shortages: [] });

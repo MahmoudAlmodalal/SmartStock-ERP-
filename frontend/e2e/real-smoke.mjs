@@ -6360,6 +6360,7 @@ try {
       assert.equal(released.body.bom, bom);
       assert.equal(released.body.planned_start, planned);
       assert.equal(released.body.quantity, 1);
+      assert.deepEqual(Object.fromEntries(Object.keys(released.body).map(key => [key, released.data[key]])), released.body);
       const id = released.data.work_order;
       assert.ok(id);
       const retry = plan.locator('[data-test="planning-reload-released"]');
