@@ -3238,7 +3238,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const quoteButton = carrier.getByRole("button", { name: "Get shipping quote" });
   assert(await quoteButton.isDisabled());
   await carrier.getByLabel("Weight (kg)", { exact: true }).fill("١٫٥");
-  const parcelQuote = await fixturePostReply(admin, "quote_carrier_label", () => quoteButton.click(), { loseReply: true });
+  const parcelQuote = await fixturePostReply(admin, "quote_carrier_label", () => quoteButton.click(), { replaceReplyStatus: 503 });
   const quoteCheck = carrier.locator('[data-test="carrier-quote-check"]');
   await quoteCheck.waitFor();
   assert.equal(await quoteButton.count(), 0);
@@ -3252,7 +3252,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     parcelQuote.body.parcel.weight === "1.5" && parcelQuote.body.parcel.length === "30" &&
     parcelQuote.body.parcel.width === "20" && parcelQuote.body.parcel.height === "10" &&
     parcelQuote.data.status === "quoted");
-  check("losing the shipping quote reply requires reading the scoped saved quote before buying or quoting again",
+  check("a temporary shipping quote error requires reading the scoped saved quote before buying or quoting again",
     savedQuoteRequest.method() === "GET" && new URL(savedQuoteRequest.url()).searchParams.get("shipment_id") === parcelQuote.body.shipment_id
     && (await carrier.locator('[data-test="carrier-quote-readback"]').innerText()).includes("currently saved quote")
     && (await carrier.locator('[data-test="carrier-purchase"]').count()) === 1);
@@ -3280,7 +3280,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.route(labelPurchase, async route => {
       const response = await route.fetch();
       assert(response.ok(), "The mock provider has one recorded successful purchase");
-      await route.fulfill({ status: 503, json: {} });
+      await route.fulfill({ status: 503, json: { error: { code: "server", message: "Fixture upstream response unavailable." } } });
     }, { times: 1 });
     await carrier.getByRole("button", { name: "Buy label at this price" }).click();
     await carrier.locator('[data-test="carrier-purchase-unclear"]').waitFor();
@@ -3296,7 +3296,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await readLabelStatus.click();
     const statusRead = await checkLabel;
     await carrier.getByText("TEST-TRACK-1", { exact: true }).waitFor();
-    check("a split delivery reads tracking after a lost purchase reply without buying again",
+    check("a split delivery reads tracking after a temporary purchase error without buying again",
       carrierPurchases === 1 && statusRead.method() === "GET" && new URL(statusRead.url()).searchParams.has("shipment_id")
       && (await carrier.getByText("Shippo test mode").count()) === 1);
   } finally {

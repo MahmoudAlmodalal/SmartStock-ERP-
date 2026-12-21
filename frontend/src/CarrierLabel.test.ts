@@ -9,7 +9,8 @@ const quoted: CarrierLabel = {
   reference: "label-a", transaction_id: null, tracking_number: null,
 };
 const view = (label: CarrierLabel) => ({ carriers: ["DPD"], label, test_mode: true });
-const serviceError = () => new ApiError("server", 503, "Fixture response unavailable");
+// A structured gateway envelope can normalize to unknown even when the status is 503.
+const serviceError = () => new ApiError("unknown", 503, "Fixture response unavailable");
 let host: HTMLDivElement;
 let app: App;
 const buy = () => host.querySelector<HTMLButtonElement>('[data-test="carrier-purchase"]');
