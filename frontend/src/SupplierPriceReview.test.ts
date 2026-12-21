@@ -2,6 +2,7 @@ import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type SupplierPriceReview } from "./api";
 import Review from "./SupplierPriceReview.vue";
+import Proposal from "./SupplierPriceProposal.vue";
 
 const proposal = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
@@ -102,5 +103,46 @@ describe("Independent supplier price review", () => {
     expect(host.querySelector('[data-test="supplier-review-unavailable"]')).not.toBeNull();
     expect(host.querySelector('[data-test="supplier-review-approve"]')).toBeNull();
     expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe("Supplier price proposal recovery", () => {
+  afterEach(() => { app.unmount(); sessionStorage.clear(); vi.restoreAllMocks(); });
+
+  it("keeps a structured 503 proposal across unmount and retries exactly the same request", async () => {
+    const read = vi.spyOn(api, "supplierOutstandingPrice").mockResolvedValue({
+      order_id: "order-a", product_id: "item-a", currency: "EUR", open_units: 4, unit_rate: "100", price_revision: 1,
+    });
+    const save = vi.spyOn(api, "proposeSupplierPrice")
+      .mockRejectedValueOnce(new ApiError("unknown", 503, "Gateway temporarily unavailable"))
+      .mockResolvedValueOnce({ proposal_id: proposal, order_id: "order-a", product_id: "item-a", currency: "EUR",
+        open_units: 4, current_unit_rate: "100", proposed_unit_rate: "110", price_revision: 1, status: "pending" });
+    const mount = () => {
+      host = document.createElement("div");
+      app = createApp(Proposal, { companyId: "scope-a", userLogin: "buyer@example.invalid", orderId: "order-a",
+        productId: "item-a", sku: "RAM-001", input: "", button: "" });
+      app.mount(host);
+    };
+    mount();
+    await flush();
+    fill("supplier-proposal-rate", "١١٠");
+    fill("supplier-proposal-reason", "Supplier updated quote");
+    await flush();
+    button("supplier-proposal-submit").click();
+    await flush();
+    expect(button("supplier-proposal-submit")).toBeNull();
+    expect(host.querySelector('[data-test="supplier-proposal-pending"]')?.textContent).toContain("4 × 110 EUR");
+    expect(save).toHaveBeenCalledOnce();
+
+    app.unmount();
+    mount();
+    await flush();
+    expect(button("supplier-proposal-submit")).toBeNull();
+    expect(read).toHaveBeenCalledOnce();
+    button("supplier-proposal-retry").click();
+    await flush();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1]?.[0]).toEqual(save.mock.calls[0]?.[0]);
+    expect(host.querySelector('[data-test="supplier-proposal-saved"]')?.textContent).toContain(proposal);
   });
 });

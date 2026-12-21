@@ -1503,8 +1503,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const beforeProposal = await proposalPanel.locator('[data-test="supplier-proposal-snapshot"]').innerText();
     await proposalPanel.locator('[data-test="supplier-proposal-rate"]').fill("١١");
     await proposalPanel.locator('[data-test="supplier-proposal-reason"]').fill("Synthetic supplier proposal in fixture");
-    const proposedRate = await fixturePostReply(admin, "propose_supplier_price", () => proposalPanel.locator('[data-test="supplier-proposal-submit"]').click());
+    const proposedRate = await fixturePostReply(admin, "propose_supplier_price",
+      () => proposalPanel.locator('[data-test="supplier-proposal-submit"]').click(), { replaceReplyStatus: 503 });
+    await proposalPanel.locator('[data-test="supplier-proposal-pending"]').waitFor();
+    assert.equal(await proposalPanel.locator('[data-test="supplier-proposal-submit"]').count(), 0);
+    await proposalPanel.locator('[data-test="supplier-proposal-close"]').click();
+    await two.locator('[data-test="supplier-proposal-open"]').first().click();
+    const recoveredRate = await fixturePostReply(admin, "propose_supplier_price",
+      () => proposalPanel.locator('[data-test="supplier-proposal-retry"]').click());
     await proposalPanel.locator('[data-test="supplier-proposal-saved"]').waitFor();
+    check("real: a temporary supplier price proposal error recovers the exact proposal without another record",
+      recoveredRate.data.proposal_id === proposedRate.data.proposal_id);
+    assert.deepEqual(recoveredRate.body, proposedRate.body);
     check("real: Finance proposes 11 for only the three outstanding units and the old agreed price remains unchanged",
       proposedRate.body.proposed_unit_rate === "11" && beforeProposal.includes("3 × 10 EUR")
         && proposedRate.data.status === "pending" && proposedRate.data.open_units === 3 &&
