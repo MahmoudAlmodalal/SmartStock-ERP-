@@ -4465,6 +4465,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const retriedQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-retry"]'));
     assert.deepEqual(retriedQuote.body, sentQuote.body);
     assert.deepEqual(retriedQuote.data, sentQuote.data);
+    assert.deepEqual([retriedQuote.data.company_id, retriedQuote.data.operation_ref],
+      [sentQuote.body.company_id, sentQuote.body.operation_ref]);
     await quotePending.waitFor({ state: "detached" });
     const savedQuote = retriedQuote.data;
     check("real: an Arabic keypad price persists at exact cents and is used by its two-unit quote",

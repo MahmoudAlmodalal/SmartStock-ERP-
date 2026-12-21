@@ -334,6 +334,35 @@ describe("live verification reads", () => {
     }
   });
 
+  it.each([
+    { company_id: "other-company" },
+    { operation_ref: "other-reference" },
+    { customer_id: "other-buyer" },
+    { lines: [{ product_id: "sku", sku: "RAM-FIXTURE", quantity: 3, unit_price: "15.50" }] },
+  ])("holds a saved quote when the acknowledgement does not match (%j)", async mismatch => {
+    const request = { company_id: "company", customer_id: "buyer", valid_until: "2027-01-17",
+      operation_ref: "fixture-quote", lines: [{ product_id: "sku", quantity: 2 }] };
+    const quote = { quote_id: "QUOTE-FIXTURE", customer_id: "buyer", price_list_id: null,
+      valid_until: "2027-01-17", currency: "EUR", order_id: null, total: "31.00",
+      lines: [{ product_id: "sku", sku: "RAM-FIXTURE", quantity: 2, unit_price: "15.50" }] };
+    const envelope = { ...quote, company_id: request.company_id, operation_ref: request.operation_ref };
+    const reply = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const send = vi.fn().mockResolvedValueOnce(reply({ ...envelope, ...mismatch })).mockResolvedValueOnce(reply(envelope));
+    vi.stubGlobal("fetch", send);
+    try {
+      await expect(api.createSalesQuote(request)).rejects.toMatchObject({ code: "server", status: 502, uncertain: true });
+      await expect(api.createSalesQuote(request)).resolves.toEqual(quote);
+      expect(send).toHaveBeenCalledTimes(2);
+      for (const [url, options] of send.mock.calls) {
+        expect(url).toBe("/api/method/smartstock.api.v1.create_sales_quote");
+        expect(options.method).toBe("POST");
+        expect(JSON.parse(options.body)).toEqual(request);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("withholds backlog totals for another company and accepts an exact fresh read", async () => {
     const days = [{ day: "2026-12-15", orders: 2, purchases: 1, captured: "2026-12-15 10:00:00" }];
     const response = (company_id: string) => ({ ok: true, status: 200, json: async () => ({ message: { company_id, days } }) });

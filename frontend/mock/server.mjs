@@ -323,14 +323,14 @@ createServer(async (req, res) => {
         const earlier = operation && state.quoteAttempts.get(operation);
         if (earlier) {
           if (earlier.fingerprint !== fingerprint) return fail(res, 409, "idempotency_conflict", "Quote reference already used.");
-          return send(res, 200, { message: earlier.quote });
+          return send(res, 200, { message: { ...earlier.quote, operation_ref: body.operation_ref } });
         }
         const prices = sales.price_lists.find(row => row.price_list_id === body.price_list_id)?.prices ?? {};
         const lines = body.lines.map(line => ({ ...line, sku: PRODUCTS[line.product_id]?.sku ?? state.catalog.find(p => p.product_id === line.product_id)?.sku, unit_price: prices[line.product_id] ?? "10.00" }));
         const quote = { quote_id: randomUUID(), company_id: companyId, customer_id: body.customer_id, price_list_id: body.price_list_id, valid_until: body.valid_until, currency: "EUR", order_id: null, lines, total: lines.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0).toFixed(2) };
         sales.quotes.unshift(quote);
         if (operation) state.quoteAttempts.set(operation, { fingerprint, quote });
-        return send(res, 200, { message: quote });
+        return send(res, 200, { message: operation ? { ...quote, operation_ref: body.operation_ref } : quote });
       }
       const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === body.quote_id);
       if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");

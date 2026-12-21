@@ -191,6 +191,7 @@ def create_quote(payload):
         seen.add(product_id)
         requested.append((product_id, quantity))
 
+    acknowledgement = {"company_id": access.company_id, "operation_ref": ref} if ref else {}
     digest = None
     if ref:
         canonical = json.dumps([customer_id, price_list_id, raw, requested], separators=(",", ":"))
@@ -203,7 +204,7 @@ def create_quote(payload):
         if previous:
             if previous.request_hash != digest:
                 raise AccessError("idempotency_conflict", 409, "This reference was already used for another quote submission.")
-            return _quote_view(previous)
+            return {**_quote_view(previous), **acknowledgement}
 
     if expires < frappe.utils.getdate():
         raise _invalid("valid_until", "Use today or a future date in YYYY-MM-DD format.")
@@ -227,7 +228,7 @@ def create_quote(payload):
                     lines_json=frappe.as_json(lines), operation_ref=ref, request_hash=digest,
                     shipping_address=f"{customer.display_name}\n{customer.shipping_address}\n{customer.destination_country}")
     _audit(access, quote, "sales_quote_created", {"quote": quote.name})
-    return _quote_view(quote)
+    return {**_quote_view(quote), **acknowledgement}
 
 def convert_quote(payload):
     access = _access(payload, ("quote_id",))

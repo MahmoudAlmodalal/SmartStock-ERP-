@@ -129,6 +129,7 @@ class TestQuotes(IntegrationTestCase):
                 "operation_ref": ref, "lines": [{"product_id": PRODUCT_A, "quantity": 2}],
             }
             original = create_quote(request)
+            self.assertEqual((original["company_id"], original["operation_ref"]), (COMPANY_A, ref))
             self.assertEqual(original["total"], "31.00")
             update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32.00"})
             self.assertEqual(code(self, lambda: create_quote({

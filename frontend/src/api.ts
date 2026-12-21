@@ -805,7 +805,20 @@ export const api = {
   saveSalesPriceList: (body: { company_id: string; title: string; price_list_id?: string; expected_revision?: string; prices: Record<string, string> }) =>
     call<SalesPriceList>("POST", "save_sales_price_list", body).then((r) => r.data),
   createSalesQuote: (body: QuoteSubmission) =>
-    call<SalesQuote>("POST", "create_sales_quote", body).then((r) => r.data),
+    call<SalesQuote & { company_id?: string; operation_ref?: string }>("POST", "create_sales_quote", body).then(({ data }) => {
+      if (!body.operation_ref) return data;
+      if (data?.company_id !== body.company_id || data.operation_ref !== body.operation_ref
+          || typeof data.quote_id !== "string" || !data.quote_id.trim()
+          || data.customer_id !== body.customer_id || data.valid_until !== body.valid_until
+          || (data.price_list_id ?? null) !== (body.price_list_id ?? null)
+          || !Array.isArray(data.lines) || data.lines.length !== body.lines.length
+          || data.lines.some((line, index) => line?.product_id !== body.lines[index].product_id
+            || line.quantity !== body.lines[index].quantity)) {
+        throw new ApiError("server", 502, "Quote acknowledgement did not match the pending submission.");
+      }
+      const { quote_id, customer_id, price_list_id, valid_until, currency, order_id, total, lines } = data;
+      return { quote_id, customer_id, price_list_id: price_list_id ?? null, valid_until, currency, order_id, total, lines };
+    }),
   convertSalesQuote: (body: { company_id: string; quote_id: string }) =>
     call<SalesQuote>("POST", "convert_sales_quote", body).then((r) => r.data),
   salesQuotePdf: (company_id: string, quote_id: string) =>
