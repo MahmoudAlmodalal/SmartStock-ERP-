@@ -2578,7 +2578,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       try { setAccountingMode("accept"); } catch (e) { console.log("could not reset fixture mode", String(e).slice(0, 200)); }
       try { siteConf("set-config smartstock_accounting_destination ''"); } catch (e) { console.log("could not clear fixture destination", String(e).slice(0, 200)); }
     }
-    const [bill] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="invoice-print"]').click()]);
+    const invoicePrintRead = url => url.pathname.endsWith(".print_invoice") &&
+      url.searchParams.get("order_id") === recordedInvoice.body.order_id;
+    await admin.route(invoicePrintRead, async route => {
+      const response = await route.fetch();
+      const envelope = await response.json();
+      await route.fulfill({ response, json: { ...envelope, message: {
+        ...envelope.message, scope: { ...envelope.message.scope, invoice: "wrong-invoice-fixture" },
+      } } });
+    }, { times: 1 });
+    const tabsBeforePrint = adminCtx.pages().length;
+    const printInvoice = ord.locator('[data-test="invoice-print"]');
+    await printInvoice.click();
+    await admin.locator('[data-test="orders-error"]').waitFor({ timeout: 30000 });
+    const withheldInvoice = adminCtx.pages().length === tabsBeforePrint;
+    const [bill, printResponse] = await Promise.all([
+      adminCtx.waitForEvent("page", { timeout: 45000 }),
+      admin.waitForResponse(response => invoicePrintRead(new URL(response.url())) && response.ok(), { timeout: 45000 }),
+      printInvoice.click(),
+    ]);
+    const invoiceScope = (await printResponse.json()).message.scope;
+    check("real: an unrelated invoice print cannot open and retry uses the selected invoice",
+      withheldInvoice && invoiceScope.company_id === recordedInvoice.body.company_id &&
+      invoiceScope.order_id === recordedInvoice.body.order_id && invoiceScope.shipment_id === null &&
+      invoiceScope.invoice === recordedInvoice.data.invoice && invoiceScope.locale === "en");
     await bill.waitForLoadState();
     await bill.getByRole("heading", { name: "Invoice", exact: true }).waitFor();
     check("real: the invoice printout opens from the backend in the selected language", await bill.locator("html").getAttribute("lang") === "en");

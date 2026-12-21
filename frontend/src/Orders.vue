@@ -852,8 +852,10 @@ async function openPrint(fetchHtml: () => Promise<string>) {
     if (revision === printRevision) error.value = e as ApiError;
   }
 }
-const printInvoice = (o: Order, shipmentId?: string) =>
-  openPrint(() => api.printInvoice(props.companyId, o.order_id, shipmentId));
+const printInvoice = (o: Order, shipmentId?: string) => {
+  const invoice = shipmentId ? o.shipments?.find(shipment => shipment.shipment_id === shipmentId)?.sales_invoice : o.sales_invoice;
+  if (invoice) return openPrint(() => api.printInvoice(props.companyId, o.order_id, shipmentId, invoice));
+};
 const buildShort = ref<Record<string, { item_code: string; missing: number }[]>>({});
 const assemble = (o: Order) =>
   run(async () => {

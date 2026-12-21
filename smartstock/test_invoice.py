@@ -1796,6 +1796,12 @@ class TestReturn(IntegrationTestCase):
             initial = issue_invoice({**first_shipment, "operation_reference": "invoice-1"})
             self.assertEqual((initial["delivery_note"], initial["total"]), (dispatched["delivery_note"], "20.0"))
             self.assertEqual(issue_invoice({**first_shipment, "operation_reference": "invoice-replay"}), initial)
+            printed = print_invoice(COMPANY_A, order, shipment_id=dispatched["shipment_id"], locale="ar")
+            self.assertEqual(printed["scope"], {
+                "company_id": COMPANY_A, "order_id": order, "shipment_id": dispatched["shipment_id"],
+                "invoice": initial["invoice"], "locale": "ar",
+            })
+            self.assertIn(initial["invoice"], printed["html"])
             self.assertIn("Lieferschein", print_delivery_note(COMPANY_A, order, shipment_id=dispatched["shipment_id"])["html"])
             self.assertEqual(code(self, lambda: get_invoice(COMPANY_A, order, str(uuid4()))), "shipment_not_found")
 

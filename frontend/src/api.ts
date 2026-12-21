@@ -900,8 +900,19 @@ export const api = {
   issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string; billing?: BillingDetails; shipment_id?: string }) =>
     call<Invoice>("POST", "issue_invoice", body).then((r) => r.data),
   getInvoice: (company_id: string, order_id: string, shipment_id?: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id, shipment_id }, "no-store").then((r) => r.data),
-  printInvoice: (company_id: string, order_id: string, shipment_id?: string) =>
-    call<{ html: string }>("GET", "print_invoice", { company_id, order_id, shipment_id, locale: locale.value }).then((r) => r.data.html),
+  printInvoice: (company_id: string, order_id: string, shipment_id: string | undefined, invoice: string) => {
+    const language = locale.value;
+    return call<{ document: string; html: string; scope: {
+      company_id: string; order_id: string; shipment_id: string | null; invoice: string; locale: string;
+    } }>("GET", "print_invoice", { company_id, order_id, shipment_id, locale: language }, "no-store").then(({ data }) => {
+      if (data?.document !== "invoice" || data.scope?.company_id !== company_id || data.scope.order_id !== order_id
+          || data.scope.shipment_id !== (shipment_id ?? null) || data.scope.invoice !== invoice || data.scope.locale !== language
+          || typeof data.html !== "string" || !data.html.trim()) {
+        throw new ApiError("server", 502, "The printout did not match the selected invoice and shipment.");
+      }
+      return data.html;
+    });
+  },
   stockReport: (company_id: string) =>
     call<{ company_id: string; filename: string; csv: string; rows: number }>("GET", "stock_report_csv", { company_id }, "no-store").then((r) => r.data),
   previewBlindCount: (scope: BlindCountSelection) =>

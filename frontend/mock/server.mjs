@@ -1111,7 +1111,11 @@ createServer(async (req, res) => {
         } });
       }
       if (!o.sales_invoice) return fail(res, 404, "invoice_not_found", "No invoice.");
-      if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, o.sales_invoice) } });
+      if (m[1] === "print_invoice") return send(res, 200, { message: {
+        document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, o.sales_invoice),
+        scope: { company_id: companyId, order_id: order.order_id, shipment_id: shipmentId ?? null,
+          invoice: o.sales_invoice, locale: q.get("locale") ?? "de" },
+      } });
       return send(res, 200, { message: inv() });
     }
     case "get_pick_list": {

@@ -385,6 +385,30 @@ describe("live verification reads", () => {
     }
   });
 
+  it.each([
+    { company_id: "another-company" }, { order_id: "another-order" },
+    { shipment_id: null }, { invoice: "different-invoice" }, { locale: "wrong-locale" },
+  ])("refuses invoice print data outside the selected scope (%j)", async mismatch => {
+    const scope = { company_id: "company", order_id: "order", shipment_id: "shipment",
+      invoice: "exact-invoice", locale: locale.value };
+    const correct = { html: "<h1>Verified invoice</h1>", document: "invoice", order_id: "shipment", scope };
+    const response = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const read = vi.fn().mockResolvedValueOnce(response({ ...correct, scope: { ...scope, ...mismatch } }))
+      .mockResolvedValueOnce(response(correct));
+    vi.stubGlobal("fetch", read);
+    try {
+      const load = () => api.printInvoice("company", "order", "shipment", "exact-invoice");
+      await expect(load()).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(load()).resolves.toBe(correct.html);
+      for (const [url, options] of read.mock.calls) {
+        expect(url).toBe(`/api/method/smartstock.api.v1.print_invoice?company_id=company&order_id=order&shipment_id=shipment&locale=${scope.locale}`);
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("withholds backlog totals for another company and accepts an exact fresh read", async () => {
     const days = [{ day: "2026-12-15", orders: 2, purchases: 1, captured: "2026-12-15 10:00:00" }];
     const response = (company_id: string) => ({ ok: true, status: 200, json: async () => ({ message: { company_id, days } }) });
