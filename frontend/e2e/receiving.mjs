@@ -1661,11 +1661,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const countDraftPosts = request => { if (isFixturePost(request, "create_supplier_order")) draftPosts++; };
   admin.on("request", countDraftPosts);
   const firstDraft = await fixturePostReply(admin, "create_supplier_order",
-    () => admin.click('[data-test="order-add"]'), { loseReply: true });
+    () => admin.click('[data-test="order-add"]'), { replaceReplyStatus: 503 });
   await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
   await admin.reload();
   await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
-  check("a pending supplier draft survives reload and blocks a fresh creation",
+  check("a temporary server error holds the original supplier draft across reload and blocks fresh creation",
     await admin.locator('[data-test="order-add"]').isDisabled() && draftPosts === 1);
   const replayedDraft = await fixturePostReply(admin, "create_supplier_order",
     () => admin.click('[data-test="supplier-draft-retry"]'), { failNextRead: "list_supplier_orders" });

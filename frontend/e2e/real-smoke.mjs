@@ -1342,7 +1342,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="order-qty"]', "٤");
     const draftBaseline = await admin.locator('[data-test="supplier-order"]').count();
     const lostDraft = await fixturePostReply(admin, "create_supplier_order",
-      () => admin.click('[data-test="order-add"]'), { loseReply: true });
+      () => admin.click('[data-test="order-add"]'), { replaceReplyStatus: 503 });
     await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
     await admin.reload();
     await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
@@ -1353,7 +1353,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(count => document.querySelectorAll('[data-test="supplier-order"]').length === count,
       draftBaseline + 1, { timeout: 30000 });
     assert.deepEqual(retriedDraft.body, lostDraft.body);
-    check("real: Arabic keypad supplier draft records four units and replay returns the same order",
+    check("real: a temporary supplier draft error keeps the same order and four Arabic-keypad units",
       lostDraft.body.lines.length === 1 && lostDraft.body.lines[0].quantity === 4 &&
         lostDraft.data.order_id === retriedDraft.data.order_id);
     const order = admin.locator('[data-test="supplier-order"]').last();

@@ -611,8 +611,9 @@ async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
     const apiError = failure instanceof ApiError ? failure : new ApiError("server", 0, "The draft acknowledgement could not be read.");
     // A fresh rejection need not be retried. A retry can be refused for lost
     // permission even if the first attempt saved, so keep that reference.
-    draftConflict.value = apiError.code === "idempotency_conflict";
-    if ((!retry && !apiError.uncertain) || draftConflict.value) clearSupplierDraft(attempt);
+    // Do not discard a committed draft's reference when a gateway could not return its acknowledgement.
+    draftConflict.value = apiError.status === 409 && apiError.code === "idempotency_conflict";
+    if ((!retry && !apiError.uncertain && apiError.status < 500) || draftConflict.value) clearSupplierDraft(attempt);
     if (!draftConflict.value) error.value = apiError;
     return;
   } finally {
