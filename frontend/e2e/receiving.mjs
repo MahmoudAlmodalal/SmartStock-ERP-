@@ -3590,7 +3590,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     } finally { await restoreQuoteStorage(); }
 
     const lostQuote = await fixturePostReply(admin, "create_sales_quote",
-      () => admin.click('[data-test="quote-create"]'), { loseReply: true });
+      () => admin.click('[data-test="quote-create"]'), { replaceReplyStatus: 503 });
     const submitted = lostQuote.body;
     check("the off-page quote submits only product identity and quantity for each line",
       submitted.lines.length === 1 && submitted.lines[0].product_id === quotedProduct
@@ -3599,7 +3599,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await pending.waitFor();
     await admin.reload();
     await pending.waitFor();
-    check("a lost quote reply survives reload and blocks a new submission",
+    check("a temporary quote error survives reload and blocks a new submission",
       (await pending.innerText()).includes("RAM-001 × 2") && (await admin.locator('[data-test="quote-create"]').count()) === 0);
     let retry;
     const resolved = admin.locator('[data-test="quote-resolved"]');

@@ -4232,14 +4232,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       (await unavailableQuoteLine.innerText()).includes("Item unavailable") &&
       await unavailableQuoteLine.evaluate(row => row === document.activeElement) &&
       await draftList.inputValue() === selectedSource);
-    const sentQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-create"]'), { loseReply: true });
+    const sentQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-create"]'), { replaceReplyStatus: 503 });
     check("real: Arabic keypad quantity stages one native quote line with two units, even after a SKU search",
       sentQuote.body.lines.length === 1 && sentQuote.body.lines[0].product_id === ram && sentQuote.body.lines[0].quantity === 2);
     const quotePending = admin.locator('[data-test="quote-pending"]');
     await quotePending.waitFor();
     await admin.reload();
     await quotePending.waitFor();
-    check("real: a lost quote acknowledgement remains pending after reload",
+    check("real: a temporary quote error remains pending after reload",
       (await quotePending.innerText()).includes("RAM-001 × 2") && (await admin.locator('[data-test="quote-create"]').count()) === 0);
     const retriedQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-retry"]'));
     assert.deepEqual(retriedQuote.body, sentQuote.body);
@@ -4296,7 +4296,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     try {
       await priceName.fill(reviewedTitle);
       const posted = await fixturePostReply(admin, "save_sales_price_list",
-        () => admin.locator('[data-test="quote-price-list-save"]').click(), { loseReply: true });
+        () => admin.locator('[data-test="quote-price-list-save"]').click(), { replaceReplyStatus: 503 });
       await admin.locator('[data-test="price-list-save-pending"]').waitFor();
       assert(await admin.locator('[data-test="quote-price-list-save"]').isDisabled());
       const [checked] = await Promise.all([
@@ -4309,7 +4309,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       ]);
       const { message: recoveredList } = await checked.json();
       await admin.locator('[data-test="price-list-save-pending"]').waitFor({ state: "detached" });
-      check("real: an interrupted existing price list save reads exact saved rates without another write",
+      check("real: a temporary price list error reads exact saved rates without another write",
         priceWrites === 1 && recoveredList.revision === posted.data.revision && recoveredList.title === reviewedTitle &&
         recoveredList.prices[ram] === "17.50" && (await quote.innerText()).includes("31.00"));
     } finally { admin.off("request", countPriceWrites); }

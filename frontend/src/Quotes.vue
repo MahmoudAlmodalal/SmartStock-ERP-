@@ -229,7 +229,7 @@ const savePrices = () => {
       if (attempt.id && !clearPriceSaveMarker()) { pendingPriceSave.value = attempt; return; }
       selectPriceList(submitted);
     } catch (failure) {
-      if (attempt.id && failure instanceof ApiError && failure.uncertain) {
+      if (attempt.id && failure instanceof ApiError && (failure.uncertain || failure.status >= 500)) {
         pendingPriceSave.value = attempt;
         return;
       }
@@ -369,7 +369,8 @@ const submitQuote = (attempt: PendingQuote) => run(async () => {
     quote = await api.createSalesQuote(attempt.request);
     if (!quote?.quote_id) throw new ApiError("server", 502, "Missing quote confirmation.");
   } catch (failure) {
-    if (failure instanceof ApiError && !failure.uncertain
+    // A structured server error does not prove the quote was rejected before the save.
+    if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
       && !["idempotency_conflict", "permission_denied", "authentication_required"].includes(failure.code)) {
       quoteCustomer.value = attempt.request.customer_id;
       quoteList.value = attempt.request.price_list_id ?? "";
