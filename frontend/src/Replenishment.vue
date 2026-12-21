@@ -142,11 +142,12 @@ async function postDraft(attempt: ReorderAttempt, retry: boolean) {
       if (!saved?.order_id) throw new ApiError("server", 0, "The draft acknowledgement did not identify an order.");
     } catch (failure) {
       const issue = failure instanceof ApiError ? failure : new ApiError("server", 0, "The draft acknowledgement could not be read.");
-      const changed = issue.code === "reorder_changed";
-      draftConflict.value = issue.code === "idempotency_conflict";
+      const changed = issue.status === 409 && issue.code === "reorder_changed";
+      draftConflict.value = issue.status === 409 && issue.code === "idempotency_conflict";
       // Reorder_changed is decisive even on retries: the API looks up the
       // original operation before it checks whether the suggestion changed.
-      if (changed || draftConflict.value || (!retry && !issue.uncertain)) clearAttempt(attempt);
+      // A temporary server error does not establish whether the incoming draft was saved.
+      if (changed || draftConflict.value || (!retry && !issue.uncertain && issue.status < 500)) clearAttempt(attempt);
       if (changed || draftConflict.value) await refresh();
       if (!draftConflict.value) throw issue;
       return;

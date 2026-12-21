@@ -2024,11 +2024,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   let reorderPosts = 0;
   const countReorderPosts = request => { if (isFixturePost(request, "create_reorder_draft")) reorderPosts++; };
   admin.on("request", countReorderPosts);
-  const quotaDraft = await fixturePostReply(admin, "create_reorder_draft", () => reorderDraft.click(), { loseReply: true });
+  const quotaDraft = await fixturePostReply(admin, "create_reorder_draft", () => reorderDraft.click(), { replaceReplyStatus: 503 });
   await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
   await admin.reload();
   await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
-  check("a pending reorder draft remains recoverable even when its suggestion is gone",
+  check("a temporary reorder draft error remains recoverable even when its suggestion is gone",
     (await reorderDraft.count()) === 0 && reorderPosts === 1);
   const replayedReorder = await fixturePostReply(admin, "create_reorder_draft",
     () => replenishment.locator('[data-test="reorder-draft-retry"]').click(), { failNextRead: "reorder_rules" });

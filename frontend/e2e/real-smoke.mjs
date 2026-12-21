@@ -1942,7 +1942,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const draftCountBeforeSuggestion = await admin.locator('[data-test="supplier-order"]').count();
     await replenishment.getByRole("button", { name: "Stock replenishment", exact: true }).click();
     const suggest = replenishment.getByRole("button", { name: /^Draft order for / });
-    const proposed = await fixturePostReply(admin, "create_reorder_draft", () => suggest.click(), { loseReply: true });
+    const proposed = await fixturePostReply(admin, "create_reorder_draft", () => suggest.click(), { replaceReplyStatus: 503 });
     await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
     await admin.reload();
     await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
@@ -1953,7 +1953,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       draftCountBeforeSuggestion + 1, { timeout: 45000 });
     await coverage.filter({ hasText: new RegExp(`Incoming: ${proposed.body.quantity}$`) }).waitFor({ timeout: 45000 });
     assert.deepEqual(replayed.body, proposed.body);
-    check("real: a lost reorder acknowledgement survives reload and counts one incoming draft",
+    check("real: a temporary reorder draft error survives reload and counts one incoming draft",
       replayed.data.order_id === proposed.data.order_id && (await suggest.count()) === 0);
     await admin.fill('[data-test="supplier-order-search"]', "  smoke-inv-1  ");
     await admin.selectOption('[data-test="supplier-order-status"]', "draft");
