@@ -1574,11 +1574,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.locator('[data-test="count-invalid"]').waitFor();
   assert.equal(countPosts.length, 0);
   await admin.fill('[data-test="count-qty"]', "۷");
-  const firstCount = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
+  const firstCount = await countReply(admin, '[data-test="count-save"]', { replaceReplyStatus: 503 });
   await admin.locator('[data-test="count-pending"]').waitFor();
   await admin.reload();
   await admin.locator('[data-test="count-pending"]').waitFor();
   check("an unconfirmed count survives reload and blocks a second count", await admin.locator('[data-test="count-save"]').isDisabled());
+  await admin.route(url => url.pathname.endsWith(".count_stock"), async route => {
+    const real = await route.fetch();
+    const payload = await real.json();
+    payload.message.operation_reference = "UNRELATED-FIXTURE-COUNT";
+    await route.fulfill({ response: real, json: payload });
+  }, { times: 1 });
+  const wrongCount = await countReply(admin, '[data-test="count-retry"]');
+  assert.equal(wrongCount.count.operation_reference, "UNRELATED-FIXTURE-COUNT");
+  assert.equal(await admin.locator('[data-test="count-pending"]').count(), 1);
+  assert.equal(await admin.locator('[data-test="count-saved"]').count(), 0);
   const replay = await countReply(admin, '[data-test="count-retry"]');
   await admin.locator('[data-test="count-saved"]').waitFor();
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="count-row"]').length === 1);
@@ -1588,6 +1598,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   assert.equal(replay.count.stock_entry, firstCount.count.stock_entry);
   check("Arabic keypad count saves seven units and replay leaves one correction",
     firstCount.body.counted_quantity === 7 && (await admin.locator('[data-test="count-row"]').innerText()).includes("0 → 7 (+7)"));
+  check("a temporary count error and mismatched acknowledgement preserve exactly the original correction reference",
+    JSON.stringify(wrongCount.body) === JSON.stringify(firstCount.body) &&
+    replay.count.operation_reference === firstCount.body.operation_reference && countPosts.length === 3);
 
   const countHistoryEndpoint = /smartstock\.api\.v1\.list_counts(?:\?|$)/;
   let failHistoryOnce = true;
@@ -1605,7 +1618,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("a failed history refresh does not mark an acknowledged count as pending", await admin.locator('[data-test="count-saved"]').isVisible() && await admin.locator('[data-test="count-retry"]').count() === 0);
   await admin.click('[data-test="count-history-refresh"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="count-row"]').length === 2);
-  check("refreshing history does not send another count", countPosts.length === 3);
+  check("refreshing history does not send another count", countPosts.length === 4);
   admin.off("request", recordCount);
   await admin.unroute(countHistoryEndpoint);
   const rows = await admin.locator('[data-test="count-row"]').allInnerTexts();

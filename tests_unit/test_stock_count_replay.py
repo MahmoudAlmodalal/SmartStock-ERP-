@@ -19,7 +19,8 @@ class ReplayTests(unittest.TestCase):
         }
         db = Mock()
         self.changes = Mock()
-        record = SimpleNamespace(name="count-1", location=LOCATION_A1_A01, product=PRODUCT_A,
+        record = SimpleNamespace(name="count-1", company=COMPANY_A, operation_reference="saved-count",
+                                 location=LOCATION_A1_A01, product=PRODUCT_A,
                                  system_quantity=5, counted_quantity=7, difference=2, stock_entry="entry-1")
         self.enterContext(patch("smartstock.stock_count._counter", return_value=SimpleNamespace(company_id=COMPANY_A)))
         self.enterContext(patch("smartstock.stock_count.frappe.db", db, create=True))
@@ -30,6 +31,7 @@ class ReplayTests(unittest.TestCase):
     def test_exact_request_returns_saved_entry_without_a_new_audit(self):
         response = count_stock(self.request | {"counted_quantity": "7"})
         self.assertEqual((response["count_id"], response["stock_entry"], response["replayed"]), ("count-1", "entry-1", True))
+        self.assertEqual((response["company_id"], response["operation_reference"]), (COMPANY_A, "saved-count"))
         self.find.assert_called_once_with(COUNT, filters={"count_key": COMPANY_A + ":saved-count"}, pluck="name")
         self.get.assert_called_once_with(COUNT, "count-1")
         self.changes.assert_not_called()

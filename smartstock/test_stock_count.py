@@ -75,6 +75,7 @@ class TestStockCount(IntegrationTestCase):
                 "counted_quantity": 7, "operation_reference": "count-conflict",
             }
             first = count_stock(request)
+            self.assertEqual((first["company_id"], first["operation_reference"]), (COMPANY_A, "count-conflict"))
             audit_filters = {"company": COMPANY_A, "membership": first["count_id"], "action": "stock_counted"}
             moves = ledger()
             for change in (
@@ -86,6 +87,7 @@ class TestStockCount(IntegrationTestCase):
                     self.assertEqual(code(self, lambda: count_stock(request | change)), "idempotency_conflict")
             replay = count_stock(request | {"counted_quantity": "7"})
             self.assertTrue(replay["replayed"])
+            self.assertEqual((replay["company_id"], replay["operation_reference"]), (COMPANY_A, "count-conflict"))
             self.assertEqual((replay["count_id"], replay["stock_entry"]), (first["count_id"], first["stock_entry"]))
             self.assertEqual((ledger(), balance()[0]), (moves, "7"))
             self.assertEqual(frappe.db.count(COUNT, {"company": COMPANY_A, "operation_reference": "count-conflict"}), 1)

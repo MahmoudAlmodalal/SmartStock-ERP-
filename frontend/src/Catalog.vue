@@ -1008,10 +1008,16 @@ async function postCount(attempt: CountAttempt, retry: boolean) {
   countError.value = null;
   countSaved.value = false;
   try {
-    await api.countStock(attempt.request);
+    const saved = await api.countStock(attempt.request);
+    const target = attempt.request;
+    if (saved?.company_id !== target.company_id || saved.operation_reference !== target.operation_reference ||
+        saved.location_id !== target.location_id || saved.product_id !== target.product_id ||
+        saved.counted_quantity !== target.counted_quantity || typeof saved.count_id !== "string" || !saved.count_id.trim()) {
+      throw new ApiError("server", 502, "Could not verify the saved stock count.");
+    }
   } catch (failure) {
     const error = failure as ApiError;
-    if (!retry && !error.uncertain) clearCountAttempt(attempt);
+    if (!retry && !error.uncertain && error.status < 500) clearCountAttempt(attempt);
     countError.value = error;
     return;
   } finally {

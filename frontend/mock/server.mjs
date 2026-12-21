@@ -910,9 +910,11 @@ createServer(async (req, res) => {
         return send(res, 200, { message: { ...done, replayed: true } });
       }
       const system = state.stock.get(sk) ?? 0;
-      const row = { count_id: randomUUID(), location_id: body.location_id, product_id: body.product_id, system_quantity: system, counted_quantity: body.counted_quantity, difference: body.counted_quantity - system, stock_entry: body.counted_quantity === system ? null : "MOCK-STE-" + (state.counts.size + 1), replayed: false };
+      const row = { count_id: randomUUID(), company_id: body.company_id, operation_reference: body.operation_reference,
+        location_id: body.location_id, product_id: body.product_id, system_quantity: system, counted_quantity: body.counted_quantity,
+        difference: body.counted_quantity - system, stock_entry: body.counted_quantity === system ? null : "MOCK-STE-" + (state.counts.size + 1), replayed: false };
       state.stock.set(sk, body.counted_quantity);
-      state.counts.set(countKey, { ...row, company_id: body.company_id });
+      state.counts.set(countKey, row);
       return send(res, 200, { message: row });
     }
     case "list_counts": {
@@ -920,7 +922,7 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Stock counts are not allowed.");
       const counts = [...(state.counts ?? new Map()).values()].reverse()
         .filter((r) => r.company_id === companyId && (!q.get("location_id") || q.get("location_id") === r.location_id))
-        .map(({ company_id: _companyId, ...r }) => {
+        .map(({ company_id: _companyId, operation_reference: _reference, ...r }) => {
           const shelf = [...LOCATIONS, ...state.newLocs].find((l) => l.id === r.location_id);
           const product = PRODUCTS[r.product_id] ?? state.catalog.find((p) => p.product_id === r.product_id);
           return { ...r, location_code: shelf?.code ?? null, warehouse_name: WAREHOUSES[shelf?.wh]?.name ?? null, sku: product?.sku ?? null };

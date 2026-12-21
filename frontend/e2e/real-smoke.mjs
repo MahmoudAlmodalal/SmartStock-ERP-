@@ -3277,7 +3277,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await search.fill("no-matching-stock-count-sku");
     await admin.locator('[data-test="count-search-empty"]').waitFor();
     assert.equal(await picker.inputValue(), omitted.product_id);
-    const first = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
+    const first = await countReply(admin, '[data-test="count-save"]', { replaceReplyStatus: 503 });
     check("real: Arabic keypad stock count saves exactly 499 for the SKU outside the first Catalog page",
       first.body.product_id === omitted.product_id && first.count.product_id === omitted.product_id &&
       first.count.counted_quantity === 499);
@@ -3290,7 +3290,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.locator('[data-test="count-saved"]').waitFor({ timeout: 30000 });
     assert.deepEqual(replay.body, first.body);
     assert.ok(first.count.stock_entry, "the fixture count must create an ERPNext correction");
-    check("real: a lost reply reuses the same count and ERPNext stock entry", replay.count.replayed &&
+    check("real: a temporary server error reuses the same count and ERPNext stock entry", replay.count.replayed &&
+      replay.count.operation_reference === first.body.operation_reference && replay.count.company_id === first.body.company_id &&
       replay.count.count_id === first.count.count_id && replay.count.stock_entry === first.count.stock_entry);
     await admin.waitForFunction((n) => document.querySelectorAll('[data-test="count-row"]').length === n + 1, before, { timeout: 45000 });
     check("real: a stock count is posted and listed", (await admin.locator('[data-test="count-row"]').first().innerText()).includes("499") || (await admin.locator('[data-test="count-row"]').last().innerText()).includes("499"));

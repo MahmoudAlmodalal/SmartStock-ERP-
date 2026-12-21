@@ -44,6 +44,10 @@ def _view(row, *, replayed: bool = False) -> dict[str, Any]:
     }
 
 
+def _acknowledgement(row, *, replayed=False) -> dict[str, Any]:
+    return {**_view(row, replayed=replayed), "company_id": row.company, "operation_reference": row.operation_reference}
+
+
 def _whole(value: Any, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, str)) or (isinstance(value, str) and not value.strip().isdigit()):
         raise _invalid(field, "Enter a whole number, zero or more.")
@@ -78,7 +82,7 @@ def count_stock(payload: dict[str, Any]) -> dict[str, Any]:
         saved = frappe.get_doc(COUNT, done[0])
         if (saved.location, saved.product, int(saved.counted_quantity)) != (location_id, product_id, counted):
             raise AccessError("idempotency_conflict", 409, "This count reference was used for a different count.")
-        return _view(saved, replayed=True)
+        return _acknowledgement(saved, replayed=True)
     _require_legacy_posting(access.company_id)
     location = frappe.db.get_value(LOCATION, location_id, ["name", "warehouse", "erpnext_warehouse", "active"], as_dict=True)
     if not location or frappe.db.get_value(WAREHOUSE, location.warehouse, "company") != access.company_id:
@@ -132,7 +136,7 @@ def count_stock(payload: dict[str, Any]) -> dict[str, Any]:
         }
     ).insert(ignore_permissions=True)
     _record_audit(access.company_id, row.name, product.name, access.actor, "stock_counted", {"quantity": system}, {"quantity": counted, "stock_entry": entry_name, "reference": ref})
-    return _view(row)
+    return _acknowledgement(row)
 
 
 def list_counts(company_id: str, location_id: str | None = None) -> dict[str, Any]:

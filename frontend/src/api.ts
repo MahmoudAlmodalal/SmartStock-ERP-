@@ -870,7 +870,7 @@ export const api = {
   saveBlindRecount: (body: BlindCountSave) =>
     call<{ attempt_id: string }>("POST", "save_blind_recount", body).then((r) => r.data),
   countStock: (body: { company_id: string; location_id: string; product_id: string; counted_quantity: number; operation_reference: string }) =>
-    call<StockCount>("POST", "count_stock", body).then((r) => r.data),
+    call<StockCount & { company_id: string; operation_reference: string }>("POST", "count_stock", body).then((r) => r.data),
   listCounts: (company_id: string) => call<{ counts: StockCount[] }>("GET", "list_counts", { company_id }).then((r) => r.data),
   retryTransfer: (body: { company_id: string; invoice: string; operation_reference: string; earlier_posting?: "posted" | "not_posted"; external_reference?: string }) =>
     call<{ invoice: string; status: string; destination: string; external_reference: string | null }>("POST", "retry_transfer", body).then((r) => r.data),
