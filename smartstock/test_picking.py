@@ -23,6 +23,7 @@ from smartstock.fixture_data import (
 from smartstock.orders import cancel_order, confirm_order, import_orders, list_orders
 from smartstock.picking import (
     STAGING_NAME,
+    _order_line_quantity_evidence,
     confirm_pick,
     confirm_return,
     dispatch_order,
@@ -470,6 +471,13 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(confirm_pick({**control, "picked": [{**pick, "quantity": 3}]})["status"], "picking")
             self.assertEqual(balance(), ("1", "1", "0"))
             self.assertEqual(staging_bin(), (3, 3))
+            before_evidence = counts()
+            open_evidence = _order_line_quantity_evidence(COMPANY_A, control["order_id"])
+            self.assertEqual((open_evidence["company_id"], open_evidence["order_id"]), (COMPANY_A, control["order_id"]))
+            (open_line,) = open_evidence["lines"].values()
+            self.assertEqual(tuple(open_line[key] for key in ("ordered", "shelf_reserved", "staged", "shipped", "unclassified")),
+                             (4, 1, 3, 0, 0))
+            self.assertEqual(counts(), before_evidence)
 
             item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
             handoff = {**control, "operation_reference": "badb9425-9ad9-42b3-8424-f305c3702473",
@@ -511,7 +519,11 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(observed, {native_order.items[0].name: {
                 "item_code": item, "ordered": 4, "shelf_reserved": 0, "staged": 2, "shipped": 2, "unclassified": 0,
             }})
+            self.assertEqual(_order_line_quantity_evidence(COMPANY_A, control["order_id"])["lines"], observed)
             self.assertEqual(counts(), before)
+            with signed_in_as(VIEWER):
+                self.assertEqual(code(self, lambda: _order_line_quantity_evidence(COMPANY_A, control["order_id"])),
+                                 "permission_denied")
 
     def test_a_short_pick_keeps_the_missing_piece_reserved_and_blocks_dispatch(self):
         with signed_in_as(ADMINISTRATOR):

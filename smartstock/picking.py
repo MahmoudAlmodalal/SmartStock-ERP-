@@ -250,6 +250,86 @@ def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
     return _view(order, new_status, remaining, record)
 
 
+def _order_line_quantity_evidence(company_id: str, order_id: str) -> dict[str, Any]:
+    """Internal read of recorded fulfillment for one ordinary stocked order."""
+    access = _manager(public_uuid(company_id, "company_id"))
+    # Take locks in the same order as the shipment writers. This read does
+    # not create staging, post a voucher, or change any fulfillment state.
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    order, status = _locked_order(access, order_id)
+
+    def unverified():
+        return AccessError("order_state", 409, "The recorded order quantities need review.")
+
+    if (status not in ("confirmed", "picking", "picked", "partially_dispatched", "dispatched")
+            or not order.sales_order or order.get("work_order") or order.get("delivery_return")):
+        raise unverified()
+    native_company = access.erpnext_company
+    sales = frappe.get_doc("Sales Order", order.sales_order)
+    if sales.company != native_company or sales.docstatus != 1 or sales.packed_items or not 1 <= len(sales.items) <= 100:
+        raise unverified()
+    items = {row.item_code for row in sales.items}
+    if not all(isinstance(item, str) and item for item in items):
+        raise unverified()
+    plain_stock = set(frappe.get_all("Item", {"name": ["in", sorted(items)], "is_stock_item": 1,
+                                             "has_serial_no": 0, "has_batch_no": 0}, pluck="name"))
+    if items != plain_stock:
+        raise unverified()
+
+    suffix = frappe.db.get_value("Company", native_company, "abbr")
+    stage = frappe.db.get_value("Warehouse", {"name": f"{STAGING_NAME} - {suffix}", "company": native_company,
+                                               "is_group": 0, "disabled": 0}, "name")
+    shelves = _shelves(access.company_id)
+    if stage in shelves:
+        raise unverified()
+    reservations = frappe.get_all("Stock Reservation Entry", {
+        "voucher_type": "Sales Order", "voucher_no": sales.name, "docstatus": 1,
+    }, ["name", "company", "warehouse", "item_code", "voucher_detail_no", "reserved_qty", "delivered_qty"],
+        limit_page_length=501)
+    if len(reservations) > 500:
+        raise unverified()
+    locations = {row.warehouse for row in reservations}
+    if not all(isinstance(location, str) and location for location in locations):
+        raise unverified()
+    native_locations = set(frappe.get_all("Warehouse", {"name": ["in", sorted(locations)], "company": native_company,
+                                                         "is_group": 0, "disabled": 0}, pluck="name")) if locations else set()
+    if (locations != native_locations or any(row.company != native_company or
+            (row.warehouse != stage and row.warehouse not in shelves) for row in reservations)):
+        raise unverified()
+
+    registered = frappe.get_all(shipments.SHIPMENT, {"company": access.company_id, "order": order.name},
+        ["delivery_note", "status", "delivery_return", "partial_return_id"], limit_page_length=51)
+    if (len(registered) > 50 or (order.delivery_note and registered) or
+            any(row.status != "dispatched" or row.delivery_return or row.partial_return_id for row in registered)):
+        raise unverified()
+    notes = [row.delivery_note for row in registered] if registered else ([order.delivery_note] if order.delivery_note else [])
+    details = []
+    if notes:
+        if not all(notes) or len(set(notes)) != len(notes):
+            raise unverified()
+        posted = set(frappe.get_all("Delivery Note", {"name": ["in", notes], "company": native_company,
+            "customer": sales.customer, "docstatus": 1, "is_return": 0, "is_internal_customer": 0}, pluck="name"))
+        if (posted != set(notes)
+                or frappe.db.exists("Delivery Note", {"docstatus": 1, "is_return": 1, "return_against": ["in", notes]})
+                or frappe.db.exists("Packed Item", {"parenttype": "Delivery Note", "parent": ["in", notes]})):
+            raise unverified()
+        details = frappe.get_all("Delivery Note Item", {"parenttype": "Delivery Note", "parent": ["in", notes]},
+            ["name", "parent", "item_code", "stock_qty", "conversion_factor", "so_detail", "against_sales_order"],
+            limit_page_length=501)
+        if len(details) > 500 or any(row.against_sales_order != sales.name for row in details):
+            raise unverified()
+    other = {"parenttype": "Delivery Note", "docstatus": 1, "against_sales_order": sales.name}
+    if notes:
+        other["parent"] = ["not in", notes]
+    if frappe.db.exists("Delivery Note Item", other):
+        raise unverified()
+    evidence = shipments.line_quantity_evidence(
+        sales.items, [row for row in reservations if row.warehouse != stage],
+        [row for row in reservations if row.warehouse == stage], details, notes,
+    )
+    return {"company_id": access.company_id, "order_id": order.name, "lines": evidence}
+
+
 def shipment_options(company_id, order_id):
     access = _manager(public_uuid(company_id, "company_id"))
     order, status = _locked_order(access, order_id)
