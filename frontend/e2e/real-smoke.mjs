@@ -1892,15 +1892,24 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
           route.fetch({ postData: other, timeout: 30000 }),
         ]);
         raceResults = await Promise.all(responses.map(async response => ({ status: response.status(), body: await response.json() })));
-        // Either reference can win. Show the accepted state in the UI for the history check.
-        await route.fulfill({ response: responses.find(response => response.ok()) ?? responses[0] });
+        // Forward only this tab's response. The winning concurrent request can have a different reference.
+        await route.fulfill({ response: responses[0] });
       } catch (error) {
         console.log("competing supplier fixture failed:", String(error).slice(0, 250));
         await route.abort();
       }
     }, { times: 1 });
-    const winner = await fixturePostReply(admin, "receive_supplier_order",
-      () => raceOrder.locator('[data-test="order-receive-part"]').click());
+    const [raceResponse] = await Promise.all([
+      admin.waitForResponse(response => supplierReceiptURL(new URL(response.url())) &&
+        response.request().method() === "POST"),
+      raceOrder.locator('[data-test="order-receive-part"]').click(),
+    ]);
+    assert.equal(raceResponse.status(), raceResults?.[0]?.status);
+    const accepted = raceResults?.filter(result => result.status >= 200 && result.status < 300) ?? [];
+    assert.equal(accepted.length, 1);
+    const winner = { body: raceResponse.request().postDataJSON(), data: accepted[0].body.message };
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden" });
+    await admin.locator('[data-test="supplier-order"]').filter({ hasText: "SMOKE-2 × 2/3" }).waitFor();
     const rejected = raceResults?.filter(result => result.status === 409 && result.body.error?.code === "receipt_exceeds_order") ?? [];
     // Read the persisted history for the acknowledged order. The draft-only locator
     // no longer matches after the winning receipt moves the order to Partial.
