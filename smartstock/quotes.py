@@ -160,9 +160,10 @@ def list_sales(company_id, search=None):
     }
 
 
-def get_quote(company_id, quote_id):
+def get_quote(company_id, quote_id, *, include_company=False):
     access = _manager(public_uuid(company_id, "company_id"))
-    return _quote_view(_scoped(QUOTE, access.company_id, quote_id, "quote_id"))
+    quote = _quote_view(_scoped(QUOTE, access.company_id, quote_id, "quote_id"))
+    return {**quote, "company_id": access.company_id} if include_company else quote
 
 
 def create_quote(payload):

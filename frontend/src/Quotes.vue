@@ -82,8 +82,9 @@ const validQuoteQuantity = computed(() => Number.isInteger(quoteQuantity.value) 
   quoteQuantity.value >= 1 && quoteQuantity.value <= 999999);
 const lookupReference = ref("");
 const searchedQuote = ref<SalesQuote | null>();
-const visibleQuotes = computed(() => searchedQuote.value === undefined ? data.value?.quotes ?? []
-  : searchedQuote.value ? [searchedQuote.value] : []);
+const lookupUnverified = ref(false);
+const visibleQuotes = computed(() => lookupUnverified.value ? [] :
+  searchedQuote.value === undefined ? data.value?.quotes ?? [] : searchedQuote.value ? [searchedQuote.value] : []);
 const portalCustomer = ref("");
 const portalUser = ref("");
 const portalContacts = ref<PortalContact[]>([]);
@@ -436,9 +437,14 @@ function retryQuote() {
   return submitQuote(pendingQuote.value);
 }
 
+function resetQuoteLookup() {
+  searchedQuote.value = undefined;
+  lookupUnverified.value = false;
+}
+
 function clearQuoteLookup() {
   lookupReference.value = "";
-  searchedQuote.value = undefined;
+  resetQuoteLookup();
 }
 
 function lookupQuote() {
@@ -446,11 +452,14 @@ function lookupQuote() {
   if (busy.value || !reference) return;
   return run(async () => {
     searchedQuote.value = undefined;
+    lookupUnverified.value = true;
     try {
       searchedQuote.value = await api.getSalesQuote(props.companyId, reference);
+      lookupUnverified.value = false;
     } catch (failure) {
       if (!(failure instanceof ApiError) || failure.code !== "quote_not_found") throw failure;
       searchedQuote.value = null;
+      lookupUnverified.value = false;
     }
   });
 }
@@ -474,7 +483,10 @@ const download = (quote: SalesQuote) => run(async () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-const findQuotes=()=>run(async()=>{data.value=await api.sales(props.companyId,term.value);});
+const findQuotes = () => run(async () => {
+  data.value = await api.sales(props.companyId, term.value);
+  clearQuoteLookup();
+});
 const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,validUntil:draftExpiry,quoteProduct,quoteQuantity,lines});
 </script>
 
@@ -637,7 +649,7 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
       <form :class="card" @submit.prevent="lookupQuote">
         <label>{{ t("quoteReference") }}
           <input v-model="lookupReference" :class="input" dir="ltr" autocomplete="off" maxlength="64"
-            :disabled="busy" data-test="quote-lookup-reference" @input="searchedQuote = undefined" />
+            :disabled="busy" data-test="quote-lookup-reference" @input="resetQuoteLookup" />
         </label>
         <div class="flex flex-wrap gap-2">
           <button :class="button" :disabled="busy || !lookupReference.trim()" data-test="quote-lookup-submit">{{ t("quoteFind") }}</button>

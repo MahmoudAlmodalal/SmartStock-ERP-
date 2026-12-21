@@ -648,7 +648,7 @@ def get_sales_price_list(company_id: str, price_list_id: str):
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def get_sales_quote(company_id: str, quote_id: str):
-    return _guard(lambda: quotes.get_quote(company_id, quote_id))
+    return _guard(lambda: quotes.get_quote(company_id, quote_id, include_company=True))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

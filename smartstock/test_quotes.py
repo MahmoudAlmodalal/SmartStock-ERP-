@@ -49,6 +49,7 @@ class TestQuotes(IntegrationTestCase):
             self.assertEqual(len(recent), 100)
             self.assertNotIn(original.name, [row["quote_id"] for row in recent])
             self.assertEqual(get_quote(COMPANY_A, original.name), quote)
+            self.assertEqual(get_quote(COMPANY_A, original.name, include_company=True), {**quote, "company_id": COMPANY_A})
             self.assertIn(original.name, print_quote(COMPANY_A, original.name)["html"])
             order = convert_quote(request)
             self.assertEqual(convert_quote(request), order)

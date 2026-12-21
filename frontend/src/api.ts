@@ -797,7 +797,15 @@ export const api = {
   receivablesRehearsal: (company_id: string, customer_id: string, as_of: string) =>
     call<ReceivablesRehearsal>("GET", "customer_receivables_rehearsal", { company_id, customer_id, as_of }, "no-store").then(r => r.data),
   getSalesQuote: (company_id: string, quote_id: string) =>
-    call<SalesQuote>("GET", "get_sales_quote", { company_id, quote_id }).then((r) => r.data),
+    call<SalesQuote & { company_id: string }>("GET", "get_sales_quote",
+      { company_id, quote_id: quote_id.trim().toLowerCase() }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.quote_id !== quote_id.trim().toLowerCase()) {
+        throw new ApiError("server", 502, "The returned quote did not match the selected company and reference.");
+      }
+      const { quote_id: id, customer_id, price_list_id, valid_until, currency, order_id, total, lines } = data;
+      return { quote_id: id, customer_id, price_list_id, valid_until, currency, order_id, total, lines };
+    }),
   createSalesCustomer: (body: { company_id: string; display_name: string; shipping_address: string; destination_country: string; buyer_type?: "b2b" | "b2c" }) =>
     call<SalesCustomer>("POST", "create_sales_customer", body).then((r) => r.data),
   salesPriceList: (company_id: string, price_list_id: string) =>

@@ -4475,6 +4475,28 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await quote.waitFor();
     check("real: retry returns the original quote without a duplicate",
       (await admin.locator('[data-test="quote-result"]').filter({ hasText: buyer }).count()) === 1 && savedQuote.total === "31.00");
+    const exactQuoteRead = url => url.pathname.endsWith(".get_sales_quote") &&
+      url.searchParams.get("quote_id") === savedQuote.quote_id;
+    await admin.route(exactQuoteRead, async route => {
+      const response = await route.fetch();
+      const envelope = await response.json();
+      await route.fulfill({ response, json: { ...envelope, message: { ...envelope.message, quote_id: "wrong-quote-fixture" } } });
+    }, { times: 1 });
+    await admin.locator('[data-test="quote-lookup-reference"]').fill(savedQuote.quote_id.toUpperCase());
+    const lookupSubmit = admin.locator('[data-test="quote-lookup-submit"]');
+    await lookupSubmit.click();
+    await admin.locator('[data-test="sales-quotes"]').getByRole("alert").waitFor({ timeout: 30000 });
+    const noUnexpectedQuote = await admin.locator('[data-test="quote-result"],[data-test="quote-convert"]').count() === 0;
+    const [lookupReply] = await Promise.all([
+      admin.waitForResponse(response => exactQuoteRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+      lookupSubmit.click(),
+    ]);
+    await quote.waitFor({ timeout: 30000 });
+    const exactQuote = (await lookupReply.json()).message;
+    check("real: a mismatched exact quote lookup hides conversion until the requested quote is verified",
+      noUnexpectedQuote && lookupReply.request().method() === "GET" && exactQuote.quote_id === savedQuote.quote_id &&
+      exactQuote.company_id === sentQuote.body.company_id && (await admin.locator('[data-test="quote-result"]').count()) === 1);
+    await admin.locator('[data-test="quote-lookup-clear"]').click();
     const priceName = admin.locator('[data-test="quote-price-list-name"]');
     await admin.getByRole("button", { name: priceList, exact: true }).click();
     const otherPriceEditor = await ctx.newPage();

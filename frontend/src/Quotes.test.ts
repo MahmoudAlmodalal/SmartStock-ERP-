@@ -679,3 +679,56 @@ it("does not display the saved quote or offer a list retry when access is explic
     app.unmount();
   }
 });
+
+it.each(["wrong quote ID", "wrong company"])(
+  "withholds actions after an exact quote lookup returns %s", async mismatch => {
+    const quote = { quote_id: "a0000000-0000-4000-8000-000000000001", customer_id: "buyer", price_list_id: null,
+      valid_until: "2027-01-16", currency: "EUR", order_id: null, total: "31.00",
+      lines: [{ product_id: "product", sku: "RAM-FIXTURE", quantity: 2, unit_price: "15.50" }] };
+    const recent = { ...quote, quote_id: "a0000000-0000-4000-8000-000000000002" };
+    vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2027-01-15", customers: [], price_lists: [], quotes: [recent] });
+    vi.spyOn(api, "catalog").mockResolvedValue({ products: [], total: 0 });
+    vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
+    const convert = vi.spyOn(api, "convertSalesQuote");
+    const envelope = { company_id: "company", ...quote };
+    const wrong = mismatch === "wrong company" ? { ...envelope, company_id: "other-company" } :
+      { ...envelope, quote_id: recent.quote_id };
+    const response = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const read = vi.fn().mockResolvedValueOnce(response(wrong)).mockResolvedValueOnce(response(envelope));
+    vi.stubGlobal("fetch", read);
+    const root = document.createElement("div");
+    const app = createApp(Quotes, { companyId: "company" });
+    const flush = async () => { for (let i = 0; i < 10; ++i) await Promise.resolve(); await nextTick(); };
+    const find = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>(`[data-test="${id}"]`);
+    app.mount(root);
+    try {
+      await flush();
+      expect(find("quote-result")?.textContent).toContain(recent.quote_id);
+      const input = find<HTMLInputElement>("quote-lookup-reference")!;
+      input.value = quote.quote_id.toUpperCase();
+      input.dispatchEvent(new Event("input"));
+      find<HTMLButtonElement>("quote-lookup-submit")!.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      await flush();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(find("quote-result")).toBeNull();
+      expect(find("quote-convert")).toBeNull();
+      expect(input.value).toBe(quote.quote_id.toUpperCase());
+      expect(root.querySelector('[role="alert"]')).not.toBeNull();
+      find<HTMLButtonElement>("quote-lookup-submit")!.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      await flush();
+      expect(find("quote-result")?.textContent).toContain(quote.quote_id);
+      expect(root.querySelectorAll('[data-test="quote-result"]')).toHaveLength(1);
+      expect(root.querySelector('[role="alert"]')).toBeNull();
+      expect(read).toHaveBeenCalledTimes(2);
+      for (const [url, options] of read.mock.calls) {
+        const params = new URL(url, "https://fixture.invalid").searchParams;
+        expect(Object.fromEntries(params)).toEqual({ company_id: "company", quote_id: quote.quote_id });
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
+      }
+      expect(convert).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      app.unmount();
+    }
+  },
+);
