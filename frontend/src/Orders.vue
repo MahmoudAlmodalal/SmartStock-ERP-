@@ -1302,25 +1302,18 @@ const dispatch = (o: Order) => run(async () => {
   if (!canStartShipment()) return READ_ONLY_ORDER_ACTION;
   await requestDispatch({ company_id: props.companyId, order_id: o.order_id });
 });
-const chooseShipment = (o: Order) => runOrderRead(async () => {
-  if (pendingShipment.value) return;
+const chooseShipment = (o: Order, fillRemaining = false) => runOrderRead(async () => {
   dispatchSelection.value = null;
+  // Recover a retained confirmation before even offering a new shipment.
+  if (!canStartShipment()) return;
   const { lines } = await api.shipmentOptions(props.companyId, o.order_id);
-  dispatchSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: "0" })) };
+  dispatchSelection.value = {
+    orderId: o.order_id,
+    lines: lines.map((line) => ({ ...line, selected: fillRemaining ? String(line.quantity) : "0" })),
+  };
 });
-const dispatchShipment = (o: Order, lines?: ShipmentLine[]) => run(async () => {
+const dispatchShipment = (o: Order, selected: ShipmentLine[]) => run(async () => {
   if (!canStartShipment()) return READ_ONLY_ORDER_ACTION;
-  // Freeze only quantities verified for this order. A failed read does not send a dispatch or reload the whole list.
-  let selected = lines;
-  if (!selected) {
-    try {
-      selected = (await api.shipmentOptions(props.companyId, o.order_id)).lines
-        .map(({ item_code, quantity }) => ({ item_code, quantity }));
-    } catch (failure) {
-      error.value = failure as ApiError;
-      return READ_ONLY_ORDER_ACTION;
-    }
-  }
   if (!validShipmentLines(selected)) throw new ApiError("validation_error", 400, "Invalid shipment quantities.");
   const attempt: DispatchAttempt = {
     request: { company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID(), lines: selected },
@@ -1585,7 +1578,7 @@ onMounted(() => {
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || pickNeedsReview(o.order_id)" data-test="order-pick" @click="pick(o)">{{ t(o.status === "picking" ? "orderReviewRemainingPick" : "orderPick") }}</button>
                 <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
                 <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>
-                <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-dispatch-remaining" @click="dispatchShipment(o)">{{ t("shipmentDispatchRemaining") }}</button>
+                <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" :aria-expanded="dispatchSelection?.orderId === o.order_id" data-test="shipment-dispatch-remaining" @click="chooseShipment(o, true)">{{ t("shipmentDispatchRemaining") }}</button>
                 <button v-if="o.status === 'return_pending'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-return" @click="giveBack(o)">{{ t("orderConfirmReturn") }}</button>
                 <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || cancellationStorageWarning" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
               </span>

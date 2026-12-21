@@ -3210,7 +3210,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const currentMarker = await admin.evaluate(() => Object.entries(sessionStorage)
       .find(([key]) => key.startsWith("smartstock:pending-shipment:"))?.[1]);
     check("shipment start restores an existing reference after a transient storage read failure without a dispatch",
-      firstShipmentMarker && firstShipmentMarker === currentMarker && prematurePosts.length === 0);
+      firstShipmentMarker && firstShipmentMarker === currentMarker && prematurePosts.length === 0 &&
+      await split.locator('[data-test="shipment-quantities"]').count() === 0);
   } finally { admin.off("request", watchPrematurePost); }
   const dispatchResultRoute = url => url.pathname.endsWith(".dispatch_result");
   const verifyFirstShipment = admin.locator('[data-test="shipment-check"]');
@@ -3362,6 +3363,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("remaining shipment rejects a different order's quantities without sending a dispatch",
       rejectedDispatchWrites === 0 && await split.locator('[data-test="order-shipment"]').count() === 1 &&
       await admin.locator('[data-test="shipment-pending"]').count() === 0);
+    const form = split.locator('[data-test="shipment-quantities"]');
+    assert.equal(await form.count(), 0);
+    await remainingButton.click();
+    await form.waitFor();
+    check("reviewing the remainder shows staged quantities without dispatching them",
+      rejectedDispatchWrites === 0 && (await form.locator('[data-test="shipment-line-quantity"]').inputValue()) === "2" &&
+      await split.locator('[data-test="order-shipment"]').count() === 1 &&
+      await admin.locator('[data-test="shipment-pending"]').count() === 0);
   } finally { admin.off("request", recordRejectedDispatch); }
   let postedRemainder;
   await admin.route(url => url.pathname.endsWith(".dispatch_order"), async route => {
@@ -3372,7 +3381,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     response.message = { ...postedRemainder, operation_reference: splitShipment.data.operation_reference };
     await route.fulfill({ response: real, json: response });
   }, { times: 1 });
-  const wrongAck = await fixturePostReply(admin, "dispatch_order", () => remainingButton.click());
+  const confirmRemainder = split.locator('[data-test="shipment-quantities"]').locator('button:not([type])');
+  const wrongAck = await fixturePostReply(admin, "dispatch_order", () => confirmRemainder.click());
   await split.locator('[data-test="order-status"][data-status="dispatched"]').waitFor();
   const pendingDispatch = admin.locator('[data-test="shipment-pending"]');
   await pendingDispatch.waitFor();

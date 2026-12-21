@@ -544,7 +544,7 @@ const de: typeof en = {
   shipmentUnconfirmed: "Die Lieferung ist noch nicht bestätigt. Die ursprüngliche Referenz bleibt gespeichert.",
   shipmentRetry: "Lieferung erneut versuchen",
   shipmentDiscard: "Referenz verwerfen",
-  shipmentDispatchRemaining: "Restmenge versenden",
+  shipmentDispatchRemaining: "Restlieferung prüfen",
   shipmentMaximum: "Versandbereite Menge",
   carrierLabel: "Versandetikett",
   carrierName: "Versanddienstleister",

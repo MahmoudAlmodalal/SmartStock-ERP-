@@ -542,7 +542,7 @@ export default {
   shipmentUnconfirmed: "This shipment is not confirmed yet. Its original reference is still saved.",
   shipmentRetry: "Retry shipment",
   shipmentDiscard: "Discard reference",
-  shipmentDispatchRemaining: "Dispatch remaining items",
+  shipmentDispatchRemaining: "Review remaining shipment",
   shipmentMaximum: "Ready to ship",
   carrierLabel: "Shipping label",
   carrierName: "Shipping carrier",

@@ -551,6 +551,27 @@ describe("order pick list selection", () => {
     ] });
   });
 
+  it("reviews the remaining staged shipment before asking for physical handoff", async () => {
+    vi.mocked(api.orders).mockResolvedValue({ orders: [{ ...order("A"), status: "partially_dispatched" }], total: 1 });
+    const read = vi.spyOn(api, "shipmentOptions")
+      .mockResolvedValue({ lines: [{ item_code: "RAM-001", sku: "RAM-001", quantity: 2 }] });
+    const send = vi.spyOn(api, "dispatchOrder").mockResolvedValue({ status: "dispatched", delivery_note: "DN-A" });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="shipment-dispatch-remaining"]')!.click();
+    await flush();
+
+    expect(read.mock.calls).toEqual([["fixture-company", "A"]]);
+    expect(send).not.toHaveBeenCalled();
+    expect(Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-shipment:"))).toBe(false);
+    const form = row("A").querySelector<HTMLFormElement>('[data-test="shipment-quantities"]')!;
+    expect(form.querySelector<HTMLInputElement>("input")?.value).toBe("2");
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      order_id: "A", lines: [{ item_code: "RAM-001", quantity: 2 }],
+    }));
+  });
+
   it("retries an unconfirmed split shipment with the same reference and quantities after reload", async () => {
     vi.spyOn(api, "orders").mockResolvedValue({ orders: [{ ...order("A"), status: "picked" }], total: 1 });
     vi.spyOn(api, "shipmentOptions").mockResolvedValue({ lines: [{ item_code: "RAM-001", sku: "RAM-001", quantity: 5 }] });

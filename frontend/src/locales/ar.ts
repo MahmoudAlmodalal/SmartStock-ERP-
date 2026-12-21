@@ -544,7 +544,7 @@ const ar: typeof en = {
   shipmentUnconfirmed: "الشحنة لسه غير مؤكّدة. المرجع الأصلي لسه محفوظ.",
   shipmentRetry: "إعادة محاولة الشحنة",
   shipmentDiscard: "تجاهل المرجع",
-  shipmentDispatchRemaining: "شحن الكمية المتبقية",
+  shipmentDispatchRemaining: "مراجعة الشحنة المتبقية",
   shipmentMaximum: "الكمية الجاهزة للشحن",
   carrierLabel: "ملصق الشحن",
   carrierName: "شركة الشحن",

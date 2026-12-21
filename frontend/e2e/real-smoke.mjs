@@ -2932,7 +2932,19 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       response.message = { ...postedRemainder, operation_reference: sent.body.operation_reference };
       await route.fulfill({ response: real, json: response });
     }, { times: 1 });
-    const wrongAck = await fixturePostReply(admin, "dispatch_order", () => remaining.click());
+    let earlyRemainderWrites = 0;
+    const countEarlyRemainder = req => { if (isFixturePost(req, "dispatch_order")) earlyRemainderWrites++; };
+    admin.on("request", countEarlyRemainder);
+    const confirmRemainder = split.locator('[data-test="shipment-quantities"]').locator('button:not([type])');
+    try {
+      await remaining.click();
+      await remainingRead;
+      await confirmRemainder.waitFor();
+      check("real: reviewing the remaining staged unit reads without posting another Delivery Note",
+        earlyRemainderWrites === 0 && await shipmentRows.count() === 1 &&
+        await split.locator('[data-test="shipment-line-quantity"]').inputValue() === "1");
+    } finally { admin.off("request", countEarlyRemainder); }
+    const wrongAck = await fixturePostReply(admin, "dispatch_order", () => confirmRemainder.click());
     const pendingRemainder = admin.locator('[data-test="shipment-pending"]');
     await split.locator('[data-status="dispatched"]').waitFor();
     await pendingRemainder.waitFor();
