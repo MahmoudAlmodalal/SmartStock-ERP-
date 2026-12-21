@@ -6940,7 +6940,7 @@ if (results.every(([, ok]) => ok)) {
     let returnBill;
     try {
       returnBill = await fixturePostReply(finance, "record_supplier_invoice",
-        () => returnRow.locator('[data-test="invoice-save"]').click(), { loseReply: true });
+        () => returnRow.locator('[data-test="invoice-save"]').click(), { replaceReplyStatus: 503 });
       assert.ok(returnBill.data.purchase_invoice && !returnBill.data.payment_entry);
       const heldBill = finance.locator('[data-test="supplier-bill-pending"]');
       await heldBill.getByText(returnDraft.data.order_id, { exact: true }).waitFor();
@@ -6957,7 +6957,7 @@ if (results.every(([, ok]) => ok)) {
       await confirmed.getByText(returnBill.data.purchase_invoice, { exact: true }).waitFor();
       await heldBill.waitFor({ state: "detached" });
       await returnRow.locator('[data-test="order-invoice"]').filter({ hasText: "NATIVE-RETURN-BILL-1" }).waitFor();
-      check("real: a lost supplier bill reply recovers the original ERPNext invoice without a second bill or payment",
+      check("real: a supplier bill after a temporary server error recovers its original ERPNext invoice without another bill or payment",
         returnBill.body.amount === "5.00" && billPosts === 1 && checkedBill.orders.length === 1 && checkedBill.orders[0].purchase_invoice === returnBill.data.purchase_invoice
           && checkedBill.orders[0].invoice_reference === "NATIVE-RETURN-BILL-1" && !checkedBill.orders[0].payment_entry);
     } finally { finance.off("request", observeBill); }
@@ -7026,7 +7026,7 @@ if (results.every(([, ok]) => ok)) {
       await paidRow.locator('[data-test="supplier-payment-amount"]').fill("١٫٢٥");
       await paidRow.locator('[data-test="supplier-payment-reference"]').fill("FIXTURE-PAYMENT-1");
       const payment = await fixturePostReply(finance, "record_supplier_payment",
-        () => paidRow.locator('[data-test="supplier-payment-submit"]').click(), { loseReply: true });
+        () => paidRow.locator('[data-test="supplier-payment-submit"]').click(), { replaceReplyStatus: 503 });
       const holdPayment = finance.locator('[data-test="supplier-payment-pending"]');
       await holdPayment.getByText(paymentBill.data.purchase_invoice, { exact: true }).waitFor();
       assert(await paidRow.locator('[data-test="order-return"]').isDisabled());
@@ -7041,7 +7041,7 @@ if (results.every(([, ok]) => ok)) {
       const { message: paymentEvidence } = await paymentRead.json();
       await finance.locator('[data-test="supplier-payment-confirmed"]').getByText(payment.data.payment_entry, { exact: true }).waitFor();
       await holdPayment.waitFor({ state: "detached" });
-      check("real: a lost supplier payment reply recovers the original exact allocation without another ledger write",
+      check("real: a supplier payment after a temporary server error recovers the original exact allocation without another write",
         payment.body.amount === "1.25" && payment.body.expected_invoice === paymentBill.data.purchase_invoice &&
           paymentPosts === 1 && paymentEvidence.orders.length === 1
           && paymentEvidence.orders[0].purchase_invoice === paymentBill.data.purchase_invoice

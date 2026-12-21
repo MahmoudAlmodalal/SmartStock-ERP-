@@ -399,13 +399,13 @@ Enter the agreed unit rate for the selected supplier and SKU in the company's di
 
 ## Check a supplier payment entry after an interrupted reply
 
-The payment form records a payment that has already taken place; it does not send money. If recording was interrupted, use **Check payment entry** while Catalog is open. It reads the exact supplier invoice and matches the original payment reference and amount before showing the recorded entry. If no match is visible, check again or retry only the original request. A conflicting result needs a review of the original invoice and allocation, not a second payment. A return on that order stays blocked while its payment result is uncertain.
+The payment form records a payment that has already taken place; it does not send money. If recording was interrupted or a temporary server error appeared, use **Check payment entry** while Catalog is open. It reads the exact supplier invoice and matches the original payment reference and amount before showing the recorded entry. If no match is visible, check again or retry only the original request. A conflicting result needs a review of the original invoice and allocation, not a second payment. A return on that order stays blocked while its payment result is uncertain.
 
 For a restore rehearsal, verify the allocation against the original supplier order and purchase invoice, not just the total paid or the outstanding balance. If the restore reports a mismatch, keep the restored site isolated and reconcile the original allocation against the source before anyone records a new entry.
 
 ## Check a supplier invoice after an interrupted reply
 
-While Catalog is still open, use **Check supplier invoice** before trying to record the bill again. The check reads the exact order and compares the original amount and reference. It distinguishes a recorded reference from an actual ERPNext purchase invoice. If no invoice is visible, check again or explicitly retry the original request. If a different bill is shown or the check fails, review the order; do not record a substitute invoice. This does not record a payment or move stock.
+If the reply was interrupted or a temporary server error appeared, keep Catalog open and use **Check supplier invoice** before trying to record the bill again. The check reads the exact order and compares the original amount and reference. It distinguishes a recorded reference from an actual ERPNext purchase invoice. If no invoice is visible, check again or explicitly retry the original request. If a different bill is shown or the check fails, review the order; do not record a substitute invoice. This does not record a payment or move stock.
 
 ## Check the repair invoice after an interrupted reply
 

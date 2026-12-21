@@ -1678,7 +1678,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   admin.on("request", countSupplierBillPosts);
   try {
     const recordedBill = await fixturePostReply(admin, "record_supplier_invoice",
-      () => admin.click('[data-test="invoice-save"]'), { loseReply: true });
+      () => admin.click('[data-test="invoice-save"]'), { replaceReplyStatus: 503 });
     const supplierBillPending = admin.locator('[data-test="supplier-bill-pending"]');
     await supplierBillPending.getByText(recordedBill.body.order_id, { exact: true }).waitFor();
     assert(await admin.locator('[data-test="invoice-save"]').isDisabled());
@@ -1695,7 +1695,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.locator('[data-test="supplier-bill-confirmed"]').getByText("INV-100", { exact: true }).waitFor();
     await admin.waitForSelector('[data-test="order-invoice"]');
     check("the supplier invoice is recorded and shown", (await admin.locator('[data-test="order-invoice"]').innerText()).includes("INV-100"));
-    check("a lost supplier bill reply recovers the exact reference by read without repeating the write",
+    check("a supplier bill after a temporary server error recovers the exact reference without repeating the write",
       recordedBill.body.amount === "400.00" && supplierBillPosts === 1 && (await admin.locator('[data-test="supplier-bill-confirmed"]').innerText()).includes("no ERPNext purchase invoice"));
   } finally { admin.off("request", countSupplierBillPosts); }
   await shot(admin, "erp-catalog-supplier-invoiced");

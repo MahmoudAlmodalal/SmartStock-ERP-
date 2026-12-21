@@ -872,7 +872,8 @@ async function sendSupplierBill(attempt: SupplierBillAttempt, retry: boolean) {
   } catch (failure) {
     if (!returnViewActive) return;
     const known = failure instanceof ApiError ? failure : new ApiError("server", 0, "Supplier invoice result is unknown.");
-    if (!retry && !known.uncertain && known.code !== "idempotency_conflict") pendingSupplierBill.value = null;
+    // A server error still needs an exact read of the supplier order and bill.
+    if (!retry && !known.uncertain && known.status < 500 && known.code !== "idempotency_conflict") pendingSupplierBill.value = null;
     if (known.code === "idempotency_conflict") supplierBillOutcome.value = "conflict";
     error.value = known;
   } finally { busy.value = false; }
@@ -932,7 +933,8 @@ async function sendSupplierPayment(attempt: SupplierPaymentAttempt, retry: boole
   } catch (failure) {
     if (!returnViewActive) return;
     const known = failure instanceof ApiError ? failure : new ApiError("server", 0, "Supplier payment result is unknown.");
-    if (!retry && !known.uncertain && known.code !== "idempotency_conflict") pendingSupplierPayment.value = null;
+    // Do not let a gateway failure reopen payment entry before the allocation is checked.
+    if (!retry && !known.uncertain && known.status < 500 && known.code !== "idempotency_conflict") pendingSupplierPayment.value = null;
     if (known.code === "idempotency_conflict") supplierPaymentOutcome.value = "conflict";
     error.value = known;
   } finally { busy.value = false; }
