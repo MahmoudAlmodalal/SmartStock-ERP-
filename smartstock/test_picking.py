@@ -94,6 +94,14 @@ class TestPicking(IntegrationTestCase):
             (remaining,) = get_pick_list(COMPANY_A, order)["lines"]
             self.assertEqual(remaining["quantity"], 1)
             self.assertNotEqual(remaining["reservation_id"], first["reservation_id"])
+            # The operator who did not receive the first acknowledgement can
+            # still have this earlier reservation in another tab. Replaying just
+            # that old line must not select the remaining same-SKU/shelf line.
+            entries = frappe.db.count("Stock Entry")
+            self.assertEqual(code(self, lambda: confirm_pick({**base, "picked": [draft[0]]})), "validation_error")
+            self.assertEqual(frappe.db.count("Stock Entry"), entries)
+            self.assertEqual(staging_bin(), (4, 4))
+            self.assertEqual(get_pick_list(COMPANY_A, order)["lines"], [remaining])
             self.assertEqual(confirm_pick({**base, "picked": [{**{key: remaining[key] for key in keys}, "quantity": 1}]})["status"], "picked")
             self.assertEqual(staging_bin(), (5, 5))
 
