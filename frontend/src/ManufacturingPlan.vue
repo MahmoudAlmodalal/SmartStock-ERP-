@@ -207,7 +207,8 @@ const sendBuild = (build: PendingBuild) => run(async () => {
     if (!reply || !["released", "awaiting_stock"].includes(reply.status)
       || (reply.status === "released" && !reply.work_order)) throw new ApiError("server", 502, "Missing build confirmation.");
   } catch (failure) {
-    if (failure instanceof ApiError && !failure.uncertain
+    // A structured gateway error can arrive after the production work order was released.
+    if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
       && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
       restoreDraft(build);
       settled.value = true;

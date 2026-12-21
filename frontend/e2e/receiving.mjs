@@ -5104,13 +5104,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await buildQuantity.fill("١٫٥");
   assert(await releaseBuild.isDisabled());
   await buildQuantity.fill("١");
-  const lostBuild = await fixturePostReply(admin, "schedule_build", () => releaseBuild.click(), { loseReply: true });
+  const lostBuild = await fixturePostReply(admin, "schedule_build", () => releaseBuild.click(), { replaceReplyStatus: 503 });
   assert.equal(lostBuild.body.quantity, 1);
   const pendingBuild = planning.locator('[data-test="planning-pending"]');
   await pendingBuild.waitFor();
   await admin.reload();
   await pendingBuild.waitFor();
-  check("a lost build confirmation survives reload and blocks another release",
+  check("a temporary build release error survives reload and blocks another release",
     (await pendingBuild.innerText()).includes("2027-01-02T09:00")
       && await planning.getByRole("button", { name: "Schedule a build" }).isDisabled());
   let releasePosts = 0;
