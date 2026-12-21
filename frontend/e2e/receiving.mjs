@@ -2552,6 +2552,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="picklist"]');
   check("the pick list shows the shelf, SKU and quantity", (await admin.locator('[data-test="picklist"]').innerText()).includes("A-01") && (await admin.locator('[data-test="picklist"]').innerText()).includes("× 5"));
   await shot(admin, "erp-orders-picklist");
+  let stalePickRequests = 0;
+  await admin.route(url => url.pathname.endsWith(".confirm_pick"), async route => {
+    stalePickRequests++;
+    await route.fulfill({ status: 409, json: { error: { code: "pick_reservation_changed", message: "Fixture reservation changed." } } });
+  }, { times: 1 });
+  await open2.locator('[data-test="pick-collected"]').click();
+  await admin.locator('[data-test="orders-error"]').waitFor();
+  await open2.locator('[data-test="picklist"]').waitFor({ state: "detached" });
+  await open2.locator('[data-status="confirmed"]').waitFor();
+  await open2.locator('[data-test="order-picklist"]').click();
+  await open2.locator('[data-test="collect-qty"]').waitFor();
+  check("a replaced pick reservation closes the old form and reloads quantities without another write",
+    stalePickRequests === 1 && await open2.locator('[data-test="collect-qty"]').inputValue() === "5");
   const collectedInput = open2.locator('[data-test="collect-qty"]');
   const confirmCollected = open2.locator('[data-test="pick-collected"]');
   for (const invalid of ["٣٫٥", "٦"]) {

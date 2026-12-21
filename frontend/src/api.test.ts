@@ -409,6 +409,21 @@ describe("live verification reads", () => {
     }
   });
 
+  it("reports a replaced pick reservation from the server as a definitive refresh conflict", async () => {
+    const read = vi.fn().mockResolvedValue({
+      ok: false, status: 409,
+      json: async () => ({ error: { code: "pick_reservation_changed", message: "Reservation changed" } }),
+    });
+    vi.stubGlobal("fetch", read);
+    try {
+      await expect(api.confirmPick({ company_id: "company", order_id: "order" }))
+        .rejects.toMatchObject({ code: "pick_reservation_changed", status: 409, uncertain: false });
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     { company_id: "another-company" }, { order_id: "another-order" },
     { lines: null }, { picked: null },

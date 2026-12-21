@@ -1255,6 +1255,7 @@ export default {
     repair_invoice_setup: "Configure the non-stock sales item for repairs.",
     reorder_changed: "Stock or open orders changed. Review the updated suggestion.",
     reservation_disabled: "Stock reservation is switched off on this site. An administrator must enable it.",
+    pick_reservation_changed: "The reservation changed. Reopen the pick list and review the remaining quantities.",
     reservation_failed: "The full quantity could not be reserved. Nothing was changed.",
     authentication_required: "Your session ended. Sign in again.",
     permission_denied: "You do not have access to this company, warehouse or action.",

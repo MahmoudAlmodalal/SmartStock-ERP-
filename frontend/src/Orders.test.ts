@@ -426,6 +426,27 @@ describe("order pick list selection", () => {
     expect(root.querySelector('[data-test="orders-error"]')).not.toBeNull();
   });
 
+  it("closes a replaced pick reservation and requires a fresh read without another write", async () => {
+    const line = pick("A").lines[0];
+    const read = vi.spyOn(api, "pickList")
+      .mockResolvedValueOnce({ lines: [{ ...line, reservation_id: "old-reservation" }] })
+      .mockResolvedValueOnce({ lines: [{ ...line, reservation_id: "new-reservation", quantity: 1 }] });
+    const send = vi.spyOn(api, "confirmPick").mockRejectedValue(new ApiError("pick_reservation_changed", 409, "Reservation changed"));
+    await mount();
+    button("A").click();
+    await flush();
+    row("A").querySelector<HTMLButtonElement>('[data-test="pick-collected"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="orders-error"]')?.textContent).toContain(t("errors.pick_reservation_changed"));
+    expect(row("A").querySelector('[data-test="pick-collected"]')).toBeNull();
+    expect(send).toHaveBeenCalledTimes(1);
+    button("A").click();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(row("A").querySelector<HTMLInputElement>('[data-test="collect-qty"]')?.value).toBe("1");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps separate quantities when the same SKU is reserved twice on the same shelf", async () => {
     const line = pick("A").lines[0];
     vi.spyOn(api, "pickList").mockResolvedValue({ lines: [

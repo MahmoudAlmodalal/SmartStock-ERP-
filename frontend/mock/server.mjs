@@ -1210,7 +1210,7 @@ createServer(async (req, res) => {
         const total = o.lines.reduce((n, l) => n + l.quantity, 0);
         const expected = o.order_id + ":" + (o.collected ?? 0);
         if (Array.isArray(body.picked) && body.picked.some(line => line.reservation_id !== undefined && line.reservation_id !== expected)) {
-          return fail(res, 400, "validation_error", "Refresh the pick list.", { picked: "Choose an open reservation." });
+          return fail(res, 409, "pick_reservation_changed", "The pick reservation changed.");
         }
         const take = Array.isArray(body.picked) ? body.picked.reduce((n, p) => n + Number(p.quantity), 0) : total - (o.collected ?? 0);
         if (take < 1 || take > total - (o.collected ?? 0)) return fail(res, 400, "validation_error", "Invalid request.", { picked: "Use a whole quantity." });

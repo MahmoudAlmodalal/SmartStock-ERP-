@@ -11,6 +11,7 @@ export type ApiErrorCode =
   | "receipt_rate_missing"
   | "receipt_exceeds_order"
   | "supplier_order_changed"
+  | "pick_reservation_changed"
   | "supplier_credit_review_required"
   | "stale_price_proposal"
   | "stale_company_profile"
@@ -197,6 +198,7 @@ const KNOWN: ApiErrorCode[] = [
   "receipt_rate_missing",
   "receipt_exceeds_order",
   "supplier_order_changed",
+  "pick_reservation_changed",
   "supplier_credit_review_required",
   "stock_in_use",
   "unit_mismatch",

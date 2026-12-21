@@ -1257,6 +1257,7 @@ const de: typeof en = {
     repair_invoice_setup: "Richten Sie den Dienstleistungsartikel für Reparaturrechnungen ein.",
     reorder_changed: "Bestand oder offene Bestellungen haben sich geändert. Prüfen Sie den neuen Vorschlag.",
     reservation_disabled: "Die Bestandsreservierung ist auf dieser Instanz ausgeschaltet. Ein Administrator muss sie aktivieren.",
+    pick_reservation_changed: "Die Reservierung hat sich geändert. Öffnen Sie die Kommissionierliste erneut und prüfen Sie die Restmengen.",
     reservation_failed: "Die volle Menge konnte nicht reserviert werden. Nichts wurde geändert.",
     authentication_required: "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
     permission_denied: "Sie haben keinen Zugriff auf diese Gesellschaft, dieses Lager oder diese Aktion.",

@@ -1117,7 +1117,12 @@ const pickCollected = (o: Order) =>
         location_id: line.location_id, sku: line.sku, quantity: collectedQuantity(line),
         ...(serials.length ? { serial_numbers: serials } : {}) };
     });
-    await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
+    try {
+      await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
+    } catch (e) {
+      if ((e as ApiError).code === "pick_reservation_changed") closePickList();
+      throw e;
+    }
     picklist.value = null;
   });
 const printParts = (o: Order) => openPrint(() => api.printBuildPickList(props.companyId, o.work_order ?? ""));

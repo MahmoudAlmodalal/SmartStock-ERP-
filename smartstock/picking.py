@@ -152,6 +152,8 @@ def _chosen(payload: dict[str, Any], lines: list[dict]):
             raise _invalid("picked", "Choose an open reservation from this pick list.")
         matches = [i for i, line in enumerate(lines) if (line["location_id"], line["sku"]) == key
                    and ("reservation_id" not in item or line.get("reservation_id") == item["reservation_id"])]
+        if not matches and "reservation_id" in item:
+            raise AccessError("pick_reservation_changed", 409, "The pick reservation changed. Reopen the pick list and review the remaining quantities.")
         if len(matches) != 1:
             raise _invalid("picked", "Refresh the pick list and choose a distinct open reservation for each picked line.")
         index = matches[0]

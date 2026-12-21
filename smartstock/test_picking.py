@@ -98,7 +98,7 @@ class TestPicking(IntegrationTestCase):
             # still have this earlier reservation in another tab. Replaying just
             # that old line must not select the remaining same-SKU/shelf line.
             entries = frappe.db.count("Stock Entry")
-            self.assertEqual(code(self, lambda: confirm_pick({**base, "picked": [draft[0]]})), "validation_error")
+            self.assertEqual(code(self, lambda: confirm_pick({**base, "picked": [draft[0]]})), "pick_reservation_changed")
             self.assertEqual(frappe.db.count("Stock Entry"), entries)
             self.assertEqual(staging_bin(), (4, 4))
             self.assertEqual(get_pick_list(COMPANY_A, order)["lines"], [remaining])
