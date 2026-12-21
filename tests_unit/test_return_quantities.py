@@ -1,7 +1,9 @@
 from decimal import Decimal
 from unittest import TestCase
 
-from smartstock.return_quantities import ReturnQuantityConflict, remaining_by_item, require_identity_totals
+from smartstock.return_quantities import (
+    ReturnQuantityConflict, remaining_by_delivery_detail, remaining_by_item, require_identity_totals,
+)
 
 
 class TestReturnQuantities(TestCase):
@@ -50,3 +52,22 @@ class TestReturnQuantities(TestCase):
         for batches in ({"A": "1.5", "B": ".5"}, {"A": 3}, {"A": -1, "B": 3}):
             with self.subTest(batches=batches), self.assertRaises(ReturnQuantityConflict):
                 require_identity_totals({"L": 2}, {"L": {"kind": "batch", "batches": batches}})
+
+    def test_repeated_skus_keep_original_lines_and_their_remaining_quantities_separate(self):
+        delivered = [("L1", "A", 1), ("L2", "A", 3)]
+        self.assertEqual(remaining_by_delivery_detail(delivered, [("L2", "A", -1)]),
+                         {"L1": Decimal(1), "L2": Decimal(2)})
+
+    def test_same_sku_on_another_line_cannot_absorb_an_excess_return(self):
+        with self.assertRaises(ReturnQuantityConflict):
+            remaining_by_delivery_detail([("L1", "A", 1), ("L2", "A", 3)], [("L1", "A", -2)])
+
+    def test_missing_wrong_or_mismatched_detail_is_not_treated_as_a_sku_return(self):
+        delivered = [("L1", "A", 2), ("L2", "B", 2)]
+        for row in [(None, "A", -1), ("OTHER-DELIVERY", "A", -1), ("L2", "A", -1)]:
+            with self.subTest(row=row), self.assertRaises(ReturnQuantityConflict):
+                remaining_by_delivery_detail(delivered, [row])
+
+    def test_duplicate_initial_detail_is_refused(self):
+        with self.assertRaises(ReturnQuantityConflict):
+            remaining_by_delivery_detail([("L1", "A", 1), ("L1", "A", 1)], [])

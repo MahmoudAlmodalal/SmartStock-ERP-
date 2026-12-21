@@ -1806,16 +1806,20 @@ class TestReturn(IntegrationTestCase):
             self.assertEqual(returnable_items(COMPANY_A, order, dispatched["shipment_id"])["lines"][0]["quantity"], 1)
             before_conflict = ledger()
             original_get_all = frappe.get_all
+            original_detail = frappe.db.get_value("Delivery Note Item", {"parent": dispatched["delivery_note"]}, "name")
+            self.assertEqual(frappe.db.get_value("Delivery Note Item", {"parent": back["delivery_return"]}, "dn_detail"),
+                             original_detail)
 
-            def inconsistent_return_rows(doctype, filters=None, *args, **kwargs):
-                rows = original_get_all(doctype, filters, *args, **kwargs)
-                if doctype == "Delivery Note Item" and isinstance(filters, dict) and filters.get("parenttype") == "Delivery Note" and rows:
-                    return [*rows, frappe._dict(item_code=line["item_code"], qty=-2)]
-                return rows
+            for injected_detail, injected_qty in [(original_detail, -2), ("UNRELATED-DELIVERY-DETAIL", -1)]:
+                def inconsistent_return_rows(doctype, filters=None, *args, **kwargs):
+                    rows = original_get_all(doctype, filters, *args, **kwargs)
+                    if doctype == "Delivery Note Item" and isinstance(filters, dict) and filters.get("parenttype") == "Delivery Note" and rows:
+                        return [*rows, frappe._dict(dn_detail=injected_detail, item_code=line["item_code"], qty=injected_qty)]
+                    return rows
 
-            with patch("smartstock.shipment_returns.frappe.get_all", side_effect=inconsistent_return_rows):
-                self.assertEqual(code(self, lambda: returnable_items(COMPANY_A, order, dispatched["shipment_id"])),
-                                 "return_quantity_conflict")
+                with patch("smartstock.shipment_returns.frappe.get_all", side_effect=inconsistent_return_rows):
+                    self.assertEqual(code(self, lambda: returnable_items(COMPANY_A, order, dispatched["shipment_id"])),
+                                     "return_quantity_conflict")
             self.assertEqual(ledger(), before_conflict)
             self.assertEqual(shipment_options(COMPANY_A, order)["lines"][0]["quantity"], 1)
             final_dispatch = dispatch_order({**base, "operation_reference": str(uuid4())})
