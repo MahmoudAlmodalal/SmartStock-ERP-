@@ -333,7 +333,7 @@ If the linked order is unavailable, verify the active company and ask Operations
 
 ## Check an order confirmation after a missing reply
 
-In the same browser tab, open Orders and choose **Check confirmation status** for the affected order. Refreshing the tab keeps the order reference to check, not a confirmation request. This check reads the recorded order without reserving inventory again. Use the pick list only after the check returns the matching sales order. A shortage is not a reservation, and an imported order without a sales order is not permission to confirm again.
+If the confirmation reply is missing or a temporary server error appears, open Orders in the same tab and choose **Check confirmation status** for the affected order. Refreshing the tab keeps the order reference to check, not a confirmation request. This check reads the recorded order without reserving inventory again. Use the pick list only after the check returns the matching sales order. A shortage is not a reservation, and an imported order without a sales order is not permission to confirm again.
 
 If there is no matching sales order, keep the order on hold. Give Operations the company, seller order reference, last recorded status and time. If the tab was closed, follow the same reconciliation step before opening a new confirmation.
 
@@ -349,7 +349,7 @@ On a disposable site, drop the reply from a synthetic return after it has been r
 
 ## Check an order cancellation after a missing reply
 
-Use **Check order status** for the exact order and seller reference before acting on the goods. This is a read, not another cancellation. The same tab remembers the order to check after a refresh, without storing or replaying a cancellation request. The [reload exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49870843918) recovered the exact order without a second cancellation. Do not interpret a missing or different result as permission to try again; preserve the order reference and have Operations reconcile it. In the [interruption-before-send exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49872867782), checking again after refresh left the order unresolved and the piece in staging.
+If the cancellation reply is missing or a temporary server error appears, use **Check order status** for the exact order and seller reference before acting on the goods. This is a read, not another cancellation. The same tab remembers the order to check after a refresh, without storing or replaying a cancellation request. The [reload exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49870843918) recovered the exact order without a second cancellation. Do not interpret a missing or different result as permission to try again; preserve the order reference and have Operations reconcile it. In the [interruption-before-send exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49872867782), checking again after refresh left the order unresolved and the piece in staging.
 
 If the result says **Awaiting return from staging**, the pieces are still held. Match the items and quantities to their original shelves, physically put them back, then use **Confirm pieces returned**. Do not confirm until the physical return has happened. Only a result recorded as cancelled is a closed cancellation.
 

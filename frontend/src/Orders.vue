@@ -960,6 +960,11 @@ const pendingConfirmations = computed(() => [...confirmationHolds.value.values()
 const confirmationEvidence = ref<{ target: CancellationTarget; salesOrder: string } | null>(null);
 let confirmationReadRevision = 0;
 
+function orderDecisionMayHaveCommitted(failure: unknown): boolean {
+  return failure instanceof TypeError ||
+    (failure instanceof ApiError && (failure.uncertain || failure.status >= 500));
+}
+
 const confirm = (o: Order) => run(async () => {
   if (confirmationStorageIssue.value || confirmationHolds.value.has(o.order_id) || heldCancellations.value.has(o.order_id)) return READ_ONLY_ORDER_ACTION;
   const target = { companyId: props.companyId, orderId: o.order_id, orderReference: o.external_order_id };
@@ -975,7 +980,7 @@ const confirm = (o: Order) => run(async () => {
     }
   } catch (failure) {
     if (revision !== confirmationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
-    if (failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) return READ_ONLY_ORDER_ACTION;
+    if (orderDecisionMayHaveCommitted(failure)) return READ_ONLY_ORDER_ACTION;
     releaseConfirmation(target);
     throw failure;
   }
@@ -1033,7 +1038,7 @@ const cancel = (o: Order) => run(async () => {
     }
   } catch (failure) {
     if (revision !== cancellationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
-    if (failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) return READ_ONLY_ORDER_ACTION;
+    if (orderDecisionMayHaveCommitted(failure)) return READ_ONLY_ORDER_ACTION;
     releaseCancellation(target);
     throw failure;
   }

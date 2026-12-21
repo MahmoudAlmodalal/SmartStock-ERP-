@@ -2804,7 +2804,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const watchCancellation = request => { if (isFixturePost(request, "cancel_order")) ++cancellationPosts; };
     admin.on("request", watchCancellation);
     const heldCancellation = await fixturePostReply(admin, "cancel_order",
-      () => cancellationOrder.locator('[data-test="order-cancel"]').click(), { loseReply: true });
+      () => cancellationOrder.locator('[data-test="order-cancel"]').click(), { replaceReplyStatus: 503 });
     assert.equal(heldCancellation.data.status, "return_pending");
     const cancellationPending = admin.locator('[data-test="order-cancel-pending"]');
     await cancellationPending.getByText(cancellationRef, { exact: true }).waitFor();
@@ -2826,7 +2826,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(cancellationPosts, 1);
     assert.equal(await stagingQuantity(), stagedBefore + 1);
     admin.off("request", watchCancellation);
-    check("real: lost order cancellation leaves the unit in staging and reads it without another cancel", true);
+    check("real: a temporary cancellation error leaves the unit in staging and reads it without another cancel", true);
     assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-order-cancellations:"))));
     check("real: refreshing a held cancellation restores the exact order and never resends the cancel", true);
     const returned = await fixturePostReply(admin, "confirm_return", () => cancellationOrder.locator('[data-test="order-return"]').click());
@@ -2898,7 +2898,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const observeConfirms = request => { if (isFixturePost(request, "confirm_order")) ++sentConfirms; };
     admin.on("request", observeConfirms);
     const savedConfirmation = await fixturePostReply(admin, "confirm_order",
-      () => confirmOrder.locator('[data-test="order-confirm"]').click(), { loseReply: true });
+      () => confirmOrder.locator('[data-test="order-confirm"]').click(), { replaceReplyStatus: 503 });
     assert.equal(savedConfirmation.data.status, "confirmed");
     assert(savedConfirmation.data.sales_order);
     const heldConfirmation = admin.locator('[data-test="order-confirm-pending"]');
@@ -2925,7 +2925,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await reservedOnce.waitFor();
     assert.equal(await reservedOnce.count(), 1);
     assert.equal(await reservedOnce.inputValue(), "1");
-    check("real: a lost confirmation reads one original sales order and keeps exactly one reserved unit without another confirmation", true);
+    check("real: a temporary confirmation error reads one original sales order and keeps exactly one reserved unit without another confirmation", true);
     assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-order-confirmations:"))));
     check("real: a held confirmation survives tab reload and recovers the exact sales order without repeating its reservation", true);
     await confirmOrder.locator('[data-test="order-cancel"]').click();

@@ -2273,7 +2273,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   let confirms = 0;
   const countConfirm = request => { if (isFixturePost(request, "confirm_order")) ++confirms; };
   admin.on("request", countConfirm);
-  await fixturePostReply(admin, "confirm_order", () => first.locator('[data-test="order-confirm"]').click(), { loseReply: true });
+  await fixturePostReply(admin, "confirm_order", () => first.locator('[data-test="order-confirm"]').click(), { replaceReplyStatus: 503 });
   const pendingConfirm = admin.locator('[data-test="order-confirm-pending"]');
   await pendingConfirm.getByText("100-1", { exact: true }).waitFor();
   assert(await first.locator('[data-test="order-confirm"]').isDisabled());
@@ -2350,7 +2350,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   let cancellationPosts = 0;
   const countCancellations = request => { if (isFixturePost(request, "cancel_order")) ++cancellationPosts; };
   admin.on("request", countCancellations);
-  await fixturePostReply(admin, "cancel_order", () => open2.locator('[data-test="order-cancel"]').click(), { loseReply: true });
+  await fixturePostReply(admin, "cancel_order", () => open2.locator('[data-test="order-cancel"]').click(), { replaceReplyStatus: 503 });
   const cancellationPending = admin.locator('[data-test="order-cancel-pending"]');
   await cancellationPending.getByText("100-2", { exact: true }).waitFor();
   assert(await open2.locator('[data-test="order-dispatch"]').isDisabled());
