@@ -1052,7 +1052,17 @@ export const api = {
   printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string, delivery_note?: string) => {
     const language = locale.value;
     const query = { company_id, order_id, shipment_id, locale: language };
-    if (document === "pick_list") return call<{ html: string }>("GET", "print_pick_list", query).then((r) => r.data.html);
+    if (document === "pick_list") {
+      return call<{ document: string; html: string; scope: { company_id: string; order_id: string; locale: string } }>(
+        "GET", "print_pick_list", { company_id, order_id, locale: language }, "no-store",
+      ).then(({ data }) => {
+        if (data?.document !== "pick_list" || data.scope?.company_id !== company_id || data.scope.order_id !== order_id
+            || data.scope.locale !== language || typeof data.html !== "string" || !data.html.trim()) {
+          throw new ApiError("server", 502, "The pick list did not match the selected order.");
+        }
+        return data.html;
+      });
+    }
     return call<{ document: string; html: string; scope: {
       company_id: string; order_id: string; shipment_id: string | null; delivery_note: string; locale: string;
     } }>("GET", "print_delivery_note", query, "no-store").then(({ data }) => {

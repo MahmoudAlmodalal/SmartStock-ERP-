@@ -410,6 +410,29 @@ describe("live verification reads", () => {
   });
 
   it.each([
+    { scope: { company_id: "another-company" } }, { scope: { order_id: "another-order" } },
+    { scope: { locale: "wrong-locale" } }, { document: "delivery_note" }, { html: " " },
+  ])("refuses a pick list print for a different selected scope (%j)", async mismatch => {
+    const scope = { company_id: "company", order_id: "order", locale: locale.value };
+    const correct = { html: "<h1>Verified pick list</h1>", document: "pick_list", scope };
+    const bad = { ...correct, ...mismatch, scope: { ...scope, ...("scope" in mismatch ? mismatch.scope : {}) } };
+    const response = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const read = vi.fn().mockResolvedValueOnce(response(bad)).mockResolvedValueOnce(response(correct));
+    vi.stubGlobal("fetch", read);
+    try {
+      const load = () => api.printDocument("company", "order", "pick_list");
+      await expect(load()).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(load()).resolves.toBe(correct.html);
+      for (const [url, options] of read.mock.calls) {
+        expect(url).toBe(`/api/method/smartstock.api.v1.print_pick_list?company_id=company&order_id=order&locale=${scope.locale}`);
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
     { company_id: "another-company" }, { order_id: "another-order" },
     { shipment_id: null }, { delivery_note: "different-note" }, { locale: "wrong-locale" },
   ])("refuses a delivery print for a mismatched selected scope (%j)", async mismatch => {

@@ -335,7 +335,9 @@ class TestPicking(IntegrationTestCase):
             confirm_pick(ref)
             counts = lambda: (frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note"), frappe.db.count("Stock Reservation Entry"), balance(), staging_bin())
             before = counts()
-            internal = print_pick_list(COMPANY_A, order)["html"]
+            pick_document = print_pick_list(COMPANY_A, order)
+            self.assertEqual(pick_document["scope"], {"company_id": COMPANY_A, "order_id": order, "locale": "de"})
+            internal = pick_document["html"]
             self.assertIn("Kommissionierliste", internal)
             self.assertIn("A-01", internal)
             self.assertEqual(counts(), before)

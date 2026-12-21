@@ -1135,11 +1135,12 @@ createServer(async (req, res) => {
     case "print_delivery_note": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      if (m[1] === "print_pick_list") return send(res, 200, { message: {
-        document: m[1], html: printPage(q, { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" }, "A-01 RAM-001"),
-      } });
       const order = state.orders.find(row => row.order_id === q.get("order_id"));
       if (!order) return fail(res, 404, "order_not_found", "Not found.");
+      if (m[1] === "print_pick_list") return send(res, 200, { message: {
+        document: "pick_list", html: printPage(q, { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" }, "A-01 RAM-001"),
+        scope: { company_id: companyId, order_id: order.order_id, locale: q.get("locale") ?? "de" },
+      } });
       const shipment_id = q.get("shipment_id");
       const source = shipment_id ? order.shipments?.find(row => row.shipment_id === shipment_id) : order;
       if (!source?.delivery_note) return fail(res, 404, "shipment_not_found", "Delivery note unavailable.");

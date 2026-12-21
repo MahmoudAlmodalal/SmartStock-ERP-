@@ -445,7 +445,9 @@ def print_pick_list(company_id: str, order_id: str, format: str = "html", locale
     ]
     html = page(t["pick"], f"{t['order']} {identifier(data['external_order_id'], locale)}",
                 [t["location"], t["sku"], t["description"], t["quantity"]], rows, locale=locale)
-    return _document(data["order_id"], "pick_list", html, format)
+    return {**_document(data["order_id"], "pick_list", html, format), "scope": {
+        "company_id": company_id, "order_id": data["order_id"], "locale": locale,
+    }}
 
 
 def print_delivery_note(company_id: str, order_id: str, format: str = "html", shipment_id=None, locale: str = "de") -> dict[str, Any]:

@@ -2450,7 +2450,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       confirmationPosts === 1 && (await admin.locator('[data-test="orders-refresh-error"]').count()) === 0);
     admin.off("request", recordConfirm);
     await admin.locator('[data-test="locale"]').selectOption("en");
-    const [pl] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-picklist"]').click()]);
+    const pickPrintRead = url => url.pathname.endsWith(".print_pick_list");
+    await admin.route(pickPrintRead, async route => {
+      const response = await route.fetch();
+      const envelope = await response.json();
+      await route.fulfill({ response, json: { ...envelope, message: {
+        ...envelope.message, scope: { ...envelope.message.scope, order_id: "wrong-order-fixture" },
+      } } });
+    }, { times: 1 });
+    const tabsBeforePickPrint = adminCtx.pages().length;
+    const printPick = ord.locator('[data-test="order-print-picklist"]');
+    await printPick.click();
+    await admin.locator('[data-test="orders-error"]').waitFor({ timeout: 30000 });
+    const wrongPickWithheld = adminCtx.pages().length === tabsBeforePickPrint;
+    const [pl, pickPrintResponse] = await Promise.all([
+      adminCtx.waitForEvent("page", { timeout: 45000 }),
+      admin.waitForResponse(response => pickPrintRead(new URL(response.url())) && response.ok(), { timeout: 45000 }),
+      printPick.click(),
+    ]);
+    const pickPrintScope = (await pickPrintResponse.json()).message.scope;
+    const pickPrintQuery = new URL(pickPrintResponse.url()).searchParams;
+    check("real: an unrelated pick list stays closed and an exact retry opens the selected order",
+      wrongPickWithheld && pickPrintResponse.request().method() === "GET" &&
+      pickPrintScope.company_id === pickPrintQuery.get("company_id") && pickPrintScope.order_id === pickPrintQuery.get("order_id") &&
+      pickPrintScope.locale === "en");
     await pl.waitForLoadState();
     await pl.getByRole("heading", { name: "Pick list", exact: true }).waitFor();
     check("real: the pick list printout opens from the backend in the selected language", await pl.locator("html").getAttribute("lang") === "en");
