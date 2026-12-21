@@ -1133,7 +1133,8 @@ createServer(async (req, res) => {
         requires_serials: o.external_order_id === "400-4",
       });
       const left = o.lines.reduce((n, l) => n + l.quantity, 0) - (o.collected ?? 0);
-      return send(res, 200, { message: { order_id: o.order_id, status: o.status, lines: o.status === "picked" ? [mk(o.collected)] : [mk(left)], ...(o.status === "picking" ? { picked: [mk(o.collected)] } : {}) } });
+      return send(res, 200, { message: { company_id: companyId, order_id: o.order_id, status: o.status,
+        lines: o.status === "picked" ? [mk(o.collected)] : [mk(left)], ...(o.status === "picking" ? { picked: [mk(o.collected)] } : {}) } });
     }
     case "print_pick_list":
     case "print_delivery_note": {

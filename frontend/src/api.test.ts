@@ -410,6 +410,27 @@ describe("live verification reads", () => {
   });
 
   it.each([
+    { company_id: "another-company" }, { order_id: "another-order" },
+    { lines: null }, { picked: null },
+  ])("withholds a picking read outside the selected order (%j)", async mismatch => {
+    const correct = { company_id: "company", order_id: "order",
+      lines: [{ sku: "RAM-001", location_id: "shelf", quantity: 1 }] };
+    const response = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const read = vi.fn().mockResolvedValueOnce(response({ ...correct, ...mismatch })).mockResolvedValueOnce(response(correct));
+    vi.stubGlobal("fetch", read);
+    try {
+      await expect(api.pickList("company", "order")).rejects.toMatchObject({ code: "server", status: 502 });
+      await expect(api.pickList("company", "order")).resolves.toEqual({ lines: correct.lines });
+      for (const [url, options] of read.mock.calls) {
+        expect(url).toBe("/api/method/smartstock.api.v1.get_pick_list?company_id=company&order_id=order");
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
     { scope: { company_id: "another-company" } }, { scope: { work_order: "another-build" } },
     { scope: { locale: "wrong-locale" } }, { document: "pick_list" }, { html: " " },
   ])("refuses a parts print for a different selected build scope (%j)", async mismatch => {

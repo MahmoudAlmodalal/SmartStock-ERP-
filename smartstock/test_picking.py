@@ -57,7 +57,9 @@ class TestPicking(IntegrationTestCase):
         with signed_in_as(ADMINISTRATOR):
             (order,) = reserved_orders("P-1\ti1\t2026-12-01\tRAM-001\t1")
             self.assertEqual(balance(), ("5", "1", "4"))
-            lines = get_pick_list(COMPANY_A, order)["lines"]
+            selection = get_pick_list(COMPANY_A, order)
+            self.assertEqual((selection["company_id"], selection["order_id"]), (COMPANY_A, order))
+            lines = selection["lines"]
             self.assertEqual([(l["sku"], l["location_code"], l["quantity"]) for l in lines], [("RAM-001", "A-01", 1)])
             before = frappe.db.count("Stock Entry")
             result = confirm_pick({"company_id": COMPANY_A, "order_id": order})

@@ -102,10 +102,12 @@ def get_pick_list(company_id: str, order_id: str) -> dict[str, Any]:
     if status not in ("confirmed", "picking", "picked", "return_pending", "partially_dispatched", "dispatched"):
         raise AccessError("order_state", 409, "Only an order with reserved stock has a pick list.")
     if status in ("picked", "return_pending", "partially_dispatched", "dispatched"):
-        return _view(order, status, _record(order))
-    shelf_of = _shelves(access.company_id)
-    shelf_rows = [_line(access, shelf_of, e) for e in _reservations(order.sales_order) if e.warehouse in shelf_of]
-    return _view(order, status, shelf_rows, _record(order) if status == "picking" else None)
+        data = _view(order, status, _record(order))
+    else:
+        shelf_of = _shelves(access.company_id)
+        shelf_rows = [_line(access, shelf_of, e) for e in _reservations(order.sales_order) if e.warehouse in shelf_of]
+        data = _view(order, status, shelf_rows, _record(order) if status == "picking" else None)
+    return {**data, "company_id": access.company_id}
 
 
 def _reserve(access, so_name: str, item_code: str, warehouse: str, detail_no: str, quantity: int, units=()) -> None:

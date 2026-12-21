@@ -1058,7 +1058,15 @@ export const api = {
   assignedPickPreview: (company_id: string, order_id: string) =>
     call<AssignedPickPreview>("GET", "assigned_pick_preview", { company_id, order_id }, "no-store").then((r) => r.data),
   pickList: (company_id: string, order_id: string) =>
-    call<{ lines: PickLine[]; picked?: PickLine[] }>("GET", "get_pick_list", { company_id, order_id }).then((r) => r.data),
+    call<{ company_id: string; order_id: string; lines: PickLine[]; picked?: PickLine[] }>(
+      "GET", "get_pick_list", { company_id, order_id }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.order_id !== order_id || !Array.isArray(data.lines)
+          || (data.picked !== undefined && !Array.isArray(data.picked))) {
+        throw new ApiError("server", 502, "Could not verify the pick list for this order.");
+      }
+      return { lines: data.lines, ...(data.picked === undefined ? {} : { picked: data.picked }) };
+    }),
   printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string, delivery_note?: string) => {
     const language = locale.value;
     const query = { company_id, order_id, shipment_id, locale: language };

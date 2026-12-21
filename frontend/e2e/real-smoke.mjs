@@ -2478,8 +2478,33 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await pl.getByRole("heading", { name: "Pick list", exact: true }).waitFor();
     check("real: the pick list printout opens from the backend in the selected language", await pl.locator("html").getAttribute("lang") === "en");
     await pl.close();
-    await ord.locator('[data-test="order-picklist"]').click();
+    const pickRead = url => url.pathname.endsWith(".get_pick_list");
+    let unexpectedPicks = 0;
+    const watchPick = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".confirm_pick")) unexpectedPicks++;
+    };
+    admin.on("request", watchPick);
+    await admin.route(pickRead, async route => {
+      const response = await route.fetch();
+      const envelope = await response.json();
+      await route.fulfill({ response, json: { ...envelope, message: {
+        ...envelope.message, order_id: "wrong-order-fixture",
+      } } });
+    }, { times: 1 });
+    await ord.locator('[data-test="order-pick"]').click();
+    await admin.locator('[data-test="orders-error"]').waitFor({ timeout: 30000 });
+    const wrongListWithheld = await ord.locator('[data-test="picklist"]').count() === 0;
+    const [verifiedPick] = await Promise.all([
+      admin.waitForResponse(response => pickRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+      ord.locator('[data-test="order-picklist"]').click(),
+    ]);
     await ord.locator('[data-test="pick-collected"]').waitFor({ timeout: 30000 });
+    const verifiedData = (await verifiedPick.json()).message;
+    const verifiedQuery = new URL(verifiedPick.url()).searchParams;
+    check("real: a picking read for another order cannot stage stock and an exact retry opens the selected list",
+      wrongListWithheld && unexpectedPicks === 0 && verifiedPick.request().method() === "GET" &&
+      verifiedData.company_id === verifiedQuery.get("company_id") && verifiedData.order_id === verifiedQuery.get("order_id"));
+    admin.off("request", watchPick);
     const reserved = ord.locator('[data-test="collect-qty"]');
     check("real: the recovered order still has exactly its one reserved unit to pick",
       await reserved.count() === 1 && await reserved.inputValue() === "1");
