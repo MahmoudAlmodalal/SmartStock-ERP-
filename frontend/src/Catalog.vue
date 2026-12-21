@@ -1160,8 +1160,12 @@ function saveEdit() {
   productSaveEvidence.value = null;
   return run(async () => {
     try {
-      await api.updateProduct(body);
-      if (revision === editRevision) editing.value = null;
+      const saved = await api.updateProduct(body);
+      if (revision !== editRevision) return;
+      if (saved?.product_id !== body.product_id) {
+        throw new ApiError("server", 502, "Missing or mismatched product save confirmation.");
+      }
+      editing.value = null;
     } catch (failure) {
       if (revision !== editRevision) return;
       if (failure instanceof ApiError && (failure.uncertain || failure.status >= 500)) {

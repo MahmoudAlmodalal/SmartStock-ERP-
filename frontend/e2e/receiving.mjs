@@ -1587,6 +1587,50 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   } finally { admin.off("request", trackProductSave); }
   await openProduct.click();
   await productEditor.waitFor();
+  let missingAckWrites = 0;
+  const watchMissingAck = request => { if (isFixturePost(request, "update_product")) missingAckWrites++; };
+  admin.on("request", watchMissingAck);
+  try {
+    for (const [index, ack] of [
+      {},
+      { message: { product_id: "a0000000-0000-4000-8000-000000000009" } },
+    ].entries()) {
+      const name = `Fixture confirmed edit ${index + 1}`;
+      await productEditor.locator('[data-test="edit-name"]').fill(name);
+      await admin.route(url => url.pathname.endsWith(".update_product"), async route => {
+        assert(isFixturePost(route.request(), "update_product"));
+        const stored = await route.fetch();
+        assert(stored.ok());
+        await route.fulfill({ response: stored, json: ack });
+      }, { times: 1 });
+      const [reply] = await Promise.all([
+        admin.waitForResponse(response => isFixturePost(response.request(), "update_product")),
+        productEditor.locator('[data-test="edit-save"]').click(),
+      ]);
+      assert(reply.ok());
+      const request = reply.request().postDataJSON();
+      const checkSave = admin.locator('[data-test="edit-product-check-save"]');
+      await checkSave.waitFor();
+      assert(await productEditor.locator('[data-test="edit-save"]').isDisabled());
+      const [response] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return detailRead(url) && response.ok() && response.request().method() === "GET"
+            && url.searchParams.get("company_id") === request.company_id
+            && url.searchParams.get("product_id") === request.product_id;
+        }),
+        checkSave.click(),
+      ]);
+      const { message: recovered } = await response.json();
+      await admin.locator('[data-test="edit-product-save-matched"]').waitFor();
+      assert.equal(recovered.name, name);
+      assert.equal(missingAckWrites, index + 1);
+      await openProduct.click();
+      await productEditor.waitFor();
+    }
+    check("missing or unrelated product save confirmations require exact reads without repeated updates",
+      missingAckWrites === 2);
+  } finally { admin.off("request", watchMissingAck); }
   await admin.fill('[data-test="edit-name"]', "Second module v2");
   await admin.fill('[data-test="edit-rate"]', "١٢٫٣٤٥");
   check("a rate with three decimals is refused before save",

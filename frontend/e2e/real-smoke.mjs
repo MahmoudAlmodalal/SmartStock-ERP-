@@ -1461,6 +1461,41 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       savedRates.body.approved_rate === "5.00" && savedRates.body.sales_rate === "15.50" &&
       await editProduct.locator('[data-test="edit-rate"]').inputValue() === "5.00" &&
       await editProduct.locator('[data-test="edit-sales-rate"]').inputValue() === "15.50");
+    await salesRate.fill("15.75");
+    let missingAckWrites = 0;
+    const watchMissingAck = request => { if (isFixturePost(request, "update_product")) missingAckWrites++; };
+    admin.on("request", watchMissingAck);
+    try {
+      await admin.route(url => url.pathname.endsWith(".update_product"), async route => {
+        assert(isFixturePost(route.request(), "update_product"));
+        const stored = await route.fetch();
+        assert(stored.ok());
+        await route.fulfill({ response: stored, json: {} });
+      }, { times: 1 });
+      const [reply] = await Promise.all([
+        admin.waitForResponse(response => isFixturePost(response.request(), "update_product")),
+        editProduct.locator('[data-test="edit-save"]').click(),
+      ]);
+      assert(reply.ok());
+      const request = reply.request().postDataJSON();
+      const checkSave = admin.locator('[data-test="edit-product-check-save"]');
+      await checkSave.waitFor();
+      assert(await editProduct.locator('[data-test="edit-save"]').isDisabled());
+      const [stored] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".get_product")
+            && url.searchParams.get("company_id") === request.company_id && url.searchParams.get("product_id") === request.product_id;
+        }),
+        checkSave.click(),
+      ]);
+      const { message: recovered } = await stored.json();
+      await admin.locator('[data-test="edit-product-save-matched"]').waitFor();
+      check("real: missing product save confirmation verifies the original product without repeating the update",
+        missingAckWrites === 1 && recovered.product_id === request.product_id && recovered.sales_rate === "15.75");
+    } finally { admin.off("request", watchMissingAck); }
+    await skuEditor.click();
+    await editProduct.waitFor();
     const otherEditor = await admin.context().newPage();
     try {
       await otherEditor.goto(admin.url());
