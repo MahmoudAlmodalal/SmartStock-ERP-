@@ -1098,7 +1098,13 @@ const pick = (o: Order) => run(async () => {
     openPickList(o, data);
     return;
   }
-  await api.confirmPick({ company_id: props.companyId, order_id: o.order_id });
+  if (!data.lines.length || data.lines.some(line => !line.reservation_id?.trim())) {
+    throw new ApiError("server", 502, "The current reservations could not be verified. Refresh the pick list.");
+  }
+  const picked = data.lines.map(line => ({
+    reservation_id: line.reservation_id, location_id: line.location_id, sku: line.sku, quantity: line.quantity,
+  }));
+  await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
   picklist.value = null;
 });
 const pickCollected = (o: Order) =>

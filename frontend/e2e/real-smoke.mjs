@@ -2862,7 +2862,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       has: admin.getByText(splitRef, { exact: true }),
     });
     await split.locator('[data-test="order-confirm"]').click();
-    await split.locator('[data-test="order-pick"]').click();
+    const [quickListRead, quickPick] = await Promise.all([
+      admin.waitForResponse(response => pickRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+      fixturePostReply(admin, "confirm_pick", () => split.locator('[data-test="order-pick"]').click()),
+    ]);
+    const quickRows = (await quickListRead.json()).message.lines;
+    const quickSelection = quickRows.map(({ reservation_id, location_id, sku, quantity }) =>
+      ({ reservation_id, location_id, sku, quantity }));
+    assert(quickSelection.length > 0 && quickSelection.every(line => line.reservation_id));
+    assert.deepEqual(quickPick.body.picked, quickSelection);
+    check("real: quick pick submits only the reservation IDs and quantities from the fresh list", quickPick.data.status === "picked");
     await split.locator('[data-test="shipment-select"]').click();
     const splitForm = split.locator('[data-test="shipment-quantities"]');
     const splitQuantity = splitForm.locator('[data-test="shipment-line-quantity"]');

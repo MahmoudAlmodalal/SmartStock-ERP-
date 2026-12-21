@@ -399,6 +399,33 @@ describe("order pick list selection", () => {
     expect(root.querySelector('[data-test="orders-refresh-error"]')).not.toBeNull();
   });
 
+  it("binds a quick pick to the just-read reservation IDs and amounts", async () => {
+    const line = pick("A").lines[0];
+    vi.spyOn(api, "pickList").mockResolvedValue({ lines: [
+      { ...line, reservation_id: "first-reservation", quantity: 2 },
+      { ...line, reservation_id: "second-reservation", quantity: 3 },
+    ] });
+    const confirm = vi.spyOn(api, "confirmPick").mockResolvedValue({ status: "picked" });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="order-pick"]')!.click();
+    await flush();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ company_id: "fixture-company", order_id: "A", picked: [
+      { reservation_id: "first-reservation", location_id: line.location_id, sku: line.sku, quantity: 2 },
+      { reservation_id: "second-reservation", location_id: line.location_id, sku: line.sku, quantity: 3 },
+    ] });
+  });
+
+  it("does not submit a quick pick when an exact reservation reference is missing", async () => {
+    const line = pick("A").lines[0];
+    vi.spyOn(api, "pickList").mockResolvedValue({ lines: [{ ...line, reservation_id: " " }] });
+    const confirm = vi.spyOn(api, "confirmPick").mockResolvedValue({ status: "picked" });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="order-pick"]')!.click();
+    await flush();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(root.querySelector('[data-test="orders-error"]')).not.toBeNull();
+  });
+
   it("keeps separate quantities when the same SKU is reserved twice on the same shelf", async () => {
     const line = pick("A").lines[0];
     vi.spyOn(api, "pickList").mockResolvedValue({ lines: [
