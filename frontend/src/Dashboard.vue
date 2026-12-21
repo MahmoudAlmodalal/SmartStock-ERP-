@@ -55,8 +55,7 @@ const postings = computed<Record<string, OperationsSummary["sales"]>>(() => {
 const inventory = computed(() => ["overview","inventory"].includes(job.value));
 const financial = computed(() => has("reports") && job.value !== "inventory");
 const detail = ref("");
-const waiting = ref<Awaited<ReturnType<typeof api.orders>>>();
-const waitingPreviewSize = 5;
+const waiting = ref<Awaited<ReturnType<typeof api.waitingOrderPreview>>>();
 const previewFailed = ref(false);
 let previewVersion = 0;
 function destination(name: string): View {
@@ -69,7 +68,7 @@ async function loadWaitingPreview() {
   previewFailed.value = false;
   waiting.value = undefined;
   try {
-    const result = await api.orders(props.companyId, 1, "", "", "", "waiting", waitingPreviewSize);
+    const result = await api.waitingOrderPreview(props.companyId);
     if (version === previewVersion) waiting.value = result;
   } catch {
     if (version === previewVersion) previewFailed.value = true;
@@ -206,7 +205,7 @@ async function persist(shared=false) {
         </div>
         <p v-else-if="!waiting" role="status">{{ t("loading") }}</p>
         <p v-else-if="!waiting.total">{{ t("ordersEmpty") }}</p>
-        <a v-for="row in waiting?.orders.slice(0, waitingPreviewSize)" :key="row.order_id" class="dash-row"
+        <a v-for="row in waiting?.orders" :key="row.order_id" class="dash-row"
           :href="formatRoute({companyId,view:'orders'}) + '?record=' + encodeURIComponent(row.order_id)">
           <b class="code">{{ row.external_order_id }}</b><bdi>{{ [row.seller_account, row.marketplace].filter(Boolean).join(" · ") }}</bdi>
         </a>

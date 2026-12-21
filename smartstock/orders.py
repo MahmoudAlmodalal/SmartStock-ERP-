@@ -285,7 +285,8 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
                 "lines": lines_by_order.get(doc.name, []),
             }
         )
-    return {"orders": out, "page": page, "page_size": size, "total": total}
+    scope = {"company_id": access.company_id, "stage": "waiting"} if stage == "waiting" else {}
+    return {**scope, "orders": out, "page": page, "page_size": size, "total": total}
 
 
 def list_import_reviews(company_id: str, status: str = "open", page=None, page_size=None) -> dict[str, Any]:

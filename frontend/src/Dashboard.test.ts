@@ -4,7 +4,7 @@ import { api, type Movement } from "./api";
 import { locale, movementQuantityFormat, t } from "./i18n";
 import Dashboard from "./Dashboard.vue";
 
-type Waiting = Awaited<ReturnType<typeof api.orders>>;
+type Waiting = Awaited<ReturnType<typeof api.waitingOrderPreview>>;
 let app: App | undefined;
 async function flush() {
   for (let i = 0; i < 6; ++i) await Promise.resolve();
@@ -17,7 +17,7 @@ function pending() {
   return { promise, resolve, reject };
 }
 const rows = (reference: string): Waiting => ({
-  total: 1, orders: [{ order_id: reference, external_order_id: reference, marketplace: "DE" } as Waiting["orders"][number]],
+  total: 1, orders: [{ order_id: reference, external_order_id: reference, seller_account: "fixture", marketplace: "DE", status: "picked" }],
 });
 
 describe("dashboard recent stock movements", () => {
@@ -147,9 +147,54 @@ describe("dashboard recent stock movements", () => {
 describe("waiting order preview", () => {
   afterEach(() => { app?.unmount(); app = undefined; vi.restoreAllMocks(); });
 
+  it.each([
+    { company_id: "company-b" },
+    { stage: null },
+    { page: 2 },
+    { rowStatus: "dispatched" },
+  ])("refuses a waiting preview outside its verified scope (%j)", async mismatch => {
+    const row = { order_id: "fixture-order", external_order_id: "VERIFIED-WAITING", status: "picked" };
+    const valid = { company_id: "company-a", stage: "waiting", page: 1, page_size: 5, total: 1, orders: [row] };
+    const bad = { ...valid, ...mismatch, orders: [{ ...row, external_order_id: "WRONG-WAITING",
+      status: "rowStatus" in mismatch ? mismatch.rowStatus : row.status }] };
+    const response = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+    const read = vi.fn().mockResolvedValueOnce(response(bad)).mockResolvedValueOnce(response(valid));
+    vi.stubGlobal("fetch", read);
+    vi.spyOn(api, "operationsSummary").mockResolvedValue({
+      company_id: "company-a", business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+      sales: [], purchases: [], orders_waiting: 1, supplier_orders_waiting: 0,
+      stock: { on_hand: "0", reserved: "0", unavailable: "0", value: null, currency: "" },
+    });
+    vi.spyOn(api, "shelfContents").mockRejectedValue(new Error("Not relevant to this preview"));
+    vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
+    try {
+      const root = document.createElement("div");
+      app = createApp(Dashboard, { companyId: "company-a", role: "Owner", views: ["orders", "reports"],
+        selected: "overview", movements: [], movementFailed: false, saving: false, saveFailed: false });
+      app.mount(root);
+      await flush();
+      [...root.querySelectorAll("button")].find(button => button.textContent?.trim() === t("reportOpenOrders"))!.click();
+      await flush();
+      const panel = root.querySelector('[data-test="metric-preview"]')!;
+      expect(panel.textContent).not.toContain("WRONG-WAITING");
+      expect(panel.querySelector("a.dash-row")).toBeNull();
+      panel.querySelector<HTMLButtonElement>('[data-test="waiting-preview-retry"]')!.click();
+      await flush();
+      expect(panel.textContent).toContain("VERIFIED-WAITING");
+      expect(read).toHaveBeenCalledTimes(2);
+      for (const [url, options] of read.mock.calls) {
+        const query = new URL(url, "https://fixture.invalid").searchParams;
+        expect(Object.fromEntries(query)).toEqual({ company_id: "company-a", page: "1", page_size: "5", stage: "waiting" });
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("retries the waiting list alone without closing the panel", async () => {
     const again = pending();
-    const orders = vi.spyOn(api, "orders").mockRejectedValueOnce(new Error("Interrupted")).mockReturnValueOnce(again.promise);
+    const orders = vi.spyOn(api, "waitingOrderPreview").mockRejectedValueOnce(new Error("Interrupted")).mockReturnValueOnce(again.promise);
     const summary = vi.spyOn(api, "operationsSummary").mockResolvedValue({
       company_id: "company-a", business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
       sales: [], purchases: [], orders_waiting: 1, supplier_orders_waiting: 0,
@@ -175,14 +220,14 @@ describe("waiting order preview", () => {
     expect(panel.textContent).toContain("RECOVERED-ORDER");
     expect(panel.querySelector("a.dash-row")?.getAttribute("href")).toBe("#/company-a/orders?record=RECOVERED-ORDER");
     expect(panel.querySelector('[role="alert"]')).toBeNull();
-    expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a", 1, "", "", "", "waiting", 5]));
+    expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a"]));
     expect(summary).toHaveBeenCalledTimes(1);
     expect(stock).toHaveBeenCalledTimes(1);
   });
 
   it.each(["failure", "success"])("ignores a late %s from a closed waiting-order preview", async outcome => {
     const old = pending(), current = pending();
-    const orders = vi.spyOn(api, "orders").mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    const orders = vi.spyOn(api, "waitingOrderPreview").mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
     vi.spyOn(api, "operationsSummary").mockResolvedValue({
       company_id: "company-a", business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
       sales: [], purchases: [], orders_waiting: 1, supplier_orders_waiting: 0,
@@ -213,7 +258,7 @@ describe("waiting order preview", () => {
     expect(preview()?.textContent).toContain("CURRENT-ORDER");
     expect(preview()?.textContent).not.toContain("OLD-ORDER");
     expect(preview()?.querySelector('[role="alert"]')).toBeNull();
-    expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a", 1, "", "", "", "waiting", 5]));
+    expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a"]));
   });
 });
 

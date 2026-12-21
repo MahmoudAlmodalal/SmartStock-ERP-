@@ -363,7 +363,8 @@ createServer(async (req, res) => {
       const orders = state.orders.filter(o => (!id || o.order_id === id.toLowerCase()) && (!ref || o.external_order_id.toLowerCase() === ref) && (!status || o.status === status) &&
         (!stage || (stage === "waiting" ? waiting.includes(o.status) : o.status === stage)) &&
         [o.order_id,o.status,o.sales_invoice,o.delivery_note,o.external_order_id,o.seller_account,o.marketplace,...o.lines.map(l => l.seller_sku)].some(v => String(v).toLowerCase().includes(term)));
-      return send(res, 200, { message: { orders: orders.slice(offset, offset + page_size), total: orders.length, page, page_size } });
+      const scope = stage === "waiting" ? { company_id: companyId, stage } : {};
+      return send(res, 200, { message: { ...scope, orders: orders.slice(offset, offset + page_size), total: orders.length, page, page_size } });
     }
     case "portal_staff_access":
     case "set_portal_access": {

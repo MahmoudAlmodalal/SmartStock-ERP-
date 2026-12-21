@@ -3853,11 +3853,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       admin.off("request", recordLayout);
     }
     const waitingRead = url => url.pathname.endsWith(".list_orders") && url.searchParams.get("stage") === "waiting";
-    await admin.route(waitingRead, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await admin.route(waitingRead, async route => {
+      const response = await route.fetch();
+      const envelope = await response.json();
+      await route.fulfill({ response, json: { ...envelope, message: {
+        ...envelope.message, company_id: "wrong-waiting-company",
+      } } });
+    }, { times: 1 });
     await waitingMetric.click();
     const waitingPreview = dashboard.locator('[data-test="metric-preview"]');
     const retryWaiting = waitingPreview.locator('[data-test="waiting-preview-retry"]');
     await retryWaiting.waitFor({ timeout: 30000 });
+    const withheldWrongOrders = (await waitingPreview.locator("a.dash-row").count()) === 0;
     const dashboardReads = [];
     const recordDashboardRead = request => {
       const url = new URL(request.url());
@@ -3873,13 +3880,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         admin.waitForResponse(response => waitingRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
         retryWaiting.click(),
       ]);
-      const { orders } = (await reloaded.json()).message;
+      const { company_id, stage: returnedStage, orders } = (await reloaded.json()).message;
       [previewOrder] = orders;
       previewCompany = new URL(reloaded.url()).searchParams.get("company_id");
       const displayed = waitingPreview.locator("a.dash-row b");
       const ready = orders.length ? displayed.first() : waitingPreview.getByText("No orders yet. Import a seller file above.", { exact: true });
       await ready.waitFor({ timeout: 30000 });
-      check("real: dashboard waiting-list retry reads only the ERPNext waiting orders and keeps the panel open",
+      check("real: dashboard rejects another company's waiting list and retries the exact ERPNext preview",
+        withheldWrongOrders && company_id === previewCompany && returnedStage === "waiting" &&
         dashboardReads.length === 1 && dashboardReads[0].url() === reloaded.url() &&
         reloaded.request().method() === "GET" && new URL(reloaded.url()).searchParams.get("page_size") === "5" &&
         orders.length <= 5 && (await waitingMetric.getAttribute("aria-expanded")) === "true" &&

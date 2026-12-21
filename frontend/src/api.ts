@@ -759,6 +759,23 @@ export const api = {
     call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {
       company_id, page, page_size: pageSize, order_reference, status, search, stage,
     }).then((r) => r.data),
+  waitingOrderPreview: (company_id: string) => {
+    const pageSize = 5;
+    const stages = new Set(["imported", "shortage", "confirmed", "assembling", "picking", "picked",
+      "partially_dispatched", "return_pending", "return_inspection"]);
+    type PreviewRow = Pick<Order, "order_id" | "external_order_id" | "seller_account" | "marketplace" | "status">;
+    return call<{ company_id: string; stage: string; orders: PreviewRow[]; total: number; page: number; page_size: number }>(
+      "GET", "list_orders", { company_id, page: 1, page_size: pageSize, stage: "waiting" }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.stage !== "waiting" || data.page !== 1 || data.page_size !== pageSize
+          || !Number.isSafeInteger(data.total) || data.total < 0 || !Array.isArray(data.orders)
+          || data.orders.length > pageSize || data.orders.some(row => !row || !stages.has(row.status)
+            || typeof row.order_id !== "string" || !row.order_id || typeof row.external_order_id !== "string")) {
+        throw new ApiError("server", 502, "Waiting orders did not match the requested company and scope.");
+      }
+      return { orders: data.orders, total: data.total };
+    });
+  },
   orderById: (company_id: string, order_id: string) =>
     call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {
       company_id, order_id, page: 1, page_size: 1,
