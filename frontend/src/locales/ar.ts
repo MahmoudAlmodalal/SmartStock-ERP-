@@ -795,6 +795,7 @@ const ar: typeof en = {
   orderCollected: "تم جمعه",
   orderConfirmCollected: "تأكيد الكميات المجموعة",
   orderInStaging: "في منطقة التجهيز",
+  pickResultUnconfirmed: "لم يصل تأكيد عملية الجمع. افتح قائمة الجمع من جديد وتحقّق مما جُهّز قبل تأكيد أي كميات متبقية.",
   statusAssembling: "قيد التجميع",
   orderAssemble: "بدء التجميع",
   buildPrint: "طباعة قائمة القطع",

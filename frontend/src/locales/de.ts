@@ -795,6 +795,7 @@ const de: typeof en = {
   orderCollected: "Gesammelt",
   orderConfirmCollected: "Gesammelte Mengen bestätigen",
   orderInStaging: "Im Bereitstellungslager",
+  pickResultUnconfirmed: "Die Rückmeldung zur Kommissionierung fehlt. Öffnen Sie die Kommissionierliste erneut und prüfen Sie die bereitgestellten Mengen, bevor Sie Restmengen bestätigen.",
   statusAssembling: "In Montage",
   orderAssemble: "Montage starten",
   buildPrint: "Teileliste drucken",

@@ -793,6 +793,7 @@ export default {
   orderCollected: "Collected",
   orderConfirmCollected: "Confirm collected quantities",
   orderInStaging: "In staging",
+  pickResultUnconfirmed: "No confirmation came back. Reopen the pick list and check what was staged before confirming any remaining quantities.",
   statusAssembling: "Being assembled",
   orderAssemble: "Start build",
   buildPrint: "Print parts list",

@@ -1062,6 +1062,20 @@ const checkCancellation = (target: CancellationTarget) => run(async () => {
   releaseCancellation(target);
   cancellationEvidence.value = { target, status };
 });
+const unconfirmedPicks = ref(new Set<string>());
+const pickScope = (orderId: string) => JSON.stringify([props.companyId, props.userLogin, orderId]);
+const pickNeedsReview = (orderId: string) => unconfirmedPicks.value.has(pickScope(orderId));
+function handlePickFailure(orderId: string, scope: string, error: unknown) {
+  if (scope === pickScope(orderId) && error instanceof ApiError) {
+    if (error.uncertain || error.status >= 500) {
+      unconfirmedPicks.value.add(scope);
+      closePickList();
+      return;
+    }
+    if (error.code === "pick_reservation_changed") closePickList();
+  }
+  throw error;
+}
 function closePickList() {
   pickListRevision++;
   loadingPickOrder.value = "";
@@ -1090,6 +1104,8 @@ const showPickList = async (o: Order) => {
   }
 };
 const pick = (o: Order) => run(async () => {
+  if (pickNeedsReview(o.order_id)) return READ_ONLY_ORDER_ACTION;
+  const scope = pickScope(o.order_id);
   closePickList();
   const revision = pickListRevision;
   const data = await api.pickList(props.companyId, o.order_id);
@@ -1104,13 +1120,18 @@ const pick = (o: Order) => run(async () => {
   const picked = data.lines.map(line => ({
     reservation_id: line.reservation_id, location_id: line.location_id, sku: line.sku, quantity: line.quantity,
   }));
-  await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
+  try {
+    await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
+  } catch (failure) {
+    return handlePickFailure(o.order_id, scope, failure);
+  }
   picklist.value = null;
 });
 const pickCollected = (o: Order) =>
   run(async () => {
     const selected = picklist.value;
     if (selected?.order_id !== o.order_id || !canConfirmCollected.value) return;
+    const scope = pickScope(o.order_id);
     const picked = selected.lines.map((line) => {
       const serials = line.requires_serials ? scans(line) : [];
       return { ...(line.reservation_id ? { reservation_id: line.reservation_id } : {}),
@@ -1119,10 +1140,10 @@ const pickCollected = (o: Order) =>
     });
     try {
       await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
-    } catch (e) {
-      if ((e as ApiError).code === "pick_reservation_changed") closePickList();
-      throw e;
+    } catch (failure) {
+      return handlePickFailure(o.order_id, scope, failure);
     }
+    unconfirmedPicks.value.delete(scope);
     picklist.value = null;
   });
 const printParts = (o: Order) => openPrint(() => api.printBuildPickList(props.companyId, o.work_order ?? ""));
@@ -1561,7 +1582,7 @@ onMounted(() => {
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :aria-expanded="carrierTarget === o.order_id" @click="carrierTarget = carrierTarget === o.order_id ? '' : o.order_id">{{ t("carrierLabel") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" :aria-busy="loadingPickOrder === o.order_id" :aria-expanded="picklist?.order_id === o.order_id" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
-                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
+                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || pickNeedsReview(o.order_id)" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
                 <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
                 <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>
                 <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-dispatch-remaining" @click="dispatchShipment(o)">{{ t("shipmentDispatchRemaining") }}</button>
@@ -1767,6 +1788,8 @@ onMounted(() => {
               {{ t("buildShort") }}
               <p v-for="s in buildShort[o.order_id]" :key="s.item_code"><bdi dir="ltr">{{ s.item_code }} × {{ s.missing }}</bdi></p>
             </div>
+            <p v-if="['confirmed', 'picking'].includes(o.status) && pickNeedsReview(o.order_id)" role="status"
+              class="mt-2 text-sm" data-test="pick-result-unconfirmed">{{ t("pickResultUnconfirmed") }}</p>
             <p v-for="(l, index) in o.status === 'picking' && picklist?.order_id === o.order_id ? picklist.picked : []" :key="index" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>
             </fieldset>

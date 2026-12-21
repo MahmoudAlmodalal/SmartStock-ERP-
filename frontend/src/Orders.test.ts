@@ -447,6 +447,62 @@ describe("order pick list selection", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it("closes an unconfirmed partial pick and shows staged and remaining quantities only after a fresh read", async () => {
+    const line = pick("A").lines[0];
+    const read = vi.spyOn(api, "pickList")
+      .mockResolvedValueOnce({ lines: [{ ...line, reservation_id: "old-reservation" }] })
+      .mockResolvedValueOnce({
+        lines: [{ ...line, reservation_id: "remaining-reservation", quantity: 2 }],
+        picked: [{ ...line, reservation_id: "staged-reservation", quantity: 3 }],
+      });
+    vi.mocked(api.orders).mockResolvedValueOnce({ orders: [order("A"), order("B")], total: 2 })
+      .mockResolvedValue({ orders: [{ ...order("A"), status: "picking" }, order("B")], total: 2 });
+    const send = vi.spyOn(api, "confirmPick").mockRejectedValue(new ApiError("network", 0, "Reply lost"));
+    await mount();
+    button("A").click();
+    await flush();
+    const qty = row("A").querySelector<HTMLInputElement>('[data-test="collect-qty"]')!;
+    qty.value = "3";
+    qty.dispatchEvent(new Event("input"));
+    await flush();
+    row("A").querySelector<HTMLButtonElement>('[data-test="pick-collected"]')!.click();
+    await flush();
+
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      order_id: "A", picked: [expect.objectContaining({ reservation_id: "old-reservation", quantity: 3 })],
+    }));
+    expect(row("A").querySelector('[data-test="pick-collected"]')).toBeNull();
+    expect(row("A").querySelector('[data-test="pick-result-unconfirmed"]')?.textContent).toBe(t("pickResultUnconfirmed"));
+    const quick = (id: string) => row(id).querySelector<HTMLButtonElement>('[data-test="order-pick"]')!;
+    expect(quick("A").disabled).toBe(true);
+    expect(quick("B").disabled).toBe(false);
+    expect(read).toHaveBeenCalledTimes(1);
+    button("A").click();
+    await flush();
+    expect(read.mock.calls).toEqual([["fixture-company", "A"], ["fixture-company", "A"]]);
+    expect(row("A").querySelector('[data-test="picked-line"]')?.textContent).toContain("× 3");
+    expect(row("A").querySelector<HTMLInputElement>('[data-test="collect-qty"]')?.value).toBe("2");
+    expect(quick("A").disabled).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks an immediate quick-pick retry for only the order whose write outcome is unknown", async () => {
+    const line = { ...pick("A").lines[0], reservation_id: "reservation-A" };
+    const read = vi.spyOn(api, "pickList").mockResolvedValue({ lines: [line] });
+    const post = vi.spyOn(api, "confirmPick").mockRejectedValue(new ApiError("server", 503, "No reply"));
+    await mount();
+    const quick = (id: string) => row(id).querySelector<HTMLButtonElement>('[data-test="order-pick"]')!;
+    quick("A").click();
+    await flush();
+    expect(row("A").querySelector('[data-test="pick-result-unconfirmed"]')).not.toBeNull();
+    expect(quick("A").disabled).toBe(true);
+    expect(quick("B").disabled).toBe(false);
+    quick("A").click();
+    await flush();
+    expect(read.mock.calls).toEqual([["fixture-company", "A"]]);
+    expect(post).toHaveBeenCalledOnce();
+  });
+
   it("keeps separate quantities when the same SKU is reserved twice on the same shelf", async () => {
     const line = pick("A").lines[0];
     vi.spyOn(api, "pickList").mockResolvedValue({ lines: [

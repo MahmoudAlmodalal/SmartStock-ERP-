@@ -2574,15 +2574,32 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await collectedInput.fill("٠");
   assert(await confirmCollected.isDisabled() && await collectedInput.getAttribute("aria-invalid") === "false");
   await collectedInput.fill("٣");
-  await confirmCollected.click();
-  await admin.waitForSelector('[data-status="picking"]');
-  check("a short pick leaves the order partly picked with the rest still to collect", (await open2.locator('[data-test="order-dispatch"]').count()) === 0 && (await open2.locator('[data-test="order-pick"]').count()) === 1);
-  await open2.locator('[data-test="order-picklist"]').click();
-  await admin.waitForSelector('[data-test="picked-line"]');
-  check("Arabic keypad picks stage only the entered whole quantity, leaving the balance open", (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3") && (await open2.locator('[data-test="picklist"]').innerText()).includes("× 2"));
+  let pickPosts = 0;
+  const countPickPost = request => { if (isFixturePost(request, "confirm_pick")) pickPosts++; };
+  admin.on("request", countPickPost);
+  try {
+    const committed = await fixturePostReply(admin, "confirm_pick", () => confirmCollected.click(), { loseReply: true });
+    assert.equal(committed.data.status, "picking");
+    assert.equal(committed.body.picked[0].quantity, 3);
+    await open2.locator('[data-status="picking"]').waitFor();
+    const quickPick = open2.locator('[data-test="order-pick"]');
+    await open2.locator('[data-test="pick-result-unconfirmed"]').waitFor();
+    await confirmCollected.waitFor({ state: "detached" });
+    check("a short pick leaves the order partly picked with the rest still to collect",
+      (await open2.locator('[data-test="order-dispatch"]').count()) === 0 && await quickPick.isDisabled());
+    await open2.locator('[data-test="order-picklist"]').click();
+    await open2.locator('[data-test="picked-line"]').waitFor();
+    check("a lost partial pick reply shows three staged and two remaining without another confirmation",
+      pickPosts === 1 && await quickPick.isDisabled() && await collectedInput.inputValue() === "2" &&
+      (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3"));
+    check("Arabic keypad picks stage only the entered whole quantity, leaving the balance open",
+      (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3") &&
+      (await open2.locator('[data-test="picklist"]').innerText()).includes("× 2"));
+  } finally { admin.off("request", countPickPost); }
   await shot(admin, "erp-orders-short-pick");
   await checkPrintLocales(admin, open2.locator('[data-test="order-print-picklist"]'), { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" });
-  await open2.locator('[data-test="order-pick"]').click();
+  const remainingPick = await fixturePostReply(admin, "confirm_pick", () => confirmCollected.click());
+  assert.equal(remainingPick.body.picked[0].quantity, 2);
   await admin.waitForFunction(() => document.querySelector('[data-status="picked"]'));
   check("a picked order offers dispatch, not another pick", (await open2.locator('[data-test="order-dispatch"]').count()) === 1 && (await open2.locator('[data-test="order-pick"]').count()) === 0);
   await admin.click('[data-test="nav-warehouse"]');
