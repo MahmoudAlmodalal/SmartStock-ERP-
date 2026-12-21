@@ -5167,7 +5167,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const observeInvoice = request => { if (isFixturePost(request, "issue_repair_invoice")) invoiceWrites++; };
     admin.on("request", observeInvoice);
     try {
-      const issued = await fixturePostReply(admin, "issue_repair_invoice", () => issueInvoice.click(), { loseReply: true });
+      const issued = await fixturePostReply(admin, "issue_repair_invoice", () => issueInvoice.click(), { replaceReplyStatus: 503 });
       assert.equal(issued.body.repair_id, ticket.repair_id);
       assert.equal(issued.body.fee, "80.25");
       assert.equal(Number(issued.data.net_total), 80.25);
@@ -5192,7 +5192,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       const { message: checkedInvoice } = await invoiceRead.json();
       await panel.locator('[data-test="repair-invoice-confirmed"]').getByText(issued.data.invoice, { exact: true }).waitFor();
       await invoicePending.waitFor({ state: "detached" });
-      check("real: a lost repair invoice reply survives reload with only its visit reference and one exact read",
+      check("real: a temporary repair invoice error survives reload with only its visit reference and one exact read",
         checkedInvoice.repair_id === ticket.repair_id && checkedInvoice.invoice === issued.data.invoice
           && invoiceWrites === 1 && (await readOpaqueInvoiceVisit()).length === 0 && (await readShelf()).quantity === afterLabor.quantity);
     } finally { admin.off("request", observeInvoice); }

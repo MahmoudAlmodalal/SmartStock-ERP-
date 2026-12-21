@@ -4435,13 +4435,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await repairsPanel.locator('[data-test="repair-intake-storage-error"]').waitFor();
     check("intake sends nothing if its recovery reference cannot be saved", intakePosts.length === 0);
     await admin.evaluate(() => window.restoreIntakeSet());
-    const lost = await fixturePostReply(admin, "receive_repair", () => intakeSubmit.click(), { loseReply: true });
+    const lost = await fixturePostReply(admin, "receive_repair", () => intakeSubmit.click(), { replaceReplyStatus: 503 });
     await intakePending.waitFor();
     check("the intake slot stores only the reference, not customer or condition details",
       JSON.stringify(await readIntakeSlot()) === JSON.stringify([lost.body.operation_reference]));
     await admin.reload();
     await intakePending.waitFor();
-    check("a pending intake survives reload and blocks a new submission", await intakeSubmit.isDisabled());
+    check("a temporary repair intake error survives reload and blocks a new submission", await intakeSubmit.isDisabled());
     await admin.evaluate(prefix => {
       const remove = Storage.prototype.removeItem;
       window.restoreIntakeRemove = () => { Storage.prototype.removeItem = remove; };
@@ -4511,7 +4511,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await repairsPanel.locator('[data-test="repair-invoice-storage-error"]').waitFor();
     check("repair invoice sends no request when the opaque visit reference cannot be stored", invoiceRequests.length === 0);
     await admin.evaluate(() => window.restoreInvoiceSet());
-    const lostInvoice = await fixturePostReply(admin, "issue_repair_invoice", () => issueCurrentInvoice.click(), { loseReply: true });
+    const lostInvoice = await fixturePostReply(admin, "issue_repair_invoice", () => issueCurrentInvoice.click(), { replaceReplyStatus: 503 });
     await uncertainInvoice.getByText(repairId, { exact: true }).waitFor();
     assert(await issueCurrentInvoice.isDisabled());
     assert.equal(await retryInvoice.count(), 0);
@@ -4526,7 +4526,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await checkInvoice.click();
     await readPostedInvoice;
     await repairsPanel.locator('[data-test="repair-invoice-confirmed"]').getByText(lostInvoice.data.invoice, { exact: true }).waitFor();
-    check("repair invoice status recovers the original invoice after reload with one exact read and no billing data in storage",
+    check("a temporary repair invoice error recovers the original invoice after reload with one exact read and no billing data in storage",
       invoiceRequests.length === 1 && await uncertainInvoice.count() === 0
         && await repair.locator('[data-test="repair-invoice-print"]').isVisible() && (await readInvoiceSlots()).length === 0);
 

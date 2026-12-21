@@ -485,7 +485,8 @@ function receive() {
       result = await api.receiveRepair({ ...body, operation_reference: reference });
       if (!result?.repair_id) throw new ApiError("server", 502, "Missing repair intake confirmation.");
     } catch (failure) {
-      if (!resumed && failure instanceof ApiError && !failure.uncertain
+      // Preserve the opaque intake reference when a gateway cannot confirm the result.
+      if (!resumed && failure instanceof ApiError && !failure.uncertain && failure.status < 500
         && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
         clearIntakeReference();
       }
@@ -678,7 +679,8 @@ const issueRepairInvoice = (request: RepairInvoiceRequest, retry: boolean) => ru
     posted = await api.issueRepairInvoice(request);
     if (!posted?.invoice) throw new ApiError("server", 502, "Missing repair invoice confirmation.");
   } catch (failure) {
-    if (!retry && failure instanceof ApiError && !failure.uncertain && failure.code !== "idempotency_conflict") {
+    if (!retry && failure instanceof ApiError && !failure.uncertain && failure.status < 500 &&
+        failure.code !== "idempotency_conflict") {
       pendingInvoice.value = null;
       clearInvoiceVisit(request.repair_id);
     }
