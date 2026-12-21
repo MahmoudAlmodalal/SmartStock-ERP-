@@ -1397,9 +1397,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const page = await open("owner");
   const getProfile = url => url.pathname.endsWith(".get_company_profile");
   let openingCompany;
+  let profileReadWrites = 0;
+  const watchProfileWrite = request => { if (isFixturePost(request, "update_company_profile")) profileReadWrites++; };
+  page.on("request", watchProfileWrite);
   await page.route(getProfile, route => {
     openingCompany = new URL(route.request().url()).searchParams.get("company_id");
-    return route.abort("failed");
+    return route.fulfill({ status: 503, json: { error: { code: "server", message: "Temporary company profile read error." } } });
   }, { times: 1 });
   await page.click('[data-test="nav-members"]');
   await page.waitForSelector('[data-test="member"]');
@@ -1412,9 +1415,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   ]);
   const { message: profile } = await restored.json();
   await page.locator('[data-test="profile-save"]').waitFor();
-  check("profile editing opens after a read-only retry of the intended company",
-    !!openingCompany && profile.company_id === openingCompany &&
+  check("a temporary company profile read error keeps editing closed until exact read-only recovery",
+    profileReadWrites === 0 && !!openingCompany && profile.company_id === openingCompany &&
       await page.locator('[data-test="profile-order-limit"]').inputValue() === String(profile.max_line_quantity));
+  page.off("request", watchProfileWrite);
   check("owner sees four members", (await page.locator('[data-test="member"]').count()) === 4);
   await page.locator('[data-test="member"][data-user^="owner@"] [data-test="toggle-active"]').click();
   await page.waitForSelector('[data-test="members-error"]');

@@ -3112,7 +3112,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       const request = route.request();
       assert.equal(request.method(), "GET");
       failedCompany = new URL(request.url()).searchParams.get("company_id");
-      await route.abort("failed");
+      await route.fulfill({ status: 503, json: { error: { code: "server", message: "Temporary company profile read error." } } });
     }, { times: 1 });
     await admin.click('[data-test="nav-members"]');
     await admin.waitForSelector('[data-test="member"]', { timeout: 30000 });
@@ -3126,7 +3126,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     ]);
     await admin.locator('[data-test="profile-save"]').waitFor();
     const restoredProfile = (await recoveredProfile.json()).message;
-    check("real: a failed initial company profile read hides editing until the exact profile is reloaded",
+    check("real: a temporary company profile read error hides editing until the exact profile is reloaded",
       !!failedCompany && restoredProfile.company_id === failedCompany &&
         await admin.locator('[data-test="profile-order-limit"]').inputValue() === String(restoredProfile.max_line_quantity) &&
         !trace.some(row => row.includes(" POST ")));
