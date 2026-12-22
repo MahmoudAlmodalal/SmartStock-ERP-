@@ -3089,6 +3089,26 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         await exact.locator('[data-test="fulfillment-preview"]').waitFor({ state: "detached" });
         check("real: the enabled Orders panel reads only the exact synthetic order and closes without writes",
           previewWrites.length === 0 && (await shipmentRows.count()) === 2);
+        let lifecycleReads = 0;
+        const observeLifecycleRead = req => {
+          if (req.method() === "GET" && new URL(req.url()).pathname.endsWith(".order_fulfillment_rehearsal")) lifecycleReads++;
+        };
+        previewTab.on("request", observeLifecycleRead);
+        try {
+          await control.click();
+          await line.waitFor({ timeout: 15000 });
+          await previewTab.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+          await exact.locator('[data-test="fulfillment-preview"]').waitFor({ state: "detached" });
+          await previewTab.evaluate(async () => {
+            window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+            await new Promise(resolve => setTimeout(resolve, 0));
+          });
+          check("real: leaving the Orders page clears the fixture quantities and returning does not automatically reread",
+            lifecycleReads === 1 && (await exact.locator('[data-test="fulfillment-preview"]').count()) === 0 &&
+            previewWrites.length === 0 && (await shipmentRows.count()) === 2);
+        } finally {
+          previewTab.off("request", observeLifecycleRead);
+        }
       } finally {
         await previewTab.close();
       }

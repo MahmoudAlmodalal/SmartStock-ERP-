@@ -28,6 +28,15 @@ const pinnedOrder = computed(() => props.initialOrderId?.trim().toLowerCase() ??
 const inspectionTarget = ref("");
 const fulfillmentPreviewOrder = ref("");
 const fulfillmentPreviewRevision = ref(0);
+function discardFulfillmentPreview() {
+  if (!fulfillmentPreviewOrder.value) return;
+  fulfillmentPreviewOrder.value = "";
+  fulfillmentPreviewRevision.value++;
+}
+function discardHiddenFulfillmentPreview() {
+  if (document.visibilityState === "hidden") discardFulfillmentPreview();
+}
+
 function showFulfillmentPreview(order: Order) {
   return props.fulfillmentPreviewEnabled === true && !!order.sales_order &&
     !order.work_order && !order.delivery_return &&
@@ -1356,8 +1365,14 @@ function closeOrderPanels() {
   carrierTarget.value = "";
 }
 onMounted(() => {
+  document.addEventListener("visibilitychange", discardHiddenFulfillmentPreview);
+  window.addEventListener("pagehide", discardFulfillmentPreview);
   void load(1, orderQuery.value, props.status ?? "");
   void loadReviews();
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", discardHiddenFulfillmentPreview);
+  window.removeEventListener("pagehide", discardFulfillmentPreview);
 });
 </script>
 

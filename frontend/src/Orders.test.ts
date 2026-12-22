@@ -81,6 +81,40 @@ describe("order pick list selection", () => {
     expect(read.mock.calls.map(args => args.slice(0, 2))).toEqual([["fixture-company", "A"], ["fixture-company", "B"]]);
   });
 
+  it("clears fulfillment data when Orders goes to the background or enters browser history", async () => {
+    const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const first = { company_id: "fixture-company", order_id: "A", lines: [
+      { line_number: 1, sku: "SHOWN-SKU", ordered: 1, shelf_reserved: 0, staged: 1, shipped: 0, unclassified: 0 },
+    ] };
+    let finish!: (snapshot: typeof first) => void;
+    const request = vi.spyOn(api, "orderFulfillmentRehearsal").mockResolvedValueOnce(first)
+      .mockImplementationOnce(() => new Promise(done => { finish = done; }));
+    await mount(undefined, false, true);
+    const toggle = row("A").querySelector<HTMLButtonElement>('[data-test="fulfillment-preview-toggle"]')!;
+    toggle.click();
+    await flush();
+    expect(row("A").textContent).toContain("SHOWN-SKU");
+    state.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(row("A").querySelector('[data-test="fulfillment-preview"]')).toBeNull();
+    state.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(request).toHaveBeenCalledTimes(1);
+    toggle.click();
+    await flush();
+    window.dispatchEvent(new Event("pagehide"));
+    await flush();
+    expect(request.mock.calls[1][2]?.aborted).toBe(true);
+    finish(first);
+    await flush();
+    expect(row("A").querySelector('[data-test="fulfillment-preview"]')).toBeNull();
+    window.dispatchEvent(new Event("pageshow"));
+    await flush();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it("loads and retries only the exact linked order, never the similarly named order", async () => {
     const id = "a0000000-0000-4000-8000-000000000010";
     const correct = { ...order(id), external_order_id: "ORDER-10" };
