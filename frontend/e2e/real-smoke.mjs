@@ -1457,6 +1457,43 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         (await rowIssue.locator("strong").textContent()).includes(fileLine) && csvRequests.length === 3 && csvProductWrites === 0);
       await csvPane.locator('[data-test="catalog-review-clear"]').click();
       await checked.waitFor({ state: "detached" });
+
+      let releaseReview = () => {};
+      const stalledReview = new Promise(resolve => { releaseReview = resolve; });
+      const validationRoute = url => url.pathname.endsWith(".validate_catalog_import");
+      const holdReview = async route => {
+        await stalledReview;
+        // The browser cancels this attempt at its read-only deadline.
+        await route.abort().catch(() => {});
+      };
+      await admin.route(validationRoute, holdReview, { times: 1 });
+      try {
+        await csvPane.locator('[data-test="catalog-review-file"]').setInputFiles({
+          name: "synthetic-catalog-retry.csv", mimeType: "text/csv",
+          buffer: Buffer.from("sku,name,unit_code\r\nSMOKE-CATALOG-RETRY,Review only,pcs\r\nRAM-001,Existing item,pcs"),
+        });
+        await reviewButton.waitFor();
+        const beforeRetry = csvRequests.length;
+        await reviewButton.click();
+        await csvPane.locator('[data-test="catalog-review-issue"]').waitFor({ timeout: 30000 });
+        assert.equal(csvRequests.length, beforeRetry + 1);
+        assert.equal(await reviewButton.isEnabled(), true);
+        releaseReview();
+        const retried = admin.waitForResponse(res => res.ok() && isFixturePost(res.request(), "validate_catalog_import"));
+        await reviewButton.click();
+        const reviewed = (await (await retried).json()).message;
+        await checked.waitFor();
+        check("real: the Catalog CSV review retries the same file only after a stalled preview is cancelled",
+          csvRequests.length === beforeRetry + 2 &&
+          JSON.stringify(csvRequests.at(-1)) === JSON.stringify(csvRequests.at(-2)) &&
+          reviewed.valid === 1 && reviewed.rows === 2 && reviewed.errors[0].reason === "existing_value" &&
+          csvProductWrites === 0);
+        await csvPane.locator('[data-test="catalog-review-clear"]').click();
+        await checked.waitFor({ state: "detached" });
+      } finally {
+        releaseReview();
+        await admin.unroute(validationRoute, holdReview);
+      }
     } finally {
       admin.off("request", observeCsvReview);
     }

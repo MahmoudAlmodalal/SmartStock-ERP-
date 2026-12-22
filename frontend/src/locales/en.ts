@@ -17,6 +17,7 @@ export default {
     "tooManyRows": "Review up to 500 product rows at a time.",
     "reading": "Reading the file locally…",
     "reviewing": "Reviewing rows…",
+    "reviewTimedOut": "The review did not respond in time. Review these rows again. No products were created.",
     "reviewFailed": "Could not review these rows. No products were created.",
     "ready": "{count} product rows ready to review.",
     "validate": "Review rows",

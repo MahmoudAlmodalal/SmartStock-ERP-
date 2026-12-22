@@ -23,7 +23,7 @@ function choose(content: string, name = "parts.csv", size?: number) {
   Object.defineProperty(input, "files", { configurable: true, value: [{ name, size: size ?? bytes.length, arrayBuffer: async () => bytes.buffer }] });
   input.dispatchEvent(new Event("change"));
 }
-afterEach(() => { app?.unmount(); app = undefined; host?.remove(); props.companyId = "company-a"; vi.restoreAllMocks(); });
+afterEach(() => { app?.unmount(); app = undefined; host?.remove(); props.companyId = "company-a"; vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it("reads locally first, explicitly checks the chosen company and maps errors to physical file lines", async () => {
   const check = vi.spyOn(api, "validateCatalogImport").mockResolvedValue(review);
@@ -93,4 +93,34 @@ it("localizes a repeated barcode using the earlier physical CSV line", async () 
   expect(row?.textContent).toContain(t("catalogImport.line", { line: "4" }));
   expect(row?.textContent).toContain(t("catalogImport.reasons.repeated_value", { line: "2" }));
   expect(row?.textContent).not.toContain("Repeats row 1.");
+});
+
+it("times out a stalled review, keeps the file for explicit retry and ignores the late reply", async () => {
+  vi.useFakeTimers();
+  let finish!: (value: Review) => void;
+  const call = vi.spyOn(api, "validateCatalogImport")
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(review);
+  mount();
+  choose(example);
+  await settle();
+  const button = find("catalog-review-submit")!;
+  button.click();
+  await settle();
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(button.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  await settle();
+  expect(call.mock.calls[0][2]?.aborted).toBe(true);
+  expect(find("catalog-review-issue")?.textContent).toContain(t("catalogImport.reviewTimedOut"));
+  expect(button.disabled).toBe(false);
+  expect(call).toHaveBeenCalledTimes(1);
+  button.click();
+  await settle();
+  finish({ rows: 2, valid: 2, errors: [] });
+  await settle();
+  expect(call).toHaveBeenCalledTimes(2);
+  expect(call.mock.calls[1].slice(0, 2)).toEqual(call.mock.calls[0].slice(0, 2));
+  expect(find("catalog-review-row-error")).not.toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
 });

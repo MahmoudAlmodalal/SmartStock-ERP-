@@ -13,11 +13,20 @@ const result = shallowRef<CatalogImportReview>();
 const issue = ref<{ key: string; line?: number }>();
 const preparing = ref(false), reviewing = ref(false);
 let revision = 0, request: AbortController | undefined;
+let reviewDeadline: number | undefined;
+const REVIEW_DEADLINE_MS = 20_000;
+
+function clearReviewDeadline() {
+  window.clearTimeout(reviewDeadline);
+  reviewDeadline = undefined;
+}
+
 
 function clear() {
   ++revision;
   const pending = request;
   request = undefined;
+  clearReviewDeadline();
   pending?.abort();
   fileName.value = "";
   ready.value = result.value = issue.value = undefined;
@@ -68,6 +77,14 @@ async function review() {
   request = controller;
   reviewing.value = true;
   result.value = issue.value = undefined;
+  reviewDeadline = window.setTimeout(() => {
+    if (request !== controller) return;
+    reviewDeadline = undefined;
+    request = undefined;
+    controller.abort();
+    reviewing.value = false;
+    issue.value = { key: "reviewTimedOut" };
+  }, REVIEW_DEADLINE_MS);
   try {
     const checked = await api.validateCatalogImport(company, draft.rows, controller.signal);
     if (request === controller) result.value = checked;
@@ -81,6 +98,7 @@ async function review() {
   } finally {
     if (request === controller) {
       request = undefined;
+      clearReviewDeadline();
       reviewing.value = false;
     }
   }

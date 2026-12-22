@@ -19,6 +19,7 @@ const de: typeof en = {
     "tooManyRows": "Prüfen Sie höchstens 500 Produktzeilen auf einmal.",
     "reading": "Datei wird lokal gelesen…",
     "reviewing": "Zeilen werden geprüft…",
+    "reviewTimedOut": "Die Prüfung hat nicht rechtzeitig geantwortet. Prüfen Sie die Zeilen erneut. Es wurden keine Produkte angelegt.",
     "reviewFailed": "Die Zeilen konnten nicht geprüft werden. Es wurden keine Produkte angelegt.",
     "ready": "{count} Produktzeilen sind bereit zur Prüfung.",
     "validate": "Zeilen prüfen",
