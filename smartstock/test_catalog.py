@@ -121,3 +121,23 @@ class TestCatalog(IntegrationTestCase):
             self.assertEqual(code(self, lambda: validate_import({"company_id": COMPANY_A, "rows": []})), "validation_error")
         with signed_in_as(VIEWER):
             self.assertEqual(code(self, lambda: validate_import({"company_id": COMPANY_A, "rows": rows})), "permission_denied")
+
+    def test_import_review_reports_unsupported_and_malformed_fields_without_posting(self):
+        with signed_in_as(ADMINISTRATOR):
+            counts = lambda: (frappe.db.count("SmartStock Company Product"), frappe.db.count("Item"))
+            before = counts()
+            base = {"name": "Catalog rehearsal", "unit_code": "pcs"}
+            rows = [
+                {**base, "sku": "CAT-INVALID-UNIT", "unit_code": ["pcs"]},
+                {**base, "sku": "CAT-INVALID-PRICE", "sales_rate": "1.234"},
+                {**base, "sku": "CAT-INVALID-TRACKING", "tracking": "lot_number"},
+                {**base, "sku": "CAT-UNKNOWN-FIELD", "company_id": COMPANY_A, "case_size": "twenty"},
+                {**base, "sku": "CAT-VALID", "sales_rate": "7.50", "tracking": "none"},
+            ]
+            result = validate_import({"company_id": COMPANY_A, "rows": rows})
+            self.assertEqual((result["rows"], result["valid"]), (5, 1))
+            self.assertEqual([(entry["row"], entry["field"]) for entry in result["errors"]],
+                             [(1, "unit_code"), (2, "sales_rate"), (3, "tracking"),
+                              (4, "case_size"), (4, "company_id")])
+            self.assertEqual(code(self, lambda: new(sku="CAT-INVALID-UNIT", unit_code=["pcs"])), "validation_error")
+            self.assertEqual(counts(), before)

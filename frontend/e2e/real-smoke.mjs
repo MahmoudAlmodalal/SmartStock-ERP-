@@ -1335,6 +1335,41 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     } finally { admin.off("request", trackShelfWrites); }
     await admin.waitForSelector('[data-test="supplier-name"]', { timeout: 30000 });
 
+    const catalogReview = await admin.evaluate(async (company_id) => {
+      const prefix = "SMOKE-IMPORT-FIELD-";
+      const base = { name: "Synthetic catalog review", unit_code: "pcs", tracking: "none" };
+      const rows = [
+        { ...base, sku: prefix + "UNIT", unit_code: ["pcs"] },
+        { ...base, sku: prefix + "PRICE", sales_rate: "1.234" },
+        { ...base, sku: prefix + "TRACKING", tracking: "unsupported" },
+        { ...base, sku: prefix + "COLUMN", carton_size: "twenty" },
+        { ...base, sku: prefix + "VALID", sales_rate: "7.50" },
+      ];
+      const root = "/api/method/smartstock.api.v1.";
+      const headers = { Accept: "application/json" };
+      const load = async () => {
+        const response = await fetch(root + "list_products?" + new URLSearchParams({
+          company_id, search: prefix,
+        }), { cache: "no-store", headers, signal: AbortSignal.timeout(10000) });
+        if (!response.ok) throw new Error("Could not read the disposable product list.");
+        const body = await response.json();
+        return body.message.products.map(product => product.sku);
+      };
+      const before = await load();
+      const response = await fetch(root + "validate_catalog_import", {
+        method: "POST", cache: "no-store",
+        headers: { ...headers, "Content-Type": "application/json", "X-Frappe-CSRF-Token": window.csrf_token },
+        body: JSON.stringify({ company_id, rows }), signal: AbortSignal.timeout(10000),
+      });
+      const body = await response.json();
+      return { status: response.status, before, after: await load(), review: body.message };
+    }, failedScope.company);
+    check("real: the catalog import review reports the malformed columns and creates no products",
+      catalogReview.status === 200 && catalogReview.review?.rows === 5 && catalogReview.review?.valid === 1
+      && JSON.stringify(catalogReview.review?.errors?.map(row => [row.row, row.field])) ===
+        JSON.stringify([[1, "unit_code"], [2, "sales_rate"], [3, "tracking"], [4, "carton_size"]])
+      && catalogReview.before.length === 0 && catalogReview.after.length === 0);
+
     // Workspace draft only: do not create a product or submit a business action.
     const draftSku = admin.locator('[data-test="product-sku"]');
     const originalSku = await draftSku.inputValue();

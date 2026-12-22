@@ -46,8 +46,14 @@ def _name(value: Any) -> str:
 
 
 def _unit(value: Any) -> str:
-    if value not in UNIT_UOM:
+    if not isinstance(value, str) or value not in UNIT_UOM:
         raise _invalid("unit_code", "Choose an approved unit.")
+    return value
+
+
+def _tracking(value: Any) -> str:
+    if not isinstance(value, str) or value not in TRACKING:
+        raise _invalid("tracking", "Choose a supported tracking mode.")
     return value
 
 
@@ -124,9 +130,7 @@ def create_product(payload: dict[str, Any]) -> dict[str, Any]:
     rate = _rate(payload["approved_rate"]) if payload.get("approved_rate") not in (None, "") else None
     sales_rate = _rate(payload["sales_rate"], "sales_rate") if payload.get("sales_rate") not in (None, "") else None
     barcode = _barcode(payload.get("barcode"))
-    tracking = payload.get("tracking", "none")
-    if not isinstance(tracking, str) or tracking not in TRACKING:
-        raise _invalid("tracking", "Choose a supported tracking mode.")
+    tracking = _tracking(payload.get("tracking", "none"))
     serial, batch = TRACKING[tracking]
     access = _manager(company_id)
     _lock_company(access.company_id)
@@ -255,12 +259,16 @@ def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(row, dict):
             errors.append({"row": index, "field": "row", "message": "Expected an object."})
             continue
+        for unexpected in sorted(set(row) - (ALLOWED - {"company_id"})):
+            errors.append({"row": index, "field": unexpected, "message": "Not accepted."})
         checks = (
             ("sku", lambda r=row: canonical_sku(r.get("sku"))),
             ("name", lambda r=row: _name(r.get("name"))),
             ("unit_code", lambda r=row: _unit(r.get("unit_code"))),
             ("approved_rate", lambda r=row: _rate(r["approved_rate"]) if r.get("approved_rate") not in (None, "") else None),
+            ("sales_rate", lambda r=row: _rate(r["sales_rate"], "sales_rate") if r.get("sales_rate") not in (None, "") else None),
             ("barcode", lambda r=row: _barcode(r.get("barcode"))),
+            ("tracking", lambda r=row: _tracking(r.get("tracking", "none"))),
         )
         values: dict[str, Any] = {}
         for field, check in checks:
