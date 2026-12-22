@@ -6,6 +6,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock import shipments
+from smartstock.access import get_context
 from smartstock.fixture_data import (
     ADMINISTRATOR,
     BOTH_RECEIVER,
@@ -544,6 +545,22 @@ class TestPicking(IntegrationTestCase):
                                      "permission_denied")
                     self.assertEqual(code(self, lambda: order_fulfillment_rehearsal(COMPANY_A, control["order_id"])),
                                      "permission_denied")
+
+    def test_fulfillment_rehearsal_context_requires_selected_company_fixture_and_manager(self):
+        capability = "order_fulfillment_rehearsal"
+        with signed_in_as(ADMINISTRATOR):
+            self.assertNotIn(capability, get_context(None))
+            with patch.dict(frappe.conf, {FULFILLMENT_REHEARSAL_PROFILE: {COMPANY_A: False}}):
+                self.assertNotIn(capability, get_context(COMPANY_A))
+            with patch.dict(frappe.conf, {FULFILLMENT_REHEARSAL_PROFILE: {"another-company": True}}):
+                self.assertNotIn(capability, get_context(COMPANY_A))
+            with patch.dict(frappe.conf, {FULFILLMENT_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                self.assertNotIn(capability, get_context(None))
+                self.assertIs(get_context(COMPANY_A)[capability], True)
+                with patch("smartstock.picking._fulfillment_rehearsal_enabled", wraps=_fulfillment_rehearsal_enabled) as allowed:
+                    with acting_as(VIEWER):
+                        self.assertNotIn(capability, get_context(COMPANY_A))
+                    allowed.assert_not_called()
 
     def test_a_short_pick_keeps_the_missing_piece_reserved_and_blocks_dispatch(self):
         with signed_in_as(ADMINISTRATOR):

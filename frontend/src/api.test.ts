@@ -620,3 +620,51 @@ describe("live verification reads", () => {
     }
   });
 });
+
+
+describe("order fulfillment rehearsal API", () => {
+  const line = { line_number: 1, sku: "RAM", ordered: 5, shelf_reserved: 1, staged: 1, shipped: 2, unclassified: 1 };
+  const snapshot = { company_id: "company-a", order_id: "order-a", lines: [line] };
+  const reply = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+
+  it("uses a fresh scoped GET and keeps repeated SKUs separate by line", async () => {
+    const second = { ...line, line_number: 2, ordered: 1, shelf_reserved: 0, staged: 0, shipped: 0, unclassified: 1 };
+    const read = vi.fn().mockResolvedValue(reply({ ...snapshot, lines: [line, { ...second, native_row: "not for display" }] }));
+    vi.stubGlobal("fetch", read);
+    try {
+      const { signal } = new AbortController();
+      await expect(api.orderFulfillmentRehearsal("company-a", "order-a", signal))
+        .resolves.toEqual({ ...snapshot, lines: [line, second] });
+      expect(read).toHaveBeenCalledOnce();
+      const [url, options] = read.mock.calls[0];
+      expect(url).toContain("order_fulfillment_rehearsal?company_id=company-a&order_id=order-a");
+      expect(options).toMatchObject({ method: "GET", cache: "no-store", signal });
+      expect(options.body).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { ...snapshot, company_id: "company-b" },
+    { ...snapshot, order_id: "order-b" },
+    { ...snapshot, lines: [] },
+    { ...snapshot, lines: [line, line] },
+    { ...snapshot, lines: [null] },
+    { ...snapshot, lines: [{ ...line, sku: " " }] },
+    { ...snapshot, lines: [{ ...line, staged: "1" }] },
+    { ...snapshot, lines: [{ ...line, shipped: 1.5 }] },
+    { ...snapshot, lines: [{ ...line, shipped: -1 }] },
+    { ...snapshot, lines: [{ ...line, ordered: Number.MAX_SAFE_INTEGER + 1 }] },
+    { ...snapshot, lines: [{ ...line, unclassified: 0 }] },
+    { ...snapshot, lines: [{ ...line, shipped: 4 }] },
+  ])("rejects incompatible scope or quantity evidence (%#)", async (malformed) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(malformed)));
+    try {
+      await expect(api.orderFulfillmentRehearsal("company-a", "order-a"))
+        .rejects.toMatchObject({ code: "server", status: 502 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

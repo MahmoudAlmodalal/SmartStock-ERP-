@@ -273,6 +273,7 @@ export interface Context {
   receivables_rehearsal?: true;
   payables_cutoff_rehearsal?: true;
   profitability_rehearsal_order_id?: string;
+  order_fulfillment_rehearsal?: true;
   user: { login: string; name: string };
   companies: { company_id: string; name: string; role: string }[];
   company_id?: string;
@@ -457,6 +458,46 @@ type BuildRequest = { company_id: string; work_order: string };
 type ComponentAction = BuildRequest & { item_code: string; serial: string; operation_reference: string };
 
 export interface Order { order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; build?: Build | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface FulfillmentRehearsalLine {
+  line_number: number;
+  sku: string;
+  ordered: number;
+  shelf_reserved: number;
+  staged: number;
+  shipped: number;
+  unclassified: number;
+}
+export interface FulfillmentRehearsal {
+  company_id: string;
+  order_id: string;
+  lines: FulfillmentRehearsalLine[];
+}
+
+function readFulfillmentRehearsal(data: unknown, company_id: string, order_id: string): FulfillmentRehearsal {
+  const invalid = () => new ApiError("server", 502, "The fulfillment snapshot could not be verified.");
+  const snapshot = data as Partial<FulfillmentRehearsal> | null | undefined;
+  if (snapshot?.company_id !== company_id || snapshot.order_id !== order_id ||
+      !Array.isArray(snapshot.lines) || snapshot.lines.length < 1 || snapshot.lines.length > 100) throw invalid();
+  const whole = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  const lines = snapshot.lines.map((row, index) => {
+    if (!row || typeof row !== "object") throw invalid();
+    const { line_number, sku, ordered, shelf_reserved, staged, shipped, unclassified } = row;
+    if (line_number !== index + 1 || typeof sku !== "string" || !sku.trim() ||
+        !whole(ordered) || ordered === 0 || !whole(shelf_reserved) || !whole(staged) ||
+        !whole(shipped) || !whole(unclassified)) throw invalid();
+    // Subtract only verified whole units from a non-negative balance.
+    let remainder = ordered;
+    for (const units of [shelf_reserved, staged, shipped, unclassified]) {
+      if (units > remainder) throw invalid();
+      remainder -= units;
+    }
+    if (remainder !== 0) throw invalid();
+    return { line_number, sku, ordered, shelf_reserved, staged, shipped, unclassified };
+  });
+  return { company_id, order_id, lines };
+}
+
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
 export interface CarrierLabel { carrier: string; quote_expired?: boolean; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
 type ShipmentScope = { company_id: string; order_id: string; shipment_id?: string };
@@ -786,6 +827,9 @@ export const api = {
     call<{ orders: Order[] }>("GET", "list_orders", { company_id, order_reference }, "no-store").then(r => r.data),
   sales: (company_id: string, search?:string) =>
     call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
+  orderFulfillmentRehearsal: (company_id: string, order_id: string, signal?: AbortSignal) =>
+    call<unknown>("GET", "order_fulfillment_rehearsal", { company_id, order_id }, "no-store", signal)
+      .then(({ data }) => readFulfillmentRehearsal(data, company_id, order_id)),
   orderProfitabilityRehearsal: (company_id: string, order_id: string) =>
     call<OrderProfitabilityRehearsal>("GET", "order_profitability_rehearsal", { company_id, order_id }, "no-store").then(r => r.data),
   supplierPayablesChoices: (company_id: string, search = "") =>
