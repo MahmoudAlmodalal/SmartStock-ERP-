@@ -1370,6 +1370,43 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         JSON.stringify([[1, "unit_code"], [2, "sales_rate"], [3, "tracking"], [4, "carton_size"]])
       && catalogReview.before.length === 0 && catalogReview.after.length === 0);
 
+    const csvPane = admin.locator('[data-test="catalog-import-review"]');
+    const csvRequests = [];
+    let csvProductWrites = 0;
+    const observeCsvReview = request => {
+      if (isFixturePost(request, "validate_catalog_import")) csvRequests.push(request.postDataJSON());
+      if (isFixturePost(request, "create_product") || isFixturePost(request, "update_product")) csvProductWrites++;
+    };
+    admin.on("request", observeCsvReview);
+    try {
+      await csvPane.locator('[data-test="catalog-review-file"]').setInputFiles({
+        name: "synthetic-catalog-review.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from('sku,name,unit_code,barcode\r\n0007,"Synthetic\r\nCable",pcs,00042\r\n0008,Adapter,box,00043'),
+      });
+      const reviewButton = csvPane.locator('[data-test="catalog-review-submit"]');
+      await reviewButton.waitFor();
+      assert.equal(csvRequests.length, 0);
+      await reviewButton.click();
+      const rowIssue = csvPane.locator('[data-test="catalog-review-row-error"]');
+      await rowIssue.waitFor();
+      assert.equal(await rowIssue.count(), 1);
+      const reportedLine = await rowIssue.locator("strong").textContent();
+      const four = await admin.evaluate(() => new Intl.NumberFormat(document.documentElement.lang || "en").format(4));
+      assert(reportedLine.includes(four));
+      const [sent] = csvRequests;
+      assert.equal(sent.company_id, failedScope.company);
+      assert.equal(sent.rows[0].sku, "0007");
+      assert.equal(sent.rows[0].barcode, "00042");
+      const checked = csvPane.locator('[data-test="catalog-review-result"]');
+      await csvPane.locator('[data-test="catalog-review-clear"]').click();
+      await checked.waitFor({ state: "detached" });
+      check("real: explicit Catalog CSV review preserves barcode zeros, reports the physical file line, and creates no product",
+        csvRequests.length === 1 && csvProductWrites === 0 && await reviewButton.count() === 0);
+    } finally {
+      admin.off("request", observeCsvReview);
+    }
+
     // Workspace draft only: do not create a product or submit a business action.
     const draftSku = admin.locator('[data-test="product-sku"]');
     const originalSku = await draftSku.inputValue();

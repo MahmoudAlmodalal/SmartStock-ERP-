@@ -1188,7 +1188,8 @@ const movementColumns=computed(()=>[
         <Reports :user-login="ctx.user.login" v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
         <Quotes :user-login="ctx.user.login" v-if="view === 'quotes'" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
         <Repairs :user-login="ctx.user.login" v-if="view === 'repairs' && canManageOrders" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" :printing-allowed="!expired" />
-        <Catalog :user-login="ctx.user.login" :record="query.get('record')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
+        <Catalog :user-login="ctx.user.login" :record="query.get('record')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId"
+          :import-review-enabled="companyReady && !expired && caps.includes('manage_catalog')" @session-changed="noteSession" />
         <Warehouse :warehouse="query.get('warehouse') ?? ''" :shelf="query.get('shelf') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" @session-changed="noteSession" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" :can-review-supplier-prices="ctx.supplier_price_review === true" @ownership-changed="refreshCapabilities(true)" />
         <section v-if="pendingSlotBlocked && canReceive && view === 'receiving'" role="alert" class="panel" data-test="pending-slot-blocked">

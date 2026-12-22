@@ -7,6 +7,7 @@ import { salesPriceInput } from "./sales-price-keypad";
 import { previewTotalsMatch } from "./bill-preview-totals";
 import { useDraft } from "./useDraft";
 import CatalogBatch from "./CatalogBatch.vue";
+import CatalogImportReview from "./CatalogImportReview.vue";
 import RecordTable from "./RecordTable.vue";
 import Pager from "./Pager.vue";
 import { useListing } from "./useListing";
@@ -22,7 +23,8 @@ import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
 import { loadPriceProposal, priceProposalKey } from "./supplier-price-proposal";
 import { directCountQuantity, normalizeUnitDigits, wholeUnitQuantity } from "./unit-quantity";
 
-const props = defineProps<{ userLogin:string; record?: string; companyId: string; initial?: string; status?: string }>();
+const props = defineProps<{ userLogin:string; record?: string; companyId: string; initial?: string; status?: string; importReviewEnabled?: boolean }>();
+const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const products = ref<Product[]>([]);
 const productSearch = ref("");
 const productQuery = computed(() => productSearch.value.trim());
@@ -1322,6 +1324,7 @@ const catalogColumns=computed(()=>[
         </div>
       </form>
 
+      <CatalogImportReview v-if="importReviewEnabled" :company-id="companyId" @session-changed="emit('session-changed', $event)" />
       <form novalidate :class="[card, 'space-y-3']" @submit.prevent="addProduct">
         <h2 id="productAdd" tabindex="-1" class="text-lg font-semibold">{{ t("productAdd") }}</h2>
         <small v-if="productDraft" role="status">{{ t(productDraft) }}</small>

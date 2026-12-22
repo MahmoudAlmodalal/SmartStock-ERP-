@@ -1,6 +1,39 @@
 import type en from "./en";
 
 const de: typeof en = {
+  catalogImport: {
+    "title": "Katalog-CSV prüfen",
+    "scope": "Prüft die Datei, ohne Produkte anzulegen oder zu ändern. Die Datei wird erst mit „Zeilen prüfen“ zur Prüfung gesendet.",
+    "optionalHint": "Optionale Spalten:",
+    "columnsHint": "Erforderliche Spaltenüberschriften:",
+    "file": "Katalog-CSV-Datei auswählen",
+    "fileType": "Wählen Sie eine Datei mit der Endung .csv.",
+    "fileSize": "Die Datei darf höchstens 512 KiB groß sein.",
+    "fileRead": "Die Datei konnte nicht als UTF-8-CSV gelesen werden.",
+    "syntax": "Prüfen Sie Text und Anführungszeichen in Zeile {line}.",
+    "header": "Prüfen Sie die Spaltenüberschriften in Zeile {line}. Verwenden Sie die erforderlichen Namen und eindeutige unterstützte Spalten.",
+    "columns": "Zeile {line} hat nicht die erwartete Anzahl an Spalten.",
+    "noRows": "Fügen Sie mindestens eine Produktzeile hinzu.",
+    "tooManyRows": "Prüfen Sie höchstens 500 Produktzeilen auf einmal.",
+    "reading": "Datei wird lokal gelesen…",
+    "reviewing": "Zeilen werden geprüft…",
+    "reviewFailed": "Die Zeilen konnten nicht geprüft werden. Es wurden keine Produkte angelegt.",
+    "ready": "{count} Produktzeilen sind bereit zur Prüfung.",
+    "validate": "Zeilen prüfen",
+    "clear": "Datei entfernen",
+    "result": "{valid} von {total} Zeilen sind gültig. Es wurden keine Produkte angelegt.",
+    "line": "Dateizeile {line}",
+    "field": "Feld",
+    "fields": {
+      "sku": "Artikelnummer",
+      "name": "Produktname",
+      "unit_code": "Einheit",
+      "barcode": "Barcode",
+      "approved_rate": "Genehmigter Einkaufspreis",
+      "sales_rate": "Verkaufspreis",
+      "tracking": "Verfolgung"
+    }
+  },
   fulfillmentPreview: {
     open: "Auftragsmengen ansehen",
     close: "Mengenvorschau schließen",

@@ -1,4 +1,37 @@
 export default {
+  catalogImport: {
+    "title": "Review catalog CSV",
+    "scope": "Checks the file without creating or changing products. The file is sent for review only when you click Review rows.",
+    "optionalHint": "Optional columns:",
+    "columnsHint": "Required column headers:",
+    "file": "Choose a catalog CSV file",
+    "fileType": "Choose a file with a .csv extension.",
+    "fileSize": "Use a file no larger than 512 KiB.",
+    "fileRead": "Could not read this as a UTF-8 CSV file.",
+    "syntax": "Check the quotes or text on line {line}.",
+    "header": "Check the column headers on line {line}. Use the required names and unique supported columns.",
+    "columns": "Line {line} does not have the expected number of columns.",
+    "noRows": "Add at least one product row.",
+    "tooManyRows": "Review up to 500 product rows at a time.",
+    "reading": "Reading the file locally…",
+    "reviewing": "Reviewing rows…",
+    "reviewFailed": "Could not review these rows. No products were created.",
+    "ready": "{count} product rows ready to review.",
+    "validate": "Review rows",
+    "clear": "Clear file",
+    "result": "{valid} of {total} rows passed. No products were created.",
+    "line": "File line {line}",
+    "field": "Field",
+    "fields": {
+      "sku": "SKU",
+      "name": "Product name",
+      "unit_code": "Unit",
+      "barcode": "Barcode",
+      "approved_rate": "Approved cost",
+      "sales_rate": "Sale price",
+      "tracking": "Tracking"
+    }
+  },
   fulfillmentPreview: {
     open: "Preview fulfillment quantities",
     close: "Close quantity preview",
