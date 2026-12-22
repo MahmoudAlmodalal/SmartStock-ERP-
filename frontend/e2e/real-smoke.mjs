@@ -3009,6 +3009,67 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       fulfillmentClosed.signedIn.noStore && !fulfillmentClosed.signedIn.hasProjection &&
       [401, 403, 404].includes(fulfillmentClosed.guest.status) && !fulfillmentClosed.guest.hasProjection &&
       (await shipmentRows.count()) === 2);
+    const configureFulfillment = mode => execFileSync("../runtime/compose", [
+      "exec", "-T", "backend", "bench", "--site", SITE, "execute",
+      "smartstock.fixtures.configure_browser_fulfillment_rehearsal", "--args", JSON.stringify([mode]),
+    ], { encoding: "utf8", timeout: 60000 });
+    const reloadFixtureWorkers = async () => {
+      execFileSync("../runtime/compose", ["restart", "backend"], { encoding: "utf8", timeout: 60000 });
+      const deadline = Date.now() + 45000;
+      do {
+        try {
+          if (await admin.evaluate(async () => {
+            const response = await fetch("/api/method/ping", { cache: "no-store", signal: AbortSignal.timeout(2500) });
+            return response.ok && (await response.json()).message === "pong";
+          })) return;
+        } catch {
+          // The disposable gateway may return a temporary error while workers start.
+        }
+        await new Promise(resolve => setTimeout(resolve, 500));
+      } while (Date.now() < deadline);
+      throw new Error("The fulfillment fixture worker did not return over HTTPS.");
+    };
+    const fulfillmentRead = (scope, credentials = "same-origin") => admin.evaluate(async ({ scope, credentials }) => {
+      const query = new URLSearchParams({ company_id: scope.company_id, order_id: scope.order_id });
+      const response = await fetch(`/api/method/smartstock.api.v1.order_fulfillment_rehearsal?${query}`, {
+        credentials, headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(10000),
+      });
+      const body = await response.json();
+      return { status: response.status, noStore: /no-store/i.test(response.headers.get("cache-control") ?? ""),
+        projection: body.message ?? null };
+    }, { scope, credentials });
+    const countFulfillmentWrites = req => {
+      if (isFixturePost(req, "dispatch_order") || isFixturePost(req, "confirm_pick")) fulfillmentWrites++;
+    };
+    let fulfillmentWrites = 0;
+    admin.on("request", countFulfillmentWrites);
+    try {
+      configureFulfillment("enable");
+      await reloadFixtureWorkers();
+      const observed = await fulfillmentRead(sent.body);
+      assert.deepEqual(observed, {
+        status: 200, noStore: true,
+        projection: { company_id: sent.body.company_id, order_id: sent.body.order_id, lines: [
+          { line_number: 1, sku: verifiedRemaining.lines[0].sku, ordered: 2, shelf_reserved: 0,
+            staged: 0, shipped: 2, unclassified: 0 },
+        ] },
+      });
+      const [unrelatedOrder, guest] = await Promise.all([
+        fulfillmentRead({ ...sent.body, order_id: randomUUID() }),
+        fulfillmentRead(sent.body, "omit"),
+      ]);
+      check("real: the enabled fulfillment preview returns only exact synthetic SKU quantities over HTTPS",
+        unrelatedOrder.status === 404 && unrelatedOrder.projection === null &&
+        [401, 403, 404].includes(guest.status) && guest.projection === null &&
+        (await shipmentRows.count()) === 2 && fulfillmentWrites === 0);
+    } finally {
+      admin.off("request", countFulfillmentWrites);
+      configureFulfillment("disable");
+      await reloadFixtureWorkers();
+    }
+    const closedAgain = await fulfillmentRead(sent.body);
+    check("real: removing the fulfillment opt-in again hides the previous projection",
+      closedAgain.status === 404 && closedAgain.noStore && closedAgain.projection === null);
     await stage("real-split-shipment-recovered");
 
     // Use a dedicated order in the disposable fixture. Confirming its return restores the starting stock.

@@ -322,6 +322,44 @@ def _require_browser_fixture():
         raise ValueError("Browser setup requires a disposable Company A fixture site.")
 
 
+def configure_browser_fulfillment_rehearsal(mode: str) -> None:
+    """Temporarily opt the disposable Company A site into the read-only HTTPS probe."""
+    import json
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+
+    from smartstock.picking import FULFILLMENT_REHEARSAL_PROFILE
+
+    _require_browser_fixture()
+    key = FULFILLMENT_REHEARSAL_PROFILE
+    expected = {data.COMPANY_A: True}
+    path = Path(frappe.get_site_path("site_config.json"))
+    config = json.loads(path.read_text(encoding="utf-8"))
+    if mode == "enable":
+        if key in config:
+            raise ValueError("Start the fulfillment HTTPS probe with no active profile.")
+        config[key] = expected
+    elif mode == "disable":
+        if key not in config:
+            return
+        current = config[key]
+        if not isinstance(current, dict) or set(current) != {data.COMPANY_A} or current[data.COMPANY_A] is not True:
+            raise ValueError("Refuse to remove an unexpected fulfillment rehearsal profile.")
+        del config[key]
+    else:
+        raise ValueError("Choose enable or disable for the fulfillment HTTPS probe.")
+
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(config, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def configure_browser_receivables_rehearsal(mode: str) -> None:
     """Temporarily opt in only the disposable fixture and seed one non-stock native invoice."""
     import json
