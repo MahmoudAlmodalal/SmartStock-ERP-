@@ -10,10 +10,19 @@ const loading = ref(false);
 const snapshot = ref<FulfillmentRehearsal>();
 const failure = ref<"failed" | "unavailable">();
 let request: AbortController | undefined;
+let readDeadline: number | undefined;
+const READ_DEADLINE_MS = 12_000;
+
+function cancelDeadline() {
+  window.clearTimeout(readDeadline);
+  readDeadline = undefined;
+}
+
 
 function clear() {
   const previous = request;
   request = undefined;
+  cancelDeadline();
   previous?.abort();
   loading.value = false;
   snapshot.value = undefined;
@@ -34,6 +43,15 @@ async function read() {
   request = controller;
   open.value = loading.value = true;
   emit("opened", order);
+  readDeadline = window.setTimeout(() => {
+    if (request !== controller) return;
+    // Invalidate before aborting so a delayed success or rejection cannot replace the retry state.
+    readDeadline = undefined;
+    request = undefined;
+    controller.abort();
+    loading.value = false;
+    failure.value = "failed";
+  }, READ_DEADLINE_MS);
   try {
     const result = await api.orderFulfillmentRehearsal(company, order, controller.signal);
     if (request !== controller) return;
@@ -49,6 +67,7 @@ async function read() {
   } finally {
     if (request === controller) {
       request = undefined;
+      cancelDeadline();
       loading.value = false;
     }
   }

@@ -31,6 +31,7 @@ afterEach(() => {
   host?.remove();
   Object.assign(props, { companyId: "company-a", orderId: "order-a", enabled: true, revision: 0, activeOrderId: "" });
   locale.value = "de";
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -119,5 +120,46 @@ it("clears evidence when a different row opens without automatically re-reading"
   props.activeOrderId = "order-b";
   await settle();
   expect(host.textContent).not.toContain("SKU-A");
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("offers a fresh scoped retry after a bounded read and discards its delayed predecessor", async () => {
+  vi.useFakeTimers();
+  let finish!: (value: FulfillmentRehearsal) => void;
+  const read = vi.spyOn(api, "orderFulfillmentRehearsal")
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(result("company-a", "order-a", "FRESH-SKU"));
+  mount();
+  toggle();
+  await settle();
+  await vi.advanceTimersByTimeAsync(11_999);
+  expect(find("fulfillment-preview-refresh")).toBeNull();
+  await vi.advanceTimersByTimeAsync(1);
+  await settle();
+  expect(read.mock.calls[0][2]?.aborted).toBe(true);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(t("fulfillmentPreview.failed"));
+  find("fulfillment-preview-refresh")!.click();
+  await settle();
+  finish(result("company-a", "order-a", "LATE-SKU"));
+  await settle();
+  expect(host.textContent).toContain("FRESH-SKU");
+  expect(host.textContent).not.toContain("LATE-SKU");
+  expect(read.mock.calls.map(args => args.slice(0, 2))).toEqual([["company-a", "order-a"], ["company-a", "order-a"]]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("cancels a pending retry deadline when the panel closes", async () => {
+  vi.useFakeTimers();
+  const read = vi.spyOn(api, "orderFulfillmentRehearsal").mockReturnValue(new Promise(() => {}));
+  mount();
+  toggle();
+  await settle();
+  expect(vi.getTimerCount()).toBe(1);
+  toggle();
+  await settle();
+  expect(read.mock.calls[0][2]?.aborted).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(find("fulfillment-preview")).toBeNull();
   expect(read).toHaveBeenCalledTimes(1);
 });
