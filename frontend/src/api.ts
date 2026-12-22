@@ -1,4 +1,5 @@
 import { locale } from "./i18n";
+import type { DraftCatalogRow } from "./catalog-review-csv";
 
 export type ApiErrorCode =
   | "authentication_required"
@@ -266,6 +267,30 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
   }
   if (!response.ok || body?.error) throw toApiError(response.status, body);
   return { status: response.status, data: body.message as T };
+}
+
+export interface CatalogImportReview {
+  rows: number;
+  valid: number;
+  errors: { row: number; field: string; message: string }[];
+}
+
+function readCatalogImportReview(data: unknown, expectedRows: number): CatalogImportReview {
+  const invalid = () => new ApiError("server", 502, "Invalid catalog review response.");
+  const result = data as Partial<CatalogImportReview> | null | undefined;
+  if (!result || result.rows !== expectedRows || typeof result.valid !== "number" ||
+      !Number.isInteger(result.valid) || result.valid < 0 || result.valid > expectedRows ||
+      !Array.isArray(result.errors) || result.errors.length > expectedRows * 7) throw invalid();
+  const invalidRows = new Set<number>();
+  const errors: CatalogImportReview["errors"] = result.errors.map(entry => {
+    if (!entry || !Number.isInteger(entry.row) || entry.row < 1 || entry.row > expectedRows ||
+        typeof entry.field !== "string" || !entry.field.trim() || entry.field.length > 64 ||
+        typeof entry.message !== "string" || !entry.message.trim() || entry.message.length > 240) throw invalid();
+    invalidRows.add(entry.row);
+    return { row: entry.row, field: entry.field, message: entry.message };
+  });
+  if (invalidRows.size !== expectedRows - result.valid) throw invalid();
+  return { rows: expectedRows, valid: result.valid, errors };
 }
 
 export interface Capabilities { company_id: string; capabilities: string[] }
@@ -788,6 +813,14 @@ export const api = {
     call<Member>("POST", "update_member", body).then((r) => r.data),
   catalog: (company_id: string, search?: string, active?: 1, page = 1) =>
     call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active, page, page_size: 100 }).then((r) => r.data),
+  validateCatalogImport: (company_id: string, rows: DraftCatalogRow[], signal?: AbortSignal) => {
+    const expectedRows = rows.length;
+    if (expectedRows < 1 || expectedRows > 500) {
+      return Promise.reject(new ApiError("validation_error", 400, "Select a catalog file with 1 to 500 rows."));
+    }
+    return call<unknown>("POST", "validate_catalog_import", { company_id, rows }, "no-store", signal)
+      .then(({ data }) => readCatalogImportReview(data, expectedRows));
+  },
   createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string; tracking?: TrackingMode }) =>
     call<Product>("POST", "create_product", body).then((r) => r.data),
   traceInventory: (company_id: string, product_id: string, kind: string, identifier: string, page: number, after_movement?: string) =>

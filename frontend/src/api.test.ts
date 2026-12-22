@@ -668,3 +668,50 @@ describe("order fulfillment rehearsal API", () => {
     }
   });
 });
+
+describe("catalog import readback", () => {
+  const rows = [
+    { sku: "0001", name: "Cable", unit_code: "pcs", barcode: "00042" },
+    { sku: "0002", name: "Adapter", unit_code: "box" },
+  ];
+  const good = { rows: 2, valid: 1, errors: [{ row: 2, field: "unit_code", message: "Choose an approved unit." }] };
+  const envelope = (message: unknown) => ({ ok: true, status: 200, json: async () => ({ message }) });
+
+  it("keeps an empty or oversized review local", async () => {
+    const read = vi.fn();
+    vi.stubGlobal("fetch", read);
+    try {
+      await expect(api.validateCatalogImport("company-a", [])).rejects.toMatchObject({ code: "validation_error" });
+      await expect(api.validateCatalogImport("company-a", Array.from({ length: 501 }, () => rows[0])))
+        .rejects.toMatchObject({ code: "validation_error" });
+      expect(read).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("calls only the read-only validation method, preserving barcode text and the request scope", async () => {
+    const fetch = vi.fn().mockResolvedValue(envelope(good));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const { signal } = new AbortController();
+      await expect(api.validateCatalogImport("company-a", rows, signal)).resolves.toEqual(good);
+      expect(fetch).toHaveBeenCalledOnce();
+      const [url, opts] = fetch.mock.calls[0];
+      expect(url).toContain(".validate_catalog_import");
+      expect(opts).toMatchObject({ method: "POST", cache: "no-store", signal });
+      expect(JSON.parse(opts.body)).toEqual({ company_id: "company-a", rows });
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each([
+    { ...good, rows: 3 },
+    { ...good, valid: 2 },
+    { ...good, errors: [{ ...good.errors[0], row: 3 }] },
+    { ...good, errors: [{ ...good.errors[0], message: "" }] },
+    { ...good, errors: [null] },
+  ])("rejects inconsistent review output (%#)", async (invalid) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(invalid)));
+    try {
+      await expect(api.validateCatalogImport("company-a", rows)).rejects.toMatchObject({ code: "server", status: 502 });
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
