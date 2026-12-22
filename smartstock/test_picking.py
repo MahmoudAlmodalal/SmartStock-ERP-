@@ -33,6 +33,7 @@ from smartstock.picking import (
     shipment_options,
 )
 from smartstock.stock_reads import list_balances
+from smartstock.test_invitations import acting_as
 from smartstock.test_orders import ADDRESS_HEADER, balance, code, put_stock, run
 from smartstock.test_receiving import signed_in_as
 
@@ -521,7 +522,8 @@ class TestPicking(IntegrationTestCase):
             }})
             self.assertEqual(_order_line_quantity_evidence(COMPANY_A, control["order_id"])["lines"], observed)
             self.assertEqual(counts(), before)
-            with signed_in_as(VIEWER):
+            # A real nested login commits the outer fixture transaction.
+            with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: _order_line_quantity_evidence(COMPANY_A, control["order_id"])),
                                  "permission_denied")
 
