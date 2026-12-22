@@ -427,6 +427,11 @@ def dispatch_result(company_id: str, order_id: str, operation_reference: str):
     return _guard(lambda: picking.dispatch_result(company_id, order_id, operation_reference))
 
 
+@frappe.whitelist(methods=["GET"])
+def order_fulfillment_rehearsal(company_id: str, order_id: str):
+    return _guard(lambda: picking.order_fulfillment_rehearsal(company_id, order_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def shipment_options(company_id: str, order_id: str):
     return _guard(lambda: picking.shipment_options(company_id, order_id))

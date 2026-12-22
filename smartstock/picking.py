@@ -1,5 +1,6 @@
 """Picking: the internal pick list and the move of reserved stock from shelves to staging."""
 
+import re
 from typing import Any
 
 import frappe
@@ -23,6 +24,7 @@ from smartstock.orders import (
 
 STAGING_NAME = "SmartStock Staging"
 PICK_GUARD_PROFILE = "smartstock_blind_count_pick_guard"
+FULFILLMENT_REHEARSAL_PROFILE = "smartstock_order_fulfillment_rehearsal"
 
 
 def _reservations(sales_order: str) -> list:
@@ -328,6 +330,35 @@ def _order_line_quantity_evidence(company_id: str, order_id: str) -> dict[str, A
         [row for row in reservations if row.warehouse == stage], details, notes,
     )
     return {"company_id": access.company_id, "order_id": order.name, "lines": evidence}
+
+
+def _fulfillment_rehearsal_enabled(company_id: str, site: str | None) -> bool:
+    profile = frappe.conf.get(FULFILLMENT_REHEARSAL_PROFILE)
+    return (isinstance(site, str)
+            and re.fullmatch(r"fixture-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-a\.smartstock\.localhost", site) is not None
+            and isinstance(profile, dict) and profile.get(company_id) is True)
+
+
+def order_fulfillment_rehearsal(company_id: str, order_id: str) -> dict[str, Any]:
+    """Read the fixture projection without returning native row or voucher identifiers."""
+    access = _manager(public_uuid(company_id, "company_id"))
+    order_id = public_uuid(order_id, "order_id")
+    if not _fulfillment_rehearsal_enabled(access.company_id, getattr(frappe.local, "site", None)):
+        raise AccessError("order_state", 404, "The order fulfillment rehearsal is unavailable.")
+    source = _order_line_quantity_evidence(access.company_id, order_id)
+    ordered = source["lines"]
+    items = {line["item_code"] for line in ordered.values()}
+    products = frappe.get_all("SmartStock Company Product",
+        {"company": access.company_id, "item": ["in", sorted(items)]},
+        ["item", "sku"], limit_page_length=101)
+    skus = {product.item: product.sku for product in products}
+    if set(skus) != items or len(skus) != len(products) or not all(skus.values()):
+        raise AccessError("order_state", 409, "The order's product mapping needs review.")
+    fields = ("ordered", "shelf_reserved", "staged", "shipped", "unclassified")
+    return {"company_id": access.company_id, "order_id": order_id, "lines": [
+        {"line_number": index, "sku": skus[line["item_code"]], **{key: line[key] for key in fields}}
+        for index, line in enumerate(ordered.values(), 1)
+    ]}
 
 
 def shipment_options(company_id, order_id):

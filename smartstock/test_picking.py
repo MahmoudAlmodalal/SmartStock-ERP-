@@ -22,12 +22,15 @@ from smartstock.fixture_data import (
 )
 from smartstock.orders import cancel_order, confirm_order, import_orders, list_orders
 from smartstock.picking import (
+    FULFILLMENT_REHEARSAL_PROFILE,
     STAGING_NAME,
+    _fulfillment_rehearsal_enabled,
     _order_line_quantity_evidence,
     confirm_pick,
     confirm_return,
     dispatch_order,
     get_pick_list,
+    order_fulfillment_rehearsal,
     print_delivery_note,
     print_pick_list,
     shipment_options,
@@ -522,10 +525,25 @@ class TestPicking(IntegrationTestCase):
             }})
             self.assertEqual(_order_line_quantity_evidence(COMPANY_A, control["order_id"])["lines"], observed)
             self.assertEqual(counts(), before)
-            # A real nested login commits the outer fixture transaction.
-            with acting_as(VIEWER):
-                self.assertEqual(code(self, lambda: _order_line_quantity_evidence(COMPANY_A, control["order_id"])),
-                                 "permission_denied")
+            with patch.dict(frappe.conf, {FULFILLMENT_REHEARSAL_PROFILE: {COMPANY_A: False}}):
+                self.assertEqual(code(self, lambda: order_fulfillment_rehearsal(COMPANY_A, control["order_id"])),
+                                 "order_state")
+            with patch.dict(frappe.conf, {FULFILLMENT_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                self.assertFalse(_fulfillment_rehearsal_enabled(COMPANY_A, "erp.smartstock.localhost"))
+                self.assertFalse(_fulfillment_rehearsal_enabled(COMPANY_A, "fixture-ci-b.smartstock.localhost"))
+                self.assertEqual(order_fulfillment_rehearsal(COMPANY_A, control["order_id"]), {
+                    "company_id": COMPANY_A, "order_id": control["order_id"], "lines": [
+                        {"line_number": 1, "sku": "RAM-001", "ordered": 4, "shelf_reserved": 0,
+                         "staged": 2, "shipped": 2, "unclassified": 0},
+                    ],
+                })
+                self.assertEqual(counts(), before)
+                # Keep the authorization check inside this test's transaction.
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, lambda: _order_line_quantity_evidence(COMPANY_A, control["order_id"])),
+                                     "permission_denied")
+                    self.assertEqual(code(self, lambda: order_fulfillment_rehearsal(COMPANY_A, control["order_id"])),
+                                     "permission_denied")
 
     def test_a_short_pick_keeps_the_missing_piece_reserved_and_blocks_dispatch(self):
         with signed_in_as(ADMINISTRATOR):

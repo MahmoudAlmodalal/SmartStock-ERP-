@@ -2992,6 +2992,23 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       final.body.operation_reference !== sent.body.operation_reference &&
       final.body.lines.length === 1 && final.body.lines[0].item_code === firstLine.item_code &&
       firstLine.quantity === 1 && final.body.lines[0].quantity === 1);
+    const fulfillmentClosed = await admin.evaluate(async ({ company_id, order_id }) => {
+      const url = "/api/method/smartstock.api.v1.order_fulfillment_rehearsal?" + new URLSearchParams({ company_id, order_id });
+      const observe = async (credentials) => {
+        const response = await fetch(url, {
+          credentials, headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(10000),
+        });
+        const body = await response.json();
+        return { status: response.status, code: body.error?.code, hasProjection: body.message != null,
+          noStore: /no-store/i.test(response.headers.get("cache-control") ?? "") };
+      };
+      return { signedIn: await observe("same-origin"), guest: await observe("omit") };
+    }, sent.body);
+    check("real: the default-off fulfillment preview returns no data over HTTPS to an order manager or guest",
+      fulfillmentClosed.signedIn.status === 404 && fulfillmentClosed.signedIn.code === "order_state" &&
+      fulfillmentClosed.signedIn.noStore && !fulfillmentClosed.signedIn.hasProjection &&
+      [401, 403, 404].includes(fulfillmentClosed.guest.status) && !fulfillmentClosed.guest.hasProjection &&
+      (await shipmentRows.count()) === 2);
     await stage("real-split-shipment-recovered");
 
     // Use a dedicated order in the disposable fixture. Confirming its return restores the starting stock.
