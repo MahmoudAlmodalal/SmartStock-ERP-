@@ -26,6 +26,22 @@ const de: typeof en = {
     "result": "{valid} von {total} Zeilen sind gültig. Es wurden keine Produkte angelegt.",
     "line": "Dateizeile {line}",
     "field": "Feld",
+    "reasons": {
+      "invalid_row": "Keine Produktzeile.",
+      "unknown_field": "Diese Spalte wird nicht unterstützt.",
+      "existing_value": "Dieser Wert wird in dieser Firma bereits verwendet, auch bei archivierten Produkten.",
+      "repeated_value": "Wiederholt Dateizeile {line}."
+    },
+    "validation": {
+      "sku": "Geben Sie eine Artikelnummer ein (1 bis 64 Zeichen).",
+      "name": "Geben Sie einen Produktnamen ein (1 bis 140 Zeichen).",
+      "unit_code": "Verwenden Sie für diesen Katalog pcs.",
+      "barcode": "Verwenden Sie höchstens 64 Buchstaben, Ziffern oder - . _ /.",
+      "approved_rate": "Geben Sie einen positiven Einkaufspreis mit höchstens zwei Dezimalstellen ein.",
+      "sales_rate": "Geben Sie einen positiven Verkaufspreis mit höchstens zwei Dezimalstellen ein.",
+      "tracking": "Verwenden Sie none, serial, batch oder serial_batch.",
+      "generic": "Prüfen Sie den Wert in diesem Feld."
+    },
     "fields": {
       "sku": "Artikelnummer",
       "name": "Produktname",

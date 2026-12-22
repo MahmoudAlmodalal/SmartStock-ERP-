@@ -257,10 +257,10 @@ def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
     errors: list[dict[str, Any]] = []
     for index, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
-            errors.append({"row": index, "field": "row", "message": "Expected an object."})
+            errors.append({"row": index, "field": "row", "reason": "invalid_row", "message": "Expected an object."})
             continue
         for unexpected in sorted(set(row) - (ALLOWED - {"company_id"})):
-            errors.append({"row": index, "field": unexpected, "message": "Not accepted."})
+            errors.append({"row": index, "field": unexpected, "reason": "unknown_field", "message": "Not accepted."})
         checks = (
             ("sku", lambda r=row: canonical_sku(r.get("sku"))),
             ("name", lambda r=row: _name(r.get("name"))),
@@ -275,20 +275,22 @@ def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
             try:
                 values[field] = check()
             except AccessError as problem:
-                errors.append({"row": index, "field": field, "message": (problem.fields or {}).get(field, "Invalid.")})
+                errors.append({"row": index, "field": field, "reason": "invalid_field", "message": (problem.fields or {}).get(field, "Invalid.")})
         sku = values.get("sku")
         if sku:
             if sku in taken_sku:
-                errors.append({"row": index, "field": "sku", "message": "Already used in this company, including archived products."})
+                errors.append({"row": index, "field": "sku", "reason": "existing_value", "message": "Already used in this company, including archived products."})
             elif sku in seen_sku:
-                errors.append({"row": index, "field": "sku", "message": f"Repeats row {seen_sku[sku]}."})
+                errors.append({"row": index, "field": "sku", "reason": "repeated_value", "related_row": seen_sku[sku],
+                               "message": f"Repeats row {seen_sku[sku]}."})
             seen_sku.setdefault(sku, index)
         barcode = values.get("barcode")
         if barcode:
             if barcode in taken_barcode:
-                errors.append({"row": index, "field": "barcode", "message": "Already used in this company."})
+                errors.append({"row": index, "field": "barcode", "reason": "existing_value", "message": "Already used in this company."})
             elif barcode in seen_barcode:
-                errors.append({"row": index, "field": "barcode", "message": f"Repeats row {seen_barcode[barcode]}."})
+                errors.append({"row": index, "field": "barcode", "reason": "repeated_value", "related_row": seen_barcode[barcode],
+                               "message": f"Repeats row {seen_barcode[barcode]}."})
             seen_barcode.setdefault(barcode, index)
     bad_rows = {e["row"] for e in errors}
     return {"rows": len(rows), "valid": len(rows) - len(bad_rows), "errors": errors}

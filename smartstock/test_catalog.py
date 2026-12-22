@@ -117,6 +117,9 @@ class TestCatalog(IntegrationTestCase):
             result = validate_import({"company_id": COMPANY_A, "rows": rows})
             self.assertEqual((result["rows"], result["valid"]), (5, 1))
             self.assertEqual([(e["row"], e["field"]) for e in result["errors"]], [(2, "sku"), (3, "sku"), (4, "unit_code"), (5, "approved_rate")])
+            self.assertEqual([(e["reason"], e.get("related_row")) for e in result["errors"]],
+                             [("repeated_value", 1), ("existing_value", None),
+                              ("invalid_field", None), ("invalid_field", None)])
             self.assertEqual(frappe.db.count("SmartStock Company Product"), before)
             self.assertEqual(code(self, lambda: validate_import({"company_id": COMPANY_A, "rows": []})), "validation_error")
         with signed_in_as(VIEWER):

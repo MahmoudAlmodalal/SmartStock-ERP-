@@ -269,10 +269,11 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
   return { status: response.status, data: body.message as T };
 }
 
+const CATALOG_REVIEW_REASONS = ["invalid_row", "unknown_field", "invalid_field", "existing_value", "repeated_value"] as const;
 export interface CatalogImportReview {
   rows: number;
   valid: number;
-  errors: { row: number; field: string; message: string }[];
+  errors: { row: number; field: string; message: string; reason?: typeof CATALOG_REVIEW_REASONS[number]; related_row?: number }[];
 }
 
 function readCatalogImportReview(data: unknown, expectedRows: number): CatalogImportReview {
@@ -286,8 +287,15 @@ function readCatalogImportReview(data: unknown, expectedRows: number): CatalogIm
     if (!entry || !Number.isInteger(entry.row) || entry.row < 1 || entry.row > expectedRows ||
         typeof entry.field !== "string" || !entry.field.trim() || entry.field.length > 64 ||
         typeof entry.message !== "string" || !entry.message.trim() || entry.message.length > 240) throw invalid();
+    if (entry.reason !== undefined && !CATALOG_REVIEW_REASONS.includes(entry.reason)) throw invalid();
+    if (entry.reason === "repeated_value") {
+      if (typeof entry.related_row !== "number" || !Number.isInteger(entry.related_row) ||
+          entry.related_row < 1 || entry.related_row >= entry.row) throw invalid();
+    } else if (entry.related_row !== undefined) throw invalid();
     invalidRows.add(entry.row);
-    return { row: entry.row, field: entry.field, message: entry.message };
+    return { row: entry.row, field: entry.field, message: entry.message,
+      ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
+      ...(entry.related_row !== undefined ? { related_row: entry.related_row } : {}) };
   });
   if (invalidRows.size !== expectedRows - result.valid) throw invalid();
   return { rows: expectedRows, valid: result.valid, errors };

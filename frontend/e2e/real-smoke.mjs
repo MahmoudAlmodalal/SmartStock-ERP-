@@ -1414,6 +1414,24 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await checked.waitFor({ state: "detached" });
       check("real: explicit Catalog CSV review preserves barcode zeros, reports the physical file line, and creates no product",
         csvRequests.length === 1 && csvProductWrites === 0 && await reviewButton.count() === 0);
+
+      await csvPane.locator('[data-test="catalog-review-file"]').setInputFiles({
+        name: "synthetic-catalog-duplicate.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(templateText + 'CAT-RPT-01,"Test\r\nCable",pcs,000004233990,,,\r\nCAT-RPT-02,Adapter,pcs,000004233990,,,'),
+      });
+      await reviewButton.waitFor();
+      assert.equal(csvRequests.length, 1);
+      await reviewButton.click();
+      await rowIssue.waitFor();
+      assert.equal(await rowIssue.count(), 1);
+      assert((await rowIssue.locator("strong").textContent()).includes(four));
+      const two = await admin.evaluate(() => new Intl.NumberFormat(document.documentElement.lang || "en").format(2));
+      const earlierLine = await rowIssue.locator("bdi").textContent();
+      check("real: duplicate Catalog CSV barcode review references the earlier physical file line without writes",
+        earlierLine.includes(two) && !earlierLine.includes("Repeats row 1.") && csvRequests.length === 2 && csvProductWrites === 0);
+      await csvPane.locator('[data-test="catalog-review-clear"]').click();
+      await checked.waitFor({ state: "detached" });
     } finally {
       admin.off("request", observeCsvReview);
     }

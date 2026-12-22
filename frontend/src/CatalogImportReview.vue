@@ -89,6 +89,18 @@ async function review() {
 const fieldName = (field: string) => (CATALOG_CSV_COLUMNS as readonly string[]).includes(field)
   ? t("catalogImport.fields." + field) : t("catalogImport.field");
 const format = (number: number) => numberFormat.value.format(number);
+function reviewMessage(entry: CatalogImportReview["errors"][number]) {
+  if (!entry.reason) return entry.message;
+  if (entry.reason === "invalid_field") {
+    const field = (CATALOG_CSV_COLUMNS as readonly string[]).includes(entry.field) ? entry.field : "generic";
+    return t("catalogImport.validation." + field);
+  }
+  if (entry.reason === "repeated_value" && entry.related_row !== undefined && ready.value) {
+    return t("catalogImport.reasons.repeated_value", { line: format(ready.value.sourceLines[entry.related_row - 1]) });
+  }
+  return t("catalogImport.reasons." + entry.reason);
+}
+
 const templateHref = "data:text/csv;charset=utf-8," + encodeURIComponent(CATALOG_CSV_TEMPLATE);
 </script>
 
@@ -126,7 +138,7 @@ const templateHref = "data:text/csv;charset=utf-8," + encodeURIComponent(CATALOG
       <ul v-if="result.errors.length" class="max-h-64 space-y-1 overflow-auto rounded border border-slate-300 p-2 dark:border-slate-600">
         <li v-for="(entry, index) in result.errors" :key="index" class="text-sm" data-test="catalog-review-row-error">
           <strong>{{ t("catalogImport.line", { line: format(ready.sourceLines[entry.row - 1]) }) }} · {{ fieldName(entry.field) }}</strong>
-          <bdi class="ms-1">{{ entry.message }}</bdi>
+          <bdi class="ms-1">{{ reviewMessage(entry) }}</bdi>
         </li>
       </ul>
     </div>

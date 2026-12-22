@@ -708,6 +708,9 @@ describe("catalog import readback", () => {
     { ...good, errors: [{ ...good.errors[0], row: 3 }] },
     { ...good, errors: [{ ...good.errors[0], message: "" }] },
     { ...good, errors: [null] },
+    { ...good, errors: [{ ...good.errors[0], reason: "repeated_value", related_row: 2 }] },
+    { ...good, errors: [{ ...good.errors[0], reason: "repeated_value" }] },
+    { ...good, errors: [{ ...good.errors[0], reason: "unknown_reason" }] },
   ])("rejects inconsistent review output (%#)", async (invalid) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(invalid)));
     try {

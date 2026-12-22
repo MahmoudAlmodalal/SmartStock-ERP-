@@ -24,6 +24,22 @@ export default {
     "result": "{valid} of {total} rows passed. No products were created.",
     "line": "File line {line}",
     "field": "Field",
+    "reasons": {
+      "invalid_row": "Not a product row.",
+      "unknown_field": "This column is not supported.",
+      "existing_value": "This value is already used in this company, including archived products.",
+      "repeated_value": "Repeats file line {line}."
+    },
+    "validation": {
+      "sku": "Enter a SKU (1 to 64 characters).",
+      "name": "Enter a product name (1 to 140 characters).",
+      "unit_code": "Use pcs for this catalog.",
+      "barcode": "Use up to 64 letters, digits, or - . _ /.",
+      "approved_rate": "Enter a positive cost with at most two decimals.",
+      "sales_rate": "Enter a positive sale price with at most two decimals.",
+      "tracking": "Use none, serial, batch or serial_batch.",
+      "generic": "Check the value in this field."
+    },
     "fields": {
       "sku": "SKU",
       "name": "Product name",

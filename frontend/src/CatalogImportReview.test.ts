@@ -78,3 +78,19 @@ it("offers a local blank template without making a review request", () => {
   expect(decodeURIComponent(link.href.slice(link.href.indexOf(",") + 1))).toBe(CATALOG_CSV_TEMPLATE);
   expect(check).not.toHaveBeenCalled();
 });
+
+
+it("localizes a repeated barcode using the earlier physical CSV line", async () => {
+  vi.spyOn(api, "validateCatalogImport").mockResolvedValue({ rows: 2, valid: 1, errors: [
+    { row: 2, field: "barcode", message: "Repeats row 1.", reason: "repeated_value", related_row: 1 },
+  ] });
+  mount();
+  choose(example);
+  await settle();
+  find("catalog-review-submit")!.click();
+  await settle();
+  const row = find("catalog-review-row-error");
+  expect(row?.textContent).toContain(t("catalogImport.line", { line: "4" }));
+  expect(row?.textContent).toContain(t("catalogImport.reasons.repeated_value", { line: "2" }));
+  expect(row?.textContent).not.toContain("Repeats row 1.");
+});
