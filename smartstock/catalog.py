@@ -250,10 +250,8 @@ def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(rows, list) or not rows or len(rows) > MAX_IMPORT_ROWS:
         raise _invalid("rows", f"Send 1 to {MAX_IMPORT_ROWS} rows.")
     access = _manager(company_id)
-    taken_sku = {s.upper() for s in frappe.get_all(PRODUCT, {"company": access.company_id}, pluck="sku")}
-    taken_barcode = {b for b in frappe.get_all(PRODUCT, {"company": access.company_id}, pluck="barcode") if b}
-    seen_sku: dict[str, int] = {}
-    seen_barcode: dict[str, int] = {}
+    # Do not materialize the company catalog to review at most 500 input rows.
+    candidates: list[tuple[int, str | None, str | None]] = []
     errors: list[dict[str, Any]] = []
     for index, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
@@ -276,7 +274,20 @@ def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
                 values[field] = check()
             except AccessError as problem:
                 errors.append({"row": index, "field": field, "reason": "invalid_field", "message": (problem.fields or {}).get(field, "Invalid.")})
-        sku = values.get("sku")
+        candidates.append((index, values.get("sku"), values.get("barcode")))
+
+    def matched(field, requested):
+        keys = sorted({value for value in requested if value})
+        if not keys:
+            return set()
+        # Include archived products; a reviewer must not be told their identities are available.
+        return set(frappe.get_all(PRODUCT, {"company": access.company_id, field: ["in", keys]}, pluck=field))
+
+    taken_sku = matched("sku", (sku for _, sku, _ in candidates))
+    taken_barcode = matched("barcode", (barcode for _, _, barcode in candidates))
+    seen_sku: dict[str, int] = {}
+    seen_barcode: dict[str, int] = {}
+    for index, sku, barcode in candidates:
         if sku:
             if sku in taken_sku:
                 errors.append({"row": index, "field": "sku", "reason": "existing_value", "message": "Already used in this company, including archived products."})
@@ -284,7 +295,6 @@ def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
                 errors.append({"row": index, "field": "sku", "reason": "repeated_value", "related_row": seen_sku[sku],
                                "message": f"Repeats row {seen_sku[sku]}."})
             seen_sku.setdefault(sku, index)
-        barcode = values.get("barcode")
         if barcode:
             if barcode in taken_barcode:
                 errors.append({"row": index, "field": "barcode", "reason": "existing_value", "message": "Already used in this company."})
@@ -292,6 +302,7 @@ def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
                 errors.append({"row": index, "field": "barcode", "reason": "repeated_value", "related_row": seen_barcode[barcode],
                                "message": f"Repeats row {seen_barcode[barcode]}."})
             seen_barcode.setdefault(barcode, index)
+    errors.sort(key=lambda error: error["row"])
     bad_rows = {e["row"] for e in errors}
     return {"rows": len(rows), "valid": len(rows) - len(bad_rows), "errors": errors}
 

@@ -1432,6 +1432,31 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         earlierLine.includes(two) && !earlierLine.includes("Repeats row 1.") && csvRequests.length === 2 && csvProductWrites === 0);
       await csvPane.locator('[data-test="catalog-review-clear"]').click();
       await checked.waitFor({ state: "detached" });
+
+      const maxRowsHeader = "sku,name,unit_code\r\n";
+      const rowsAtLimit = Array.from({ length: 499 }, (_, index) =>
+        "SMOKE-CATALOG-REVIEW-LIMIT-" + String(index + 1).padStart(3, "0") + ",Synthetic catalog check,pcs");
+      // RAM-001 is already present for this disposable company. The 499 new identities are only reviewed.
+      rowsAtLimit.push("RAM-001,Existing synthetic item,pcs");
+      await csvPane.locator('[data-test="catalog-review-file"]').setInputFiles({
+        name: "synthetic-catalog-500-rows.csv", mimeType: "text/csv",
+        buffer: Buffer.from(maxRowsHeader + rowsAtLimit.join("\r\n")),
+      });
+      await reviewButton.waitFor();
+      assert.equal(csvRequests.length, 2);
+      const reportPromise = admin.waitForResponse(response => isFixturePost(response.request(), "validate_catalog_import"));
+      await reviewButton.click();
+      const report = await reportPromise;
+      const bodyAtLimit = (await report.json()).message;
+      await checked.waitFor();
+      const fileLine = await admin.evaluate(() => new Intl.NumberFormat(document.documentElement.lang || "en").format(501));
+      check("real: a 500-row Catalog CSV reports the single existing identity without writing products",
+        report.ok() && bodyAtLimit.rows === 500 && bodyAtLimit.valid === 499 &&
+        bodyAtLimit.errors.length === 1 && bodyAtLimit.errors[0].row === 500 &&
+        bodyAtLimit.errors[0].field === "sku" && bodyAtLimit.errors[0].reason === "existing_value" &&
+        (await rowIssue.locator("strong").textContent()).includes(fileLine) && csvRequests.length === 3 && csvProductWrites === 0);
+      await csvPane.locator('[data-test="catalog-review-clear"]').click();
+      await checked.waitFor({ state: "detached" });
     } finally {
       admin.off("request", observeCsvReview);
     }
