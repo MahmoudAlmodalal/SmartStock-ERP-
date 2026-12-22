@@ -2,6 +2,8 @@ export default {
   catalogImport: {
     "title": "Review catalog CSV",
     "scope": "Checks the file without creating or changing products. The file is sent for review only when you click Review rows.",
+    "template": "Download blank CSV template",
+    "templateHint": "Fill in product rows; leave unused optional columns blank.",
     "optionalHint": "Optional columns:",
     "columnsHint": "Required column headers:",
     "file": "Choose a catalog CSV file",

@@ -1379,10 +1379,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     };
     admin.on("request", observeCsvReview);
     try {
+      const [template] = await Promise.all([
+        admin.waitForEvent("download"), csvPane.locator('[data-test="catalog-review-template"]').click(),
+      ]);
+      assert.equal(template.suggestedFilename(), "smartstock-catalog-template.csv");
+      const templatePath = await template.path();
+      const templateText = readFileSync(templatePath, "utf8");
+      assert.equal(templateText, "\uFEFFsku,name,unit_code,barcode,approved_rate,sales_rate,tracking\r\n");
+      assert.equal(csvRequests.length, 0);
       await csvPane.locator('[data-test="catalog-review-file"]').setInputFiles({
         name: "synthetic-catalog-review.csv",
         mimeType: "text/csv",
-        buffer: Buffer.from('sku,name,unit_code,barcode\r\n0007,"Synthetic\r\nCable",pcs,00042\r\n0008,Adapter,box,00043'),
+        buffer: Buffer.from(templateText + '0007,"Synthetic\r\nCable",pcs,00042,,,\r\n0008,Adapter,box,00043,,,'),
       });
       const reviewButton = csvPane.locator('[data-test="catalog-review-submit"]');
       await reviewButton.waitFor();
@@ -1398,6 +1406,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(sent.company_id, failedScope.company);
       assert.equal(sent.rows[0].sku, "0007");
       assert.equal(sent.rows[0].barcode, "00042");
+      check("real: the blank Catalog template downloads locally and optional empty cells do not need product defaults",
+        !Object.hasOwn(sent.rows[0], "tracking") && !Object.hasOwn(sent.rows[0], "approved_rate") &&
+        !Object.hasOwn(sent.rows[0], "sales_rate") && csvProductWrites === 0);
       const checked = csvPane.locator('[data-test="catalog-review-result"]');
       await csvPane.locator('[data-test="catalog-review-clear"]').click();
       await checked.waitFor({ state: "detached" });

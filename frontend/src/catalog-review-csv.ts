@@ -1,5 +1,7 @@
 export const CATALOG_CSV_COLUMNS = ["sku", "name", "unit_code", "barcode", "approved_rate", "sales_rate", "tracking"] as const;
 export type CatalogCsvColumn = typeof CATALOG_CSV_COLUMNS[number];
+export const CATALOG_CSV_TEMPLATE = "\uFEFF" + CATALOG_CSV_COLUMNS.join(",") + "\r\n";
+
 export type DraftCatalogRow = Record<"sku" | "name" | "unit_code", string> & Partial<Record<CatalogCsvColumn, string>>;
 
 const required = ["sku", "name", "unit_code"] as const;
@@ -72,7 +74,11 @@ export function parseCatalogReviewCsv(source: string): CatalogCsvResult {
   const rows: DraftCatalogRow[] = [];
   for (const record of recordsToReview) {
     if (record.cells.length !== names.length) return { issue: "columns", line: record.line };
-    rows.push(Object.fromEntries(names.map((column, index) => [column, record.cells[index]])) as DraftCatalogRow);
+    const fields = names.flatMap((column, index) => {
+      const value = record.cells[index];
+      return (required as readonly string[]).includes(column) || value.trim() ? [[column, value]] : [];
+    });
+    rows.push(Object.fromEntries(fields) as DraftCatalogRow);
   }
   return { rows, sourceLines: recordsToReview.map(record => record.line) };
 }

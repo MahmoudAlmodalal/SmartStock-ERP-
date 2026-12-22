@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseCatalogReviewCsv } from "./catalog-review-csv";
+import { CATALOG_CSV_TEMPLATE, parseCatalogReviewCsv } from "./catalog-review-csv";
 
 it("preserves textual values, leading zeros, commas and escaped quotes", () => {
   const result = parseCatalogReviewCsv('\uFEFFsku,Name,unit_code,barcode,sales_rate\r\n007,"Cable, ""USB"" lead",pcs,00042,12.50\r\n');
@@ -30,4 +30,14 @@ it("bounds real UTF-8 bytes and counts only complete data rows", () => {
   expect(parseCatalogReviewCsv("ش".repeat(300_000))).toEqual({ issue: "fileSize", line: 1 });
   expect(parseCatalogReviewCsv("sku,name,unit_code\n" + "A,Cable,pcs\n".repeat(500))).toHaveProperty("rows.length", 500);
   expect(parseCatalogReviewCsv("sku,name,unit_code\n" + "A,Cable,pcs\n".repeat(501))).toEqual({ issue: "tooManyRows", line: 502 });
+});
+
+it("checks a blank template locally and omits only unused optional cells when filled", () => {
+  expect(parseCatalogReviewCsv(CATALOG_CSV_TEMPLATE)).toEqual({ issue: "noRows", line: 1 });
+  expect(parseCatalogReviewCsv(CATALOG_CSV_TEMPLATE + "007,Cable,pcs,00042,, ,\r\n")).toEqual({
+    rows: [{ sku: "007", name: "Cable", unit_code: "pcs", barcode: "00042" }], sourceLines: [2],
+  });
+  expect(parseCatalogReviewCsv(CATALOG_CSV_TEMPLATE + ",Cable,pcs,,,,none")).toEqual({
+    rows: [{ sku: "", name: "Cable", unit_code: "pcs", tracking: "none" }], sourceLines: [2],
+  });
 });

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import CatalogImportReview from "./CatalogImportReview.vue";
 import { api, type CatalogImportReview as Review } from "./api";
 import { t } from "./i18n";
+import { CATALOG_CSV_TEMPLATE } from "./catalog-review-csv";
 
 const props = reactive({ companyId: "company-a" });
 const example = 'sku,name,unit_code,barcode\n007,"Cable\nUSB",pcs,00042\n008,Adapter,box,00043';
@@ -66,5 +67,14 @@ it("refuses incorrect file formats and unsafe sizes locally", async () => {
   await settle();
   expect(find("catalog-review-issue")?.textContent).toContain(t("catalogImport.fileSize"));
   expect(find("catalog-review-submit")).toBeNull();
+  expect(check).not.toHaveBeenCalled();
+});
+
+it("offers a local blank template without making a review request", () => {
+  const check = vi.spyOn(api, "validateCatalogImport");
+  mount();
+  const link = find("catalog-review-template") as unknown as HTMLAnchorElement;
+  expect(link.download).toBe("smartstock-catalog-template.csv");
+  expect(decodeURIComponent(link.href.slice(link.href.indexOf(",") + 1))).toBe(CATALOG_CSV_TEMPLATE);
   expect(check).not.toHaveBeenCalled();
 });

@@ -4,6 +4,8 @@ const de: typeof en = {
   catalogImport: {
     "title": "Katalog-CSV prüfen",
     "scope": "Prüft die Datei, ohne Produkte anzulegen oder zu ändern. Die Datei wird erst mit „Zeilen prüfen“ zur Prüfung gesendet.",
+    "template": "Leere CSV-Vorlage herunterladen",
+    "templateHint": "Füllen Sie die Produktzeilen aus. Lassen Sie nicht benötigte optionale Spalten leer.",
     "optionalHint": "Optionale Spalten:",
     "columnsHint": "Erforderliche Spaltenüberschriften:",
     "file": "Katalog-CSV-Datei auswählen",

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { api, ApiError, type CatalogImportReview } from "./api";
-import { CATALOG_CSV_COLUMNS, parseCatalogReviewCsv } from "./catalog-review-csv";
+import { CATALOG_CSV_COLUMNS, CATALOG_CSV_TEMPLATE, parseCatalogReviewCsv } from "./catalog-review-csv";
 import { numberFormat, t } from "./i18n";
 
 const props = defineProps<{ companyId: string }>();
@@ -89,6 +89,7 @@ async function review() {
 const fieldName = (field: string) => (CATALOG_CSV_COLUMNS as readonly string[]).includes(field)
   ? t("catalogImport.fields." + field) : t("catalogImport.field");
 const format = (number: number) => numberFormat.value.format(number);
+const templateHref = "data:text/csv;charset=utf-8," + encodeURIComponent(CATALOG_CSV_TEMPLATE);
 </script>
 
 <template>
@@ -97,6 +98,11 @@ const format = (number: number) => numberFormat.value.format(number);
     <p class="text-sm">{{ t("catalogImport.scope") }}</p>
     <p class="text-sm"><bdi>{{ t("catalogImport.columnsHint") }}</bdi> <bdi class="code" dir="ltr">sku,name,unit_code</bdi></p>
     <p class="text-sm"><bdi>{{ t("catalogImport.optionalHint") }}</bdi> <bdi class="code" dir="ltr">barcode,approved_rate,sales_rate,tracking</bdi></p>
+    <div class="space-y-1">
+      <a :href="templateHref" download="smartstock-catalog-template.csv" class="action inline-block border border-slate-500"
+        data-test="catalog-review-template">{{ t("catalogImport.template") }}</a>
+      <p class="text-sm">{{ t("catalogImport.templateHint") }}</p>
+    </div>
     <label class="block">
       <span>{{ t("catalogImport.file") }}</span>
       <input ref="picker" type="file" accept=".csv,text/csv" class="field" data-test="catalog-review-file" @change="select">
