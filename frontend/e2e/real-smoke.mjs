@@ -3009,6 +3009,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       fulfillmentClosed.signedIn.noStore && !fulfillmentClosed.signedIn.hasProjection &&
       [401, 403, 404].includes(fulfillmentClosed.guest.status) && !fulfillmentClosed.guest.hasProjection &&
       (await shipmentRows.count()) === 2);
+    assert.equal(await split.locator('[data-test="fulfillment-preview-toggle"]').count(), 0);
     const configureFulfillment = mode => execFileSync("../runtime/compose", [
       "exec", "-T", "backend", "bench", "--site", SITE, "execute",
       "smartstock.fixtures.configure_browser_fulfillment_rehearsal", "--args", JSON.stringify([mode]),
@@ -3054,6 +3055,43 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
             staged: 0, shipped: 2, unclassified: 0 },
         ] },
       });
+      const previewTab = await admin.context().newPage();
+      const previewWrites = [];
+      previewTab.on("request", req => {
+        if (req.method() === "POST" && new URL(req.url()).pathname.startsWith("/api/method/smartstock.api.")) {
+          previewWrites.push(req.url());
+        }
+      });
+      try {
+        const previewUrl = new URL(admin.url());
+        previewUrl.hash = "#/" + sent.body.company_id + "/orders?record=" + sent.body.order_id;
+        await previewTab.goto(previewUrl.toString(), { waitUntil: "domcontentloaded", timeout: 30000 });
+        const exact = previewTab.locator('[data-test="order"]');
+        await exact.waitFor({ timeout: 30000 });
+        assert.equal(await exact.count(), 1);
+        assert.equal(await exact.locator('[data-test="order-ref"]').textContent(), await split.locator('[data-test="order-ref"]').textContent());
+        const control = exact.locator('[data-test="fulfillment-preview-toggle"]');
+        await control.waitFor({ timeout: 15000 });
+        assert.equal(await exact.locator('[data-test="fulfillment-preview"]').count(), 0);
+        await control.click();
+        const line = exact.locator('[data-test="fulfillment-preview-line"]');
+        await line.waitFor({ timeout: 15000 });
+        const quantities = await line.locator("[data-bucket]").evaluateAll(cells => {
+          const formatter = new Intl.NumberFormat(document.documentElement.lang || "de");
+          return Object.fromEntries(cells.map(cell => {
+            const number = [0, 1, 2].find(value => formatter.format(value) === cell.textContent?.trim());
+            return [cell.getAttribute("data-bucket"), number];
+          }));
+        });
+        assert.deepEqual(quantities, { ordered: 2, shelf_reserved: 0, staged: 0, shipped: 2, unclassified: 0 });
+        assert.equal(await line.locator("bdi[dir=ltr]").textContent(), verifiedRemaining.lines[0].sku);
+        await control.click();
+        await exact.locator('[data-test="fulfillment-preview"]').waitFor({ state: "detached" });
+        check("real: the enabled Orders panel reads only the exact synthetic order and closes without writes",
+          previewWrites.length === 0 && (await shipmentRows.count()) === 2);
+      } finally {
+        await previewTab.close();
+      }
       const [unrelatedOrder, guest] = await Promise.all([
         fulfillmentRead({ ...sent.body, order_id: randomUUID() }),
         fulfillmentRead(sent.body, "omit"),

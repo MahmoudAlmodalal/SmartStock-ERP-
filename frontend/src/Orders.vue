@@ -16,15 +16,24 @@ import { api, ApiError, type BillingDetails, type ImportResult, type ImportRevie
 import CarrierLabel from "./CarrierLabel.vue";
 import AssemblyInspectionStatus from "./AssemblyInspectionStatus.vue";
 import AssignedPickHandoff from "./AssignedPickHandoff.vue";
+import OrderFulfillmentPreview from "./OrderFulfillmentPreview.vue";
 import BuildExceptions from "./BuildExceptions.vue";
 import orderImportTemplate from "./order-import-template.csv?raw";
 import { locale, numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string; initialOrderId?: string; assignedReferenceIssuance?: boolean; printingAllowed?: boolean }>();
+const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string; initialOrderId?: string; assignedReferenceIssuance?: boolean; printingAllowed?: boolean; fulfillmentPreviewEnabled?: boolean }>();
 const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const orders = ref<Order[]>([]);
 const pinnedOrder = computed(() => props.initialOrderId?.trim().toLowerCase() ?? "");
 const inspectionTarget = ref("");
+const fulfillmentPreviewOrder = ref("");
+const fulfillmentPreviewRevision = ref(0);
+function showFulfillmentPreview(order: Order) {
+  return props.fulfillmentPreviewEnabled === true && !!order.sales_order &&
+    !order.work_order && !order.delivery_return &&
+    ["confirmed", "picking", "picked", "partially_dispatched", "dispatched"].includes(order.status);
+}
+
 const orderHeading = ref<HTMLElement>();
 const orderPage = ref(1);
 const ordersTotal = ref(0);
@@ -150,6 +159,8 @@ const MARK: Record<string, string> = { imported: "• ", assembling: "… ", con
 const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit", marketplace_review: "reasonMarketplaceReview", changed_order: "reasonChangedOrder" };
 
 async function load(page = orderPage.value, query = appliedOrderQuery.value, status = appliedOrderStatus.value) {
+  fulfillmentPreviewRevision.value++;
+  fulfillmentPreviewOrder.value = "";
   requestedOrderPage = page;
   requestedOrderQuery = query;
   requestedOrderStatus = status;
@@ -1621,6 +1632,10 @@ onMounted(() => {
               <button type="button" :class="[button, 'border border-slate-500']" data-test="assembly-dispatch-review"
                 v-if="inspectionTarget !== o.order_id" @click="reviewDispatchInspection(o.order_id, $event)">{{ t("buildInspectionTitle") }}</button>
             </div>
+            <OrderFulfillmentPreview v-if="showFulfillmentPreview(o)" :company-id="companyId" :order-id="o.order_id"
+              :enabled="!actionsBlocked && !heldCancellations.has(o.order_id) && !confirmationHolds.has(o.order_id)"
+              :active-order-id="fulfillmentPreviewOrder" :revision="fulfillmentPreviewRevision"
+              @opened="fulfillmentPreviewOrder = $event" @session-changed="emit('session-changed', $event)" />
             <AssemblyInspectionStatus v-if="o.work_order && inspectionTarget === o.order_id"
               :key="companyId + ':' + o.order_id" :company-id="companyId" :order-id="o.order_id" />
             <CarrierLabel v-if="!refreshError && carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />

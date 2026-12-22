@@ -1,6 +1,21 @@
 import type en from "./en";
 
 const de: typeof en = {
+  fulfillmentPreview: {
+    open: "Auftragsmengen ansehen",
+    close: "Mengenvorschau schließen",
+    loading: "Erfasste Mengen werden gelesen…",
+    unavailable: "Für diesen Auftrag ist keine geprüfte Vorschau verfügbar.",
+    failed: "Die Mengen konnten nicht gelesen werden.",
+    scope: "Schreibgeschützte Testansicht. Nicht zugeordnete Einheiten sind keine bestätigten Lieferrückstände.",
+    line: "Position und Artikelnummer",
+    ordered: "Bestellt",
+    shelf_reserved: "Im Regal reserviert",
+    staged: "Bereitgestellt",
+    shipped: "Versandt",
+    unclassified: "Nicht zugeordnet",
+    refresh: "Aktuelle Mengen lesen",
+  },
   profitabilityRehearsal: {
     cleared: "Beim Verlassen des Tabs wurde das Ergebnis ausgeblendet. Lesen Sie die aktuellen Zahlen erneut ein.",
     title: "Testansicht zur Auftragsrentabilität",

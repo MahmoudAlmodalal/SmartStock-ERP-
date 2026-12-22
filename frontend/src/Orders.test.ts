@@ -19,10 +19,10 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
   await nextTick();
 };
-async function mount(initialOrderId?: string, attach = false) {
+async function mount(initialOrderId?: string, attach = false, fulfillmentPreviewEnabled = false) {
   root = document.createElement("div");
   if (attach) document.body.appendChild(root);
-  app = createApp(Orders, { companyId: "fixture-company", userLogin: "fixture-user", initialOrderId });
+  app = createApp(Orders, { companyId: "fixture-company", userLogin: "fixture-user", initialOrderId, fulfillmentPreviewEnabled });
   app.mount(root);
   await flush();
 }
@@ -51,6 +51,34 @@ describe("order pick list selection", () => {
     app = undefined;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("does not advertise fulfillment by default", async () => {
+    const read = vi.spyOn(api, "orderFulfillmentRehearsal");
+    await mount();
+    expect(root.querySelector('[data-test="fulfillment-preview-toggle"]')).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("limits the enabled order preview to one ordinary order at a time", async () => {
+    vi.mocked(api.orders).mockResolvedValue({ orders: [order("A"), order("B"), { ...order("BUILD"), work_order: "WO" }], total: 3 });
+    const read = vi.spyOn(api, "orderFulfillmentRehearsal").mockImplementation(async (company_id, order_id) => ({
+      company_id, order_id, lines: [
+        { line_number: 1, sku: order_id + "-SKU", ordered: 2, shelf_reserved: 0, staged: 1, shipped: 1, unclassified: 0 },
+      ],
+    }));
+    await mount(undefined, false, true);
+    const open = (id: string) => row(id).querySelector<HTMLButtonElement>('[data-test="fulfillment-preview-toggle"]');
+    expect(open("BUILD")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    open("A")!.click();
+    await flush();
+    expect(row("A").textContent).toContain("A-SKU");
+    open("B")!.click();
+    await flush();
+    expect(row("A").textContent).not.toContain("A-SKU");
+    expect(row("B").textContent).toContain("B-SKU");
+    expect(read.mock.calls.map(args => args.slice(0, 2))).toEqual([["fixture-company", "A"], ["fixture-company", "B"]]);
   });
 
   it("loads and retries only the exact linked order, never the similarly named order", async () => {

@@ -1179,6 +1179,7 @@ const movementColumns=computed(()=>[
           <p v-else role="alert" data-test="blind-count-denied">{{ t("blindCountUnavailable") }}</p>
         </template>
         <Orders :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" :initial-order-id="query.get('record') ?? undefined" v-if="view === 'orders'" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required"
+          :fulfillment-preview-enabled="!expired && companyReady && canManageOrders && ctx.order_fulfillment_rehearsal === true"
           :printing-allowed="!expired" :assigned-reference-issuance="ctx.assigned_pick_reference_issuance === true && !expired" @session-changed="noteSession" />
         <Finance v-if="view === 'finance'" :key="companyId+query.toString()" :record="query.get('record')??''" :company-id="companyId"
           :receivables-rehearsal="!expired && ctx.company_id === companyId && ctx.receivables_rehearsal === true"

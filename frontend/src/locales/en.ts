@@ -1,4 +1,19 @@
 export default {
+  fulfillmentPreview: {
+    open: "Preview fulfillment quantities",
+    close: "Close quantity preview",
+    loading: "Reading recorded quantities…",
+    unavailable: "No verified preview is available for this order.",
+    failed: "Could not read the quantities.",
+    scope: "Read-only rehearsal. Unclassified units are not confirmed backorders.",
+    line: "Line and SKU",
+    ordered: "Ordered",
+    shelf_reserved: "Reserved on shelf",
+    staged: "Staged",
+    shipped: "Shipped",
+    unclassified: "Unclassified",
+    refresh: "Read current quantities",
+  },
   profitabilityRehearsal: {
     cleared: "The result was cleared when you left this tab. Read it again to see current figures.",
     title: "Order profitability rehearsal",
