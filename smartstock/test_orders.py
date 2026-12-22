@@ -80,6 +80,81 @@ def run_address(*rows, **extra):
 
 
 class TestOrders(IntegrationTestCase):
+    def test_ss07_native_unreserved_line_does_not_require_site_wide_partial_reservations(self):
+        """Characterize native Sales Order rows only, not SmartStock partial confirmation."""
+        from smartstock.orders import _as_erpnext, _manager, _order_customer
+
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            frappe.db.set_single_value("Stock Settings", "allow_partial_reservation", 0)
+            frappe.db.set_single_value("Stock Settings", "auto_reserve_stock", 0)
+            put_stock(4)
+            run("SS07-NATIVE-SPLIT\ti1\t2026-12-01\tRAM-001\t5")
+            source = next(row for row in list_orders(COMPANY_A)["orders"]
+                          if row["external_order_id"] == "SS07-NATIVE-SPLIT")
+            order = frappe.get_doc(ORDER, source["order_id"])
+            access = _manager(COMPANY_A)
+            item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+            shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+            today = frappe.utils.nowdate()
+            due = frappe.utils.add_days(today, 7)
+            stock_before = frappe.db.count("Stock Entry")
+            outbound_before = frappe.db.count("Delivery Note")
+            so = frappe.get_doc({
+                "doctype": "Sales Order",
+                "company": access.erpnext_company,
+                "customer": _order_customer(access, order),
+                "transaction_date": today,
+                "delivery_date": due,
+                "po_no": order.external_order_id,
+                "reserve_stock": 1,
+                "ignore_pricing_rule": 1,
+                "selling_price_list": frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling",
+                "items": [
+                    {"item_code": item, "qty": qty, "warehouse": shelf, "rate": 10,
+                     "reserve_stock": reserve, "delivery_date": due}
+                    for qty, reserve in ((4, 1), (1, 0))
+                ],
+            })
+            with _as_erpnext():
+                so.flags.ignore_permissions = True
+                so.insert()
+                so.submit()
+            so.reload()
+            self.assertEqual(so.docstatus, 1)
+            allocated, open_demand = so.items
+            self.assertEqual(
+                [(row.item_code, row.stock_qty, row.rate) for row in so.items],
+                [(item, 4, 10), (item, 1, 10)],
+            )
+            self.assertNotEqual(allocated.name, open_demand.name)
+            entries = frappe.get_all("Stock Reservation Entry", {
+                "voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1,
+            }, ["voucher_detail_no", "item_code", "warehouse", "voucher_qty", "reserved_qty"])
+            self.assertEqual(
+                [(row.voucher_detail_no, row.item_code, row.warehouse, row.voucher_qty, row.reserved_qty)
+                 for row in entries],
+                [(allocated.name, item, shelf, 4, 4)],
+            )
+            self.assertEqual(balance(), ("4", "4", "0"))
+            self.assertEqual(frappe.db.count("Stock Entry"), stock_before)
+            self.assertEqual(frappe.db.count("Delivery Note"), outbound_before)
+            self.assertFalse(frappe.db.get_value(ORDER, order.name, "sales_order"))
+            self.assertFalse(frappe.db.get_single_value("Stock Settings", "allow_partial_reservation"))
+
+            run("SS07-NATIVE-COMPETITOR\ti1\t2026-12-01\tRAM-001\t1")
+            competing_order = next(row for row in list_orders(COMPANY_A)["orders"]
+                                   if row["external_order_id"] == "SS07-NATIVE-COMPETITOR")
+            native_counts = tuple(frappe.db.count(kind) for kind in
+                                  ("Sales Order", "Stock Reservation Entry", "Stock Entry", "Delivery Note"))
+            shortage = confirm_order({"company_id": COMPANY_A, "order_id": competing_order["order_id"]})
+            self.assertEqual((shortage["status"], shortage["shortages"][0]["missing"]), ("shortage", 1))
+            self.assertIsNone(shortage["sales_order"])
+            self.assertEqual(tuple(frappe.db.count(kind) for kind in
+                                   ("Sales Order", "Stock Reservation Entry", "Stock Entry", "Delivery Note")),
+                             native_counts)
+            self.assertEqual(balance(), ("4", "4", "0"))
+
     def test_changed_file_holds_original_until_review(self):
         with signed_in_as(ADMINISTRATOR):
             original = "A-111\ti1\t2026-12-01\tRAM-001\t1"
