@@ -48,4 +48,12 @@ Capture the SmartStock screen, ERPNext records, integration test and operator re
 
 Verify each quantity from its own record: the original order line and outstanding balance, shelf and staging reservations at their actual locations, and the submitted Delivery Note. In a separate case, hand off **all** staged units while a shelf reservation or backorder remains. The order must stay open and must not queue a full-order completion notice. Operator acceptance in the SmartStock interface, carrier behavior and Finance sign-off remain separate from this synthetic test.
 
+### Read-only quantity rehearsal
+
+The Orders quantity preview is for the disposable ERPNext fixture only. It is off by default and is shown only to a permitted order manager in an explicitly enabled fixture company. It is not an option for a live company or a pilot sign-off.
+
+On an eligible ordinary stocked order, open **Preview fulfillment quantities**. Read the row by line number and SKU, even when the same SKU appears twice. Ordered is the recorded order quantity. Shelf-reserved and staged are separate open reservations. Shipped is the posted outbound quantity. Unclassified is the remaining quantity the preview cannot verify in one of those buckets; it is **not** evidence of a backorder. The quantities are a snapshot, not instructions to ship, cancel, or release inventory.
+
+A useful control is a two-unit order with two posted shipments of one unit: the preview should show two ordered, zero shelf-reserved, zero staged, two shipped and zero unclassified. Read the current quantities again if needed; opening, reading or closing the preview must not create another shipment or change stock. If there is no verified preview, use the ERPNext source records for review rather than inferring the stock state. Bundles, builds, tracked items and returns are out of scope for this rehearsal. The mixed five/four/three/two acceptance and separate operator sign-off above still apply.
+
 The earlier review also identified two open release gaps outside this stock-only fixture: label purchase requires a posted delivery, and the final dispatch email targets the company contact rather than the authorized recipient.
