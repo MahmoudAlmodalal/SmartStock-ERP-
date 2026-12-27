@@ -9,6 +9,7 @@ const video = ref<HTMLVideoElement>();
 const failed = ref(false);
 const camera = ref(false);
 let stream: MediaStream | undefined;
+let stopWatchingCamera: (() => void) | undefined;
 let frame = 0;
 let epoch = 0;
 type Reader = new () => { detect: (source: HTMLVideoElement) => Promise<{rawValue:string}[]> };
@@ -21,6 +22,8 @@ function submit() {
 function stop() {
   epoch++;
   cancelAnimationFrame(frame);
+  stopWatchingCamera?.();
+  stopWatchingCamera = undefined;
   stream?.getTracks().forEach(track => track.stop());
   stream = undefined;
   if (video.value) video.value.srcObject = null;
@@ -36,6 +39,21 @@ async function start() {
     if (token !== epoch) { device.getTracks().forEach(track => track.stop()); return; }
     if (document.hidden) { device.getTracks().forEach(track => track.stop()); stop(); return; }
     stream = device;
+    const tracks = device.getTracks();
+    const onCameraEnded = () => {
+      if (token !== epoch) return;
+      stop();
+      failed.value = true;
+    };
+    for (const track of tracks) track.addEventListener("ended", onCameraEnded);
+    stopWatchingCamera = () => {
+      for (const track of tracks) track.removeEventListener("ended", onCameraEnded);
+    };
+    // The device can be disconnected or its permission withdrawn while opening.
+    if (tracks.length === 0 || tracks.some(track => track.readyState === "ended")) {
+      onCameraEnded();
+      return;
+    }
     video.value!.srcObject = device;
     await video.value!.play();
     if (token !== epoch) return;
@@ -52,7 +70,7 @@ async function start() {
           last = hit.rawValue;
           seen = performance.now();
         } else if (performance.now()-seen > 900) last = "";
-        frame = requestAnimationFrame(read);
+        if (token === epoch) frame = requestAnimationFrame(read);
       } catch { if (token === epoch) { stop(); failed.value = true; } }
     }
     read();

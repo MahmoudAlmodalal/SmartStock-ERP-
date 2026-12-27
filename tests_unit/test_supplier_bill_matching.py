@@ -1,7 +1,9 @@
+from copy import deepcopy
 from decimal import Decimal
 import unittest
 
-from smartstock.supplier_bill_matching import BillMatchError, BillSelection, ReceiptLotLine, match_bill_lines
+from smartstock.supplier_bill_matching import (BillMatchError, BillSelection, ReceiptLotLine, match_bill_lines,
+                                               require_same_partial_bill_review)
 
 
 class TestSupplierBillMatching(unittest.TestCase):
@@ -48,3 +50,51 @@ class TestSupplierBillMatching(unittest.TestCase):
             with self.subTest(code=code), self.assertRaises(BillMatchError) as denied:
                 match_bill_lines(rows, history, selected)
             self.assertEqual(denied.exception.code, code)
+
+
+class TestReviewedPartialBill(unittest.TestCase):
+    def setUp(self):
+        self.review = {
+            "company_id": "COMPANY-A", "order_id": "ORDER-A", "supplier_id": "NATIVE-SUPPLIER-A", "reference": "INV-A",
+            "currency": "EUR", "receipt_subtotal": "120.00", "native_grand_total": "132.00",
+            "lines": [{"receipt_line_id": "RECEIPT-1/LINE", "stock_entry": "RECEIPT-1", "quantity": 1, "unit_rate": "60.00"},
+                      {"receipt_line_id": "RECEIPT-2/LINE", "stock_entry": "RECEIPT-2", "quantity": 2, "unit_rate": "30.0000"}],
+        }
+
+    def test_exact_evidence_is_order_independent_and_ignores_trailing_decimal_zeroes(self):
+        later = deepcopy(self.review)
+        later["receipt_subtotal"] = "120"
+        later["native_grand_total"] = "132.0"
+        later["lines"].reverse()
+        later["lines"][0]["unit_rate"] = "30"
+        require_same_partial_bill_review(self.review, later)
+
+    def test_same_total_cannot_replace_lots_stock_entries_or_individual_rates(self):
+        for changes in (
+            {"receipt_line_id": "RECEIPT-DIFFERENT/LINE"}, {"stock_entry": "RECEIPT-DIFFERENT"},
+            {"quantity": 2, "unit_rate": "30"}, {"unit_rate": "59.9999"},
+        ):
+            later = deepcopy(self.review)
+            later["lines"][0].update(changes)
+            with self.subTest(changes=changes), self.assertRaises(BillMatchError) as denied:
+                require_same_partial_bill_review(self.review, later)
+            self.assertEqual(denied.exception.code, "bill_review_changed")
+
+    def test_currency_order_company_reference_and_native_tax_change_require_fresh_review(self):
+        for field, value in (("company_id", "COMPANY-B"), ("order_id", "ORDER-B"), ("reference", "INV-B"),
+                             ("supplier_id", "NATIVE-SUPPLIER-B"), ("currency", "ILS"), ("receipt_subtotal", "119.99"), ("native_grand_total", "137.00")):
+            with self.subTest(field=field), self.assertRaises(BillMatchError) as denied:
+                require_same_partial_bill_review(self.review, {**self.review, field: value})
+            self.assertEqual(denied.exception.code, "bill_review_changed")
+
+    def test_missing_unknown_duplicate_or_malformed_review_fails_closed(self):
+        changed = [{**self.review, "unchecked": True}, {k: v for k, v in self.review.items() if k != "native_grand_total"},
+                   {**self.review, "native_grand_total": "132.001"}, {**self.review, "receipt_subtotal": "NaN"},
+                   {**self.review, "lines": [self.review["lines"][0]] * 2}, {**self.review, "lines": []}]
+        for mutation in ({"quantity": True}, {"quantity": -1}, {"unit_rate": "0"}, {"unit_rate": "3e1"},
+                         {"receipt_line_id": " "}, {"stock_entry": " RECEIPT-1"}):
+            changed.append({**self.review, "lines": [{**self.review["lines"][0], **mutation}, self.review["lines"][1]]})
+        for review in changed:
+            with self.subTest(review=review), self.assertRaises(BillMatchError) as denied:
+                require_same_partial_bill_review(review, self.review)
+            self.assertEqual(denied.exception.code, "invalid_bill_review")

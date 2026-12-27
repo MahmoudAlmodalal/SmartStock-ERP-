@@ -11,7 +11,7 @@ from smartstock.assembly_policy import (
     Configuration,
     InspectionRecord,
     SerialRecord,
-    TestResult,
+    TestResult as AssemblyTestResult,
     apply_substitution,
     check_compatibility,
     evaluate_qc,
@@ -69,7 +69,7 @@ def serials(config=None):
 
 
 def qc_results(start=1, result="pass", technician="tech-a"):
-    return [TestResult(check, result, f"EV-{check}", technician, start + i)
+    return [AssemblyTestResult(check, result, f"EV-{check}", technician, start + i)
             for i, check in enumerate(REQUIRED_TESTS)]
 
 

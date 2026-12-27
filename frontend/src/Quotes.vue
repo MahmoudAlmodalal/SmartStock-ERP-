@@ -11,7 +11,7 @@ import { salesPriceInput } from "./sales-price-keypad";
 import { wholeUnitQuantity } from "./unit-quantity";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type PortalContact, type Product, type QuoteSubmission, type SalesPriceList, type SalesQuote } from "./api";
-import { displayDate, t } from "./i18n";
+import { displayDate, locale, t } from "./i18n";
 import { formatRoute } from "./route";
 
 const props = defineProps<{ companyId: string; initial?:string; userLogin?: string }>();
@@ -22,6 +22,7 @@ const currency=ref(""), currencies=ref<string[]>([]);
 onMounted(async()=>{
   try {
     const config=await api.currencies(props.companyId);
+    if (!Array.isArray(config?.currencies)) return;
     base.value = config.base_currency;
     defaultCurrency.value = config.sales_currency;
     currencies.value=config.currencies;
@@ -112,8 +113,9 @@ const validQuoteQuantity = computed(() => Number.isInteger(quoteQuantity.value) 
   quoteQuantity.value >= 1 && quoteQuantity.value <= 999999);
 const lookupReference = ref("");
 const searchedQuote = ref<SalesQuote | null>();
-const visibleQuotes = computed(() => searchedQuote.value === undefined ? data.value?.quotes ?? []
-  : searchedQuote.value ? [searchedQuote.value] : []);
+const lookupUnverified = ref(false);
+const visibleQuotes = computed(() => lookupUnverified.value ? [] :
+  searchedQuote.value === undefined ? data.value?.quotes ?? [] : searchedQuote.value ? [searchedQuote.value] : []);
 const portalCustomer = ref("");
 const portalUser = ref("");
 const portalContacts = ref<PortalContact[]>([]);
@@ -211,18 +213,31 @@ function applyBusinessDate(date: string) {
   if (!validUntil.value || validUntil.value < date) validUntil.value = date;
 }
 
-onMounted(() => run(async () => {
-  const [sales, catalog] = await Promise.all([api.sales(props.companyId,term.value), api.catalog(props.companyId)]);
-  applyBusinessDate(sales.business_date);
+const initialAccessDenied = computed(() => !data.value && !!error.value &&
+  ([401, 403].includes(error.value.status) ||
+    ["authentication_required", "permission_denied", "company_inactive"].includes(error.value.code)));
+const canRetryLists = computed(() => !data.value && !initialAccessDenied.value && !!error.value &&
+  (!(error.value instanceof ApiError) || error.value.uncertain || error.value.status >= 500));
+
+function loadLists() {
+  if (busy.value || data.value) return;
+  return run(async () => {
+    const [sales, catalog] = await Promise.all([api.sales(props.companyId, term.value), api.catalog(props.companyId)]);
+    applyBusinessDate(sales.business_date);
+    data.value = sales;
+    products.value = catalog.products.filter(product => product.active);
+  });
+}
+
+onMounted(() => {
   try {
     const id = sessionStorage.getItem(priceSaveKey);
     if (id && /^[0-9a-z-]{1,64}$/i.test(id)) pendingPriceSave.value = { id };
   } catch { priceSaveStorageError.value = true; }
   try { pendingQuote.value = readPendingQuote(); }
   catch { quoteStorageError.value = "blocked"; }
-  data.value = sales;
-  products.value = catalog.products.filter(product => product.active);
-}));
+  void loadLists();
+});
 
 const addCustomer = () => run(async () => {
   const customer = await api.createSalesCustomer({ company_id: props.companyId, display_name: customerName.value, shipping_address: address.value, destination_country: country.value, buyer_type: buyerType.value });
@@ -275,7 +290,7 @@ const savePrices = () => {
       if (attempt.id && !clearPriceSaveMarker()) { pendingPriceSave.value = attempt; return; }
       selectPriceList(submitted);
     } catch (failure) {
-      if (attempt.id && failure instanceof ApiError && failure.uncertain) {
+      if (attempt.id && failure instanceof ApiError && (failure.uncertain || failure.status >= 500)) {
         pendingPriceSave.value = attempt;
         return;
       }
@@ -415,7 +430,8 @@ const submitQuote = (attempt: PendingQuote) => run(async () => {
     quote = await api.createSalesQuote(attempt.request);
     if (!quote?.quote_id) throw new ApiError("server", 502, "Missing quote confirmation.");
   } catch (failure) {
-    if (failure instanceof ApiError && !failure.uncertain
+    // A structured server error does not prove the quote was rejected before the save.
+    if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
       && !["idempotency_conflict", "permission_denied", "authentication_required"].includes(failure.code)) {
       quoteCustomer.value = attempt.request.customer_id;
       quoteList.value = attempt.request.price_list_id ?? "";
@@ -468,9 +484,14 @@ function retryQuote() {
   return submitQuote(pendingQuote.value);
 }
 
+function resetQuoteLookup() {
+  searchedQuote.value = undefined;
+  lookupUnverified.value = false;
+}
+
 function clearQuoteLookup() {
   lookupReference.value = "";
-  searchedQuote.value = undefined;
+  resetQuoteLookup();
 }
 
 function lookupQuote() {
@@ -478,27 +499,112 @@ function lookupQuote() {
   if (busy.value || !reference) return;
   return run(async () => {
     searchedQuote.value = undefined;
+    lookupUnverified.value = true;
     try {
       searchedQuote.value = await api.getSalesQuote(props.companyId, reference);
+      lookupUnverified.value = false;
     } catch (failure) {
       if (!(failure instanceof ApiError) || failure.code !== "quote_not_found") throw failure;
       searchedQuote.value = null;
+      lookupUnverified.value = false;
     }
   });
 }
 
-const convert = (quote: SalesQuote) => run(async () => {
-  const updated = await api.convertSalesQuote({ company_id: props.companyId, quote_id: quote.quote_id });
-  emit("converted", updated.display_code);
-  data.value!.quotes = data.value!.quotes.map(row => row.quote_id === updated.quote_id ? updated : row);
-  if (searchedQuote.value?.quote_id === updated.quote_id) searchedQuote.value = updated;
+const conversionChecks = ref(new Set<string>());
+const conversionStorageIssue = ref("");
+const conversionKeyPrefix = "smartstock:pending-quote-conversion:" + JSON.stringify([props.companyId, props.userLogin ?? ""]) + ":";
+
+onMounted(() => {
+  try {
+    for (let index = 0; index < sessionStorage.length; index++) {
+      const key = sessionStorage.key(index);
+      if (!key?.startsWith(conversionKeyPrefix) || sessionStorage.getItem(key) !== "1") continue;
+      const id = key.slice(conversionKeyPrefix.length);
+      if (/^[a-z0-9-]{1,64}$/i.test(id)) conversionChecks.value.add(id);
+    }
+  } catch { /* Preserve existing markers if storage cannot be read. */ }
 });
+
+function beginConversion(id: string) {
+  const key = conversionKeyPrefix + id;
+  conversionStorageIssue.value = "";
+  try {
+    // Preserve an earlier unknown outcome and persist the check before sending.
+    if (sessionStorage.getItem(key) === "1") {
+      conversionChecks.value.add(id);
+      return false;
+    }
+    sessionStorage.setItem(key, "1");
+    conversionChecks.value.add(id);
+    return true;
+  } catch {
+    conversionStorageIssue.value = id;
+    return false;
+  }
+}
+
+function finishConversionCheck(id: string) {
+  try {
+    sessionStorage.removeItem(conversionKeyPrefix + id);
+    conversionStorageIssue.value = "";
+    conversionChecks.value.delete(id);
+  } catch {
+    // A confirmed order still opens normally; an uncleared marker remains read-only.
+    conversionStorageIssue.value = id;
+  }
+}
+
+function applyConvertedQuote(updated: SalesQuote) {
+  emit("converted", updated.display_code);
+  if (data.value) data.value.quotes = data.value.quotes.map(row => row.quote_id === updated.quote_id ? updated : row);
+  if (searchedQuote.value?.quote_id === updated.quote_id) searchedQuote.value = updated;
+}
+
+async function readConvertedOrder(company: string, id: string) {
+  const result = await api.getSalesQuote(company, id);
+  if (!quoteViewActive || company !== props.companyId) return false;
+  if (result?.quote_id !== id) throw new ApiError("server", 502, "The converted quote could not be verified.");
+  finishConversionCheck(id);
+  if (!result.order_id) return false;
+  applyConvertedQuote(result);
+  return true;
+}
+
+const convert = (quote: SalesQuote) => {
+  if (busy.value || conversionChecks.value.has(quote.quote_id) || !beginConversion(quote.quote_id)) return;
+  return run(async () => {
+    const company = props.companyId;
+    try {
+      const updated = await api.convertSalesQuote({ company_id: company, quote_id: quote.quote_id });
+      if (!quoteViewActive || company !== props.companyId) return;
+      if (updated?.quote_id !== quote.quote_id || !updated.order_id) {
+        throw new ApiError("server", 502, "The conversion confirmation did not match the requested quote.");
+      }
+      applyConvertedQuote(updated);
+      finishConversionCheck(quote.quote_id);
+    } catch (failure) {
+      if (!quoteViewActive || company !== props.companyId) return;
+      if (failure instanceof ApiError && !failure.uncertain && failure.status < 500) {
+        finishConversionCheck(quote.quote_id);
+        throw failure;
+      }
+      if (!await readConvertedOrder(company, quote.quote_id)) throw failure;
+    }
+  });
+};
+
+function checkConvertedOrder(quote: SalesQuote) {
+  if (busy.value || !conversionChecks.value.has(quote.quote_id)) return;
+  return run(async () => { await readConvertedOrder(props.companyId, quote.quote_id); });
+}
 let quoteViewActive = true;
 onBeforeUnmount(() => { quoteViewActive = false; });
 const download = (quote: SalesQuote) => run(async () => {
   const company = props.companyId;
-  const { pdf_base64 } = await api.salesQuotePdf(company, quote.quote_id);
-  if (!quoteViewActive || company !== props.companyId) return;
+  const language = locale.value;
+  const { pdf_base64 } = await api.salesQuotePdf(company, quote.quote_id, language);
+  if (!quoteViewActive || company !== props.companyId || language !== locale.value) return;
   const bytes = Uint8Array.from(atob(pdf_base64), char => char.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
   const link = document.createElement("a");
@@ -507,7 +613,10 @@ const download = (quote: SalesQuote) => run(async () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-const findQuotes=()=>run(async()=>{data.value=await api.sales(props.companyId,term.value);});
+const findQuotes = () => run(async () => {
+  data.value = await api.sales(props.companyId, term.value);
+  clearQuoteLookup();
+});
 const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,validUntil:draftExpiry,quoteProduct,quoteQuantity,lines});
 </script>
 
@@ -520,7 +629,16 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
     <p v-else-if="unavailableDraftLine" role="alert" class="rounded border border-red-600 p-3" data-test="quote-unavailable-draft-sku">
       {{ t("quoteUnavailableDraftSku", { sku: unavailableDraftLine.sku }) }}
     </p>
-    <p v-else-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t("errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
+    <p v-else-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t(canRetryLists ? "loadFailed" : "errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
+    <template v-if="!data && !initialAccessDenied">
+      <div v-if="pendingQuote" class="panel space-y-2" data-test="quote-recovery-waiting">
+        <p role="status">{{ t("quotePendingLists") }}</p>
+        <ul><li v-for="line in pendingQuote.draft" :key="line.product_id">{{ line.sku }} × {{ line.quantity }}</li></ul>
+      </div>
+      <p v-if="busy && !pendingQuote" role="status">{{ t("loading") }}</p>
+      <button v-if="canRetryLists" type="button" :class="button" :disabled="busy"
+        data-test="quote-lists-retry" @click="loadLists">{{ t("quoteReloadLists") }}</button>
+    </template>
     <template v-if="data">
       <SectionLinks :sections="['quoteAddCustomer', 'quotePriceLists', 'quoteNew']" />
       <form :class="card" @submit.prevent="addCustomer">
@@ -663,7 +781,7 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
       <form :class="card" @submit.prevent="lookupQuote">
         <label>{{ t("quoteReference") }}
           <input v-model="lookupReference" :class="input" dir="ltr" autocomplete="off" maxlength="64"
-            :disabled="busy" data-test="quote-lookup-reference" @input="searchedQuote = undefined" />
+            :disabled="busy" data-test="quote-lookup-reference" @input="resetQuoteLookup" />
         </label>
         <div class="flex flex-wrap gap-2">
           <button :class="button" :disabled="busy || !lookupReference.trim()" data-test="quote-lookup-submit">{{ t("quoteFind") }}</button>
@@ -687,8 +805,12 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
           <WhatsAppShare class="me-2" :disabled="busy" :summary="quoteSummary(quote, today)"
             :phone="data.customers.find(c => c.customer_id === quote.customer_id)?.phone" />
           <button type="button" :class="[button, 'me-2']" :disabled="busy" data-test="quote-pdf" @click="download(quote)">{{ t("quoteDownload") }}</button>
-          <a v-if="quote.order_id" :href="formatRoute({ companyId, view: 'orders' }) + (quote.display_code ? '?q=' + encodeURIComponent(quote.display_code) : '')" class="underline" data-test="quote-converted">{{ t("quoteOpenOrders") }} <bdi dir="ltr">{{ quote.display_code }}</bdi></a>
+          <a v-if="quote.order_id" :href="formatRoute({ companyId, view: 'orders', orderReference: quote.display_code ? undefined : quote.quote_id }) + (quote.display_code ? '?q=' + encodeURIComponent(quote.display_code) : '')" class="underline" data-test="quote-converted">{{ t("quoteOpenOrders") }}<bdi v-if="quote.display_code" dir="ltr"> {{ quote.display_code }}</bdi></a>
+          <button v-else-if="conversionChecks.has(quote.quote_id)" type="button" :class="button" :disabled="busy"
+            data-test="quote-conversion-readback" @click="checkConvertedOrder(quote)">{{ t("quoteCheckOrder") }}</button>
           <button v-else type="button" :class="button" :disabled="busy || quote.valid_until < today" data-test="quote-convert" @click="convert(quote)">{{ t("quoteConvert") }}</button>
+          <p v-if="conversionStorageIssue === quote.quote_id && !quote.order_id" role="alert"
+            data-test="quote-conversion-storage-error">{{ t("quoteConversionRecoveryStorage") }}</p>
         </li>
       </ul>
     </template>

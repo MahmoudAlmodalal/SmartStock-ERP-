@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import frappe
 
-from smartstock.fixture_data import COMPANY_A, LOCATION_A1_A01, PRODUCT_A, SINGLE_RECEIVER, WAREHOUSE_A1
+from smartstock.fixture_data import COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A, SINGLE_RECEIVER, WAREHOUSE_A1
 from smartstock.putaway_movement import verified_putaway_movement
 from smartstock.putaway_register import DOCTYPE, FIELDS, operation_key, recover_registered_putaway
 from smartstock.putaway_route import PutAwayRoute
@@ -106,3 +106,113 @@ def putaway_snapshot():
     if remaining is None or Decimal(str(remaining)) != Decimal(2):
         raise ValueError("Expected two units to remain on the synthetic incoming bench.")
     return fingerprint_rows(rows)
+
+
+RACE_SOURCE = "fixture-putaway-race-ci-a.smartstock.localhost"
+RACE_RESTORED = r"restore-putaway-race-ci-[a-z0-9]+\.smartstock\.localhost"
+
+
+def putaway_race_snapshot():
+    """Verify the single additional race winner on the exact disposable source or restore."""
+    site = frappe.local.site
+    if site != RACE_SOURCE and not re.fullmatch(RACE_RESTORED, site):
+        return None
+    original = putaway_snapshot()
+    access, shelf, _ = _fixture_scope()
+    seed_ref = operation_key(COMPANY_A, REF)
+    filters = {"company": COMPANY_A}
+    rows = frappe.get_all(DOCTYPE, filters=filters, fields=[*FIELDS, "name", "actor"])
+    seeded = [row for row in rows if row.operation_key == seed_ref]
+    winners = [row for row in rows if row.operation_key != seed_ref]
+    if len(seeded) != 1 or len(winners) != 1:
+        raise ValueError("Expected the seeded transfer and exactly one race winner.")
+    seed, winner = seeded[0], winners[0]
+    if (winner.source_receipt != seed.source_receipt or winner.source_detail != seed.source_detail
+        or winner.incoming_hold != seed.incoming_hold or winner.location != LOCATION_A1_A01
+        or winner.stock_entry == seed.stock_entry or winner.quantity != 2):
+        raise ValueError("The race winner does not match the original receipt's remaining two units.")
+    route = PutAwayRoute(access, seed.incoming_hold, LOCATION_A1_A01, shelf)
+    move = recover_registered_putaway(route, winner.operation_ref, seed.source_receipt, seed.source_detail, 2)
+    if not move or move.voucher != winner.stock_entry or move.child != winner.stock_entry_detail:
+        raise ValueError("The restored race winner does not match its native movement.")
+    return {"seed": original, "winner": fingerprint_rows(winners)}
+
+
+OPERATOR_PREVIEW_SITE = "fixture-putaway-preview-ci-a.smartstock.localhost"
+OPERATOR_SOURCE_KEY = "49d5763c-4c48-428e-ac84-b0e319e55d80"
+OPERATOR_TRACKED_PRODUCT = "a0000000-0000-4000-8002-000000000099"
+
+
+def _operator_preview_scope():
+    if frappe.local.site != OPERATOR_PREVIEW_SITE or frappe.conf.get("allow_tests") is not True:
+        raise ValueError("This read-only HTTP rehearsal requires its dedicated disposable site.")
+    return _fixture_scope()
+
+
+def prepare_operator_preview():
+    """Seed one synthetic receipt/move and return only server-side site settings for CI."""
+    from smartstock.putaway_preview import SOURCE_PROFILE
+    from smartstock.putaway_route import ROUTE_PROFILE
+
+    access, _, _ = _operator_preview_scope()
+    seed_putaway()
+    row = frappe.db.get_value(DOCTYPE, {"company": COMPANY_A, "operation_key": operation_key(COMPANY_A, REF)},
+                             ["incoming_hold", "source_receipt", "source_detail"], as_dict=True)
+    supplier = frappe.db.get_value("Supplier", {"supplier_name": SUPPLIER}, "name")
+    if not row or not supplier:
+        raise ValueError("The test receipt source cannot be verified.")
+    # Catalog setup only: the isolated tracked item has no receipt, serial numbers,
+    # balances or movement. It must never be treated as the ordinary fixture item.
+    from smartstock.fixtures import _record
+
+    frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+    item = _record("Item", "SS-SYNTHETIC-PUTAWAY-SERIAL", item_code="SS-SYNTHETIC-PUTAWAY-SERIAL",
+                   item_name="Synthetic tracked put-away boundary",
+                   item_group=frappe.db.get_value("Item Group", {"is_group": 0}), stock_uom="Nos",
+                   is_stock_item=1, has_serial_no=1, has_batch_no=0, disabled=0)
+    _record("SmartStock Company Product", OPERATOR_TRACKED_PRODUCT, company=COMPANY_A, sku="PUTAWAY-TRACKED-CI",
+            item=item, unit_code="pcs", active=1)
+    frappe.db.commit()
+    return {ROUTE_PROFILE: {access.company_id: {access.warehouse_id: row.incoming_hold}},
+            SOURCE_PROFILE: {access.company_id: {access.warehouse_id: {OPERATOR_SOURCE_KEY: {
+                "product": PRODUCT_A, "receipt": row.source_receipt, "detail": row.source_detail,
+                "supplier": supplier, "accepted_quantity": 4, "unit_rate": "10",
+            }}}}}
+
+
+def operator_preview_snapshot():
+    """Compare fixture native counts and exact transfer evidence before and after HTTP reads."""
+    access, shelf, _ = _operator_preview_scope()
+    scope = {"company": access.erpnext_company}
+    alternate = frappe.db.get_value("SmartStock Location", {"name": LOCATION_A1_B03, "warehouse": WAREHOUSE_A1,
+                                                            "location_code": "B-03", "active": 1}, "erpnext_warehouse")
+    if not alternate or alternate == shelf:
+        raise ValueError("Expected the fixture's separate B-03 shelf.")
+    return {"registered_transfer": putaway_snapshot(),
+            "stock_entries": frappe.db.count("Stock Entry", scope),
+            "purchase_receipts": frappe.db.count("Purchase Receipt", scope),
+            "purchase_invoices": frappe.db.count("Purchase Invoice", scope),
+            "ledger_entries": frappe.db.count("Stock Ledger Entry", scope),
+            "shelf_balance": str(frappe.db.get_value("Bin", {"item_code": access.product.erpnext_item,
+                                                           "warehouse": shelf}, "actual_qty") or 0),
+            "alternate_shelf_balance": str(frappe.db.get_value("Bin", {"item_code": access.product.erpnext_item,
+                                                                     "warehouse": alternate}, "actual_qty") or 0)}
+
+
+
+def verify_operator_preview_ready():
+    """Separate a bad fixture profile from stale HTTPS worker configuration."""
+    from smartstock.putaway_preview import list_putaway_operator_fixture_sources, putaway_operator_fixture_preview
+    from smartstock.test_invitations import acting_as
+
+    _operator_preview_scope()
+    with acting_as(SINGLE_RECEIVER):
+        scope = (COMPANY_A, WAREHOUSE_A1, PRODUCT_A, LOCATION_A1_A01)
+        sources = list_putaway_operator_fixture_sources(*scope)
+        quantities = putaway_operator_fixture_preview(
+            *scope, source_key=OPERATOR_SOURCE_KEY, review_key="11ebb023-5e10-4da3-bd67-f82ff682e040",
+        )
+    if ([row["receiptLineKey"] for row in sources["choices"]] != [OPERATOR_SOURCE_KEY]
+        or tuple(quantities[key] for key in ("heldQuantity", "receiptRemaining", "shelfAvailable")) != (2, 2, 2)):
+        raise ValueError("The initialized preview does not match the expected fixture evidence.")
+    print("PASS put-away config and exact source read validated in a fresh fixture process", flush=True)

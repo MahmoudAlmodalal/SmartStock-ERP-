@@ -19,10 +19,10 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
   await nextTick();
 };
-async function mount(initialOrderId?: string, attach = false) {
+async function mount(initialOrderId?: string, attach = false, fulfillmentPreviewEnabled = false) {
   root = document.createElement("div");
   if (attach) document.body.appendChild(root);
-  app = createApp(Orders, { companyId: "fixture-company", userLogin: "fixture-user", initialOrderId });
+  app = createApp(Orders, { companyId: "fixture-company", userLogin: "fixture-user", initialOrderId, fulfillmentPreviewEnabled });
   app.mount(root);
   await flush();
 }
@@ -125,6 +125,68 @@ describe("order pick list selection", () => {
     vi.unstubAllGlobals();
   });
 
+  it("does not advertise fulfillment by default", async () => {
+    const read = vi.spyOn(api, "orderFulfillmentRehearsal");
+    await mount();
+    expect(root.querySelector('[data-test="fulfillment-preview-toggle"]')).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("limits the enabled order preview to one ordinary order at a time", async () => {
+    vi.mocked(api.orders).mockResolvedValue({ orders: [order("A"), order("B"), { ...order("BUILD"), work_order: "WO" }], total: 3 });
+    const read = vi.spyOn(api, "orderFulfillmentRehearsal").mockImplementation(async (company_id, order_id) => ({
+      company_id, order_id, lines: [
+        { line_number: 1, sku: order_id + "-SKU", ordered: 2, shelf_reserved: 0, staged: 1, shipped: 1, unclassified: 0 },
+      ],
+    }));
+    await mount(undefined, false, true);
+    const open = (id: string) => row(id).querySelector<HTMLButtonElement>('[data-test="fulfillment-preview-toggle"]');
+    expect(open("BUILD")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    open("A")!.click();
+    await flush();
+    expect(row("A").textContent).toContain("A-SKU");
+    open("B")!.click();
+    await flush();
+    expect(row("A").textContent).not.toContain("A-SKU");
+    expect(row("B").textContent).toContain("B-SKU");
+    expect(read.mock.calls.map(args => args.slice(0, 2))).toEqual([["fixture-company", "A"], ["fixture-company", "B"]]);
+  });
+
+  it("clears fulfillment data when Orders goes to the background or enters browser history", async () => {
+    const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const first = { company_id: "fixture-company", order_id: "A", lines: [
+      { line_number: 1, sku: "SHOWN-SKU", ordered: 1, shelf_reserved: 0, staged: 1, shipped: 0, unclassified: 0 },
+    ] };
+    let finish!: (snapshot: typeof first) => void;
+    const request = vi.spyOn(api, "orderFulfillmentRehearsal").mockResolvedValueOnce(first)
+      .mockImplementationOnce(() => new Promise(done => { finish = done; }));
+    await mount(undefined, false, true);
+    const toggle = row("A").querySelector<HTMLButtonElement>('[data-test="fulfillment-preview-toggle"]')!;
+    toggle.click();
+    await flush();
+    expect(row("A").textContent).toContain("SHOWN-SKU");
+    state.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(row("A").querySelector('[data-test="fulfillment-preview"]')).toBeNull();
+    state.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(request).toHaveBeenCalledTimes(1);
+    toggle.click();
+    await flush();
+    window.dispatchEvent(new Event("pagehide"));
+    await flush();
+    expect(request.mock.calls[1][2]?.aborted).toBe(true);
+    finish(first);
+    await flush();
+    expect(row("A").querySelector('[data-test="fulfillment-preview"]')).toBeNull();
+    window.dispatchEvent(new Event("pageshow"));
+    await flush();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it("loads and retries only the exact linked order, never the similarly named order", async () => {
     const id = "a0000000-0000-4000-8000-000000000010";
     const correct = { ...order(id), external_order_id: "ORDER-10" };
@@ -216,6 +278,146 @@ describe("order pick list selection", () => {
     choices[1].click();
     await flush();
     expect(issue).toHaveBeenCalledWith(expect.objectContaining({ order_id: orderId, shipment_id: shipmentIds[1] }));
+  });
+
+  it("makes a whole uninvoiced multi-unit return deliberate and does not send after cancellation", async () => {
+    const sold = { ...order("UNINVOICED-ORDER"), status: "dispatched", sales_invoice: null };
+    vi.spyOn(api, "orders").mockResolvedValue({ orders: [sold], total: 1 });
+    const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const post = vi.spyOn(api, "returnShipment").mockResolvedValue({
+      order_id: sold.order_id, delivery_note: "DN-TEST", delivery_return: "RET-TEST",
+      status: "return_inspection", credit_note: null,
+    });
+    await mount();
+    const button = row(sold.order_id).querySelector<HTMLButtonElement>('[data-test="shipment-return"]')!;
+    button.click();
+    await flush();
+    expect(ask).toHaveBeenCalledExactlyOnceWith(t("confirmUninvoicedWholeReturn", { reference: sold.external_order_id }));
+    expect(post).not.toHaveBeenCalled();
+    button.click();
+    await flush();
+    expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      company_id: "fixture-company", order_id: sold.order_id, lines: undefined, shipment_id: undefined,
+    }));
+  });
+
+  it("retries return lines without an unrelated order refresh or sending a return", async () => {
+    const dispatched = { ...order("SOLD"), status: "dispatched", sales_invoice: "SI-SOLD", delivery_note: "DN-SOLD" };
+    const list = vi.spyOn(api, "orders").mockResolvedValueOnce({ orders: [dispatched], total: 1 })
+      .mockRejectedValue(new ApiError("server", 503, "The separate list read should not run."));
+    const lookup = vi.spyOn(api, "returnableItems").mockRejectedValueOnce(new ApiError("server", 503, "Temporary return lookup"))
+      .mockResolvedValueOnce({ lines: [] });
+    const post = vi.spyOn(api, "returnShipment");
+    await mount();
+
+    const select = row("SOLD").querySelector<HTMLButtonElement>('[data-test="return-select-lines"]')!;
+    select.click();
+    await flush();
+    expect(select.disabled).toBe(false);
+    expect(root.querySelector('[data-test="return-quantities"]')).toBeNull();
+    expect(root.querySelector('[data-test="orders-refresh-error"]')).toBeNull();
+    select.click();
+    await flush();
+
+    expect(root.querySelector('[data-test="return-quantities"]')).not.toBeNull();
+    expect(list).toHaveBeenCalledOnce();
+    expect(lookup.mock.calls).toEqual([["fixture-company", "SOLD", undefined], ["fixture-company", "SOLD", undefined]]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("opens and closes return history and customer requests without reloading the list", async () => {
+    const dispatched = { ...order("SOLD"), status: "partially_returned", channel: "direct" as const, delivery_return: "RET-SOLD" };
+    const list = vi.spyOn(api, "orders").mockResolvedValueOnce({ orders: [dispatched], total: 1 })
+      .mockRejectedValue(new ApiError("server", 503, "The separate list read should not run."));
+    const history = vi.spyOn(api, "returnHistory").mockResolvedValue({ returns: [] });
+    const requests = vi.spyOn(api, "portalStaffReturns").mockResolvedValue({ returns: [] });
+    await mount();
+
+    const readButton = (name: string) => [...row("SOLD").querySelectorAll("button")]
+      .find(button => button.textContent === t(name))!;
+    for (const name of ["returnHistory", "portalCustomerReturns"]) {
+      const toggle = readButton(name);
+      expect(toggle).toBeDefined();
+      toggle.click();
+      await flush();
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      toggle.click();
+      await flush();
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    }
+    expect(list).toHaveBeenCalledOnce();
+    expect(history).toHaveBeenCalledExactlyOnceWith("fixture-company", "SOLD", undefined);
+    expect(requests).toHaveBeenCalledExactlyOnceWith("fixture-company", "SOLD");
+  });
+
+  it("removes the previous return choices on a failed switch between shipments of one order", async () => {
+    const aLines = [{ item_code: "RAM", sku: "RAM-001", quantity: 1 }];
+    const bLines = [{ ...aLines[0], quantity: 2 }];
+    const first = { shipment_id: "ship-A", delivery_note: "DN-A", sales_invoice: "SI-A", status: "dispatched",
+      return_id: null, delivery_return: null, lines: aLines };
+    const second = { ...first, shipment_id: "ship-B", delivery_note: "DN-B", sales_invoice: "SI-B", lines: bLines };
+    vi.spyOn(api, "orders").mockResolvedValue({ orders: [{ ...order("SPLIT"), status: "dispatched", shipments: [first, second] }], total: 1 });
+    const read = vi.spyOn(api, "returnableItems").mockResolvedValueOnce({ lines: aLines })
+      .mockRejectedValueOnce(new ApiError("server", 503, "Temporary shipment lookup"))
+      .mockResolvedValueOnce({ lines: bLines });
+    const post = vi.spyOn(api, "returnShipment");
+    await mount();
+    const controls = [...row("SPLIT").querySelectorAll('[data-test="shipment-actions"]')].map(line =>
+      [...line.querySelectorAll("button")].find(b => b.textContent === t("returnSelectLines"))!);
+    const form = () => row("SPLIT").querySelector('[data-test="return-quantities"]');
+    controls[0].click();
+    await flush();
+    expect(form()?.textContent).toContain("DN-A");
+    const quantity = form()!.querySelector<HTMLInputElement>('[data-test="return-line-quantity"]')!;
+    quantity.value = "1";
+    quantity.dispatchEvent(new Event("input"));
+    await flush();
+
+    controls[1].click();
+    await flush();
+    expect(form()).toBeNull();
+    expect(controls.map(b => b.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    controls[1].click();
+    await flush();
+    expect(form()?.textContent).toContain("DN-B");
+    expect(form()?.textContent).not.toContain("DN-A");
+    expect(form()?.querySelector<HTMLButtonElement>('[data-test="return-selected-submit"]')?.disabled).toBe(true);
+    expect(read.mock.calls).toEqual([
+      ["fixture-company", "SPLIT", "ship-A"], ["fixture-company", "SPLIT", "ship-B"], ["fixture-company", "SPLIT", "ship-B"],
+    ]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("does not leave an older return history visible when a different shipment is unavailable", async () => {
+    const first = { shipment_id: "ship-A", delivery_note: "DN-A", sales_invoice: "SI-A", status: "partially_returned",
+      return_id: "return-A", delivery_return: "RET-A", lines: [] };
+    const second = { ...first, shipment_id: "ship-B", delivery_note: "DN-B", return_id: "return-B", delivery_return: "RET-B" };
+    vi.spyOn(api, "orders").mockResolvedValue({
+      orders: [{ ...order("SPLIT"), status: "partially_returned", shipments: [first, second] }], total: 1,
+    });
+    const voucher = { return_id: "return-A", delivery_return: "RET-A", posting_date: "2026-12-20",
+      credit_note: null, disposition: null, stock_entry: null, lines: [] };
+    const read = vi.spyOn(api, "returnHistory").mockResolvedValueOnce({ returns: [voucher] })
+      .mockRejectedValueOnce(new ApiError("server", 503, "Temporary return history lookup"))
+      .mockResolvedValueOnce({ returns: [{ ...voucher, return_id: "return-B", delivery_return: "RET-B" }] });
+    await mount();
+    const controls = [...row("SPLIT").querySelectorAll('[data-test="shipment-actions"]')].map(line =>
+      [...line.querySelectorAll("button")].find(b => b.textContent === t("returnHistory"))!);
+    const history = () => row("SPLIT").querySelector('[data-test="return-history"]');
+    controls[0].click();
+    await flush();
+    expect(history()?.textContent).toContain("RET-A");
+    controls[1].click();
+    await flush();
+    expect(history()).toBeNull();
+    expect(controls.map(b => b.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    controls[1].click();
+    await flush();
+    expect(history()?.textContent).toContain("RET-B");
+    expect(history()?.textContent).not.toContain("RET-A");
+    expect(read.mock.calls).toEqual([
+      ["fixture-company", "SPLIT", "ship-A"], ["fixture-company", "SPLIT", "ship-B"], ["fixture-company", "SPLIT", "ship-B"],
+    ]);
   });
 
   it("keeps the newer order with its entered quantity when the older reply arrives last", async () => {
@@ -377,6 +579,135 @@ describe("order pick list selection", () => {
     expect(root.querySelector('[data-test="orders-refresh-error"]')).not.toBeNull();
   });
 
+  it("binds a quick pick to the just-read reservation IDs and amounts", async () => {
+    const line = pick("A").lines[0];
+    vi.spyOn(api, "pickList").mockResolvedValue({ lines: [
+      { ...line, reservation_id: "first-reservation", quantity: 2 },
+      { ...line, reservation_id: "second-reservation", quantity: 3 },
+    ] });
+    const confirm = vi.spyOn(api, "confirmPick").mockResolvedValue({ status: "picked" });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="order-pick"]')!.click();
+    await flush();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ company_id: "fixture-company", order_id: "A", picked: [
+      { reservation_id: "first-reservation", location_id: line.location_id, sku: line.sku, quantity: 2 },
+      { reservation_id: "second-reservation", location_id: line.location_id, sku: line.sku, quantity: 3 },
+    ] });
+  });
+
+  it.each(["picking", "confirmed"] as const)(
+    "reviews staged and remaining quantities before any write, even when the list status is %s",
+    async status => {
+      const fresh = { ...pick("A").lines[0], quantity: 2, reservation_id: "remaining-reservation" };
+      vi.mocked(api.orders).mockResolvedValue({ orders: [{ ...order("A"), status }, order("B")], total: 2 });
+      const read = vi.spyOn(api, "pickList").mockResolvedValue({
+        lines: [fresh], picked: [{ ...fresh, quantity: 3, reservation_id: "staged-reservation" }],
+      });
+      const post = vi.spyOn(api, "confirmPick").mockResolvedValue({ status: "picked" });
+      await mount();
+      expect(row("A").querySelector('[data-test="pick-result-unconfirmed"]')).toBeNull();
+      row("A").querySelector<HTMLButtonElement>('[data-test="order-pick"]')!.click();
+      await flush();
+      expect(read.mock.calls).toEqual([["fixture-company", "A"]]);
+      expect(post).not.toHaveBeenCalled();
+      expect(row("A").querySelector('[data-test="picked-line"]')?.textContent).toContain("× 3");
+      expect(row("A").querySelector<HTMLInputElement>('[data-test="collect-qty"]')?.value).toBe("2");
+      row("A").querySelector<HTMLButtonElement>('[data-test="pick-collected"]')!.click();
+      await flush();
+      expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        order_id: "A", picked: [{ reservation_id: "remaining-reservation", location_id: "A-shelf", sku: "RAM-001", quantity: 2 }],
+      }));
+    },
+  );
+
+  it("does not submit a quick pick when an exact reservation reference is missing", async () => {
+    const line = pick("A").lines[0];
+    vi.spyOn(api, "pickList").mockResolvedValue({ lines: [{ ...line, reservation_id: " " }] });
+    const confirm = vi.spyOn(api, "confirmPick").mockResolvedValue({ status: "picked" });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="order-pick"]')!.click();
+    await flush();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(root.querySelector('[data-test="orders-error"]')).not.toBeNull();
+  });
+
+  it("closes a replaced pick reservation and requires a fresh read without another write", async () => {
+    const line = pick("A").lines[0];
+    const read = vi.spyOn(api, "pickList")
+      .mockResolvedValueOnce({ lines: [{ ...line, reservation_id: "old-reservation" }] })
+      .mockResolvedValueOnce({ lines: [{ ...line, reservation_id: "new-reservation", quantity: 1 }] });
+    const send = vi.spyOn(api, "confirmPick").mockRejectedValue(new ApiError("pick_reservation_changed", 409, "Reservation changed"));
+    await mount();
+    button("A").click();
+    await flush();
+    row("A").querySelector<HTMLButtonElement>('[data-test="pick-collected"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="orders-error"]')?.textContent).toContain(t("errors.pick_reservation_changed"));
+    expect(row("A").querySelector('[data-test="pick-collected"]')).toBeNull();
+    expect(send).toHaveBeenCalledTimes(1);
+    button("A").click();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(row("A").querySelector<HTMLInputElement>('[data-test="collect-qty"]')?.value).toBe("1");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes an unconfirmed partial pick and shows staged and remaining quantities only after a fresh read", async () => {
+    const line = pick("A").lines[0];
+    const read = vi.spyOn(api, "pickList")
+      .mockResolvedValueOnce({ lines: [{ ...line, reservation_id: "old-reservation" }] })
+      .mockResolvedValueOnce({
+        lines: [{ ...line, reservation_id: "remaining-reservation", quantity: 2 }],
+        picked: [{ ...line, reservation_id: "staged-reservation", quantity: 3 }],
+      });
+    vi.mocked(api.orders).mockResolvedValueOnce({ orders: [order("A"), order("B")], total: 2 })
+      .mockResolvedValue({ orders: [{ ...order("A"), status: "picking" }, order("B")], total: 2 });
+    const send = vi.spyOn(api, "confirmPick").mockRejectedValue(new ApiError("network", 0, "Reply lost"));
+    await mount();
+    button("A").click();
+    await flush();
+    const qty = row("A").querySelector<HTMLInputElement>('[data-test="collect-qty"]')!;
+    qty.value = "3";
+    qty.dispatchEvent(new Event("input"));
+    await flush();
+    row("A").querySelector<HTMLButtonElement>('[data-test="pick-collected"]')!.click();
+    await flush();
+
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      order_id: "A", picked: [expect.objectContaining({ reservation_id: "old-reservation", quantity: 3 })],
+    }));
+    expect(row("A").querySelector('[data-test="pick-collected"]')).toBeNull();
+    expect(row("A").querySelector('[data-test="pick-result-unconfirmed"]')?.textContent).toBe(t("pickResultUnconfirmed"));
+    const quick = (id: string) => row(id).querySelector<HTMLButtonElement>('[data-test="order-pick"]')!;
+    expect(quick("A").disabled).toBe(true);
+    expect(quick("B").disabled).toBe(false);
+    expect(read).toHaveBeenCalledTimes(1);
+    button("A").click();
+    await flush();
+    expect(read.mock.calls).toEqual([["fixture-company", "A"], ["fixture-company", "A"]]);
+    expect(row("A").querySelector('[data-test="picked-line"]')?.textContent).toContain("× 3");
+    expect(row("A").querySelector<HTMLInputElement>('[data-test="collect-qty"]')?.value).toBe("2");
+    expect(quick("A").disabled).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks an immediate quick-pick retry for only the order whose write outcome is unknown", async () => {
+    const line = { ...pick("A").lines[0], reservation_id: "reservation-A" };
+    const read = vi.spyOn(api, "pickList").mockResolvedValue({ lines: [line] });
+    const post = vi.spyOn(api, "confirmPick").mockRejectedValue(new ApiError("server", 503, "No reply"));
+    await mount();
+    const quick = (id: string) => row(id).querySelector<HTMLButtonElement>('[data-test="order-pick"]')!;
+    quick("A").click();
+    await flush();
+    expect(row("A").querySelector('[data-test="pick-result-unconfirmed"]')).not.toBeNull();
+    expect(quick("A").disabled).toBe(true);
+    expect(quick("B").disabled).toBe(false);
+    quick("A").click();
+    await flush();
+    expect(read.mock.calls).toEqual([["fixture-company", "A"]]);
+    expect(post).toHaveBeenCalledOnce();
+  });
+
   it("keeps separate quantities when the same SKU is reserved twice on the same shelf", async () => {
     const line = pick("A").lines[0];
     vi.spyOn(api, "pickList").mockResolvedValue({ lines: [
@@ -398,6 +729,27 @@ describe("order pick list selection", () => {
       { reservation_id: "first-reservation", location_id: line.location_id, sku: line.sku, quantity: 1 },
       { reservation_id: "second-reservation", location_id: line.location_id, sku: line.sku, quantity: 3 },
     ] });
+  });
+
+  it("reviews the remaining staged shipment before asking for physical handoff", async () => {
+    vi.mocked(api.orders).mockResolvedValue({ orders: [{ ...order("A"), status: "partially_dispatched" }], total: 1 });
+    const read = vi.spyOn(api, "shipmentOptions")
+      .mockResolvedValue({ lines: [{ item_code: "RAM-001", sku: "RAM-001", quantity: 2 }] });
+    const send = vi.spyOn(api, "dispatchOrder").mockResolvedValue({ status: "dispatched", delivery_note: "DN-A" });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="shipment-dispatch-remaining"]')!.click();
+    await flush();
+
+    expect(read.mock.calls).toEqual([["fixture-company", "A"]]);
+    expect(send).not.toHaveBeenCalled();
+    expect(Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-shipment:"))).toBe(false);
+    const form = row("A").querySelector<HTMLFormElement>('[data-test="shipment-quantities"]')!;
+    expect(form.querySelector<HTMLInputElement>("input")?.value).toBe("2");
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      order_id: "A", lines: [{ item_code: "RAM-001", quantity: 2 }],
+    }));
   });
 
   it("retries an unconfirmed split shipment with the same reference and quantities after reload", async () => {

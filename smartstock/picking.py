@@ -1,5 +1,6 @@
 """Picking: the internal pick list and the move of reserved stock from shelves to staging."""
 
+import re
 from typing import Any
 
 import frappe
@@ -26,6 +27,7 @@ from smartstock.receipt_rules import serial_numbers
 
 STAGING_NAME = "SmartStock Staging"
 PICK_GUARD_PROFILE = "smartstock_blind_count_pick_guard"
+FULFILLMENT_REHEARSAL_PROFILE = "smartstock_order_fulfillment_rehearsal"
 
 
 def _reservations(sales_order: str) -> list:
@@ -141,10 +143,12 @@ def _pick_list(access, order_id):
     if status not in ("confirmed", "picking", "picked", "return_pending", "partially_dispatched", "dispatched"):
         raise AccessError("order_state", 409, "Only an order with reserved stock has a pick list.")
     if status in ("picked", "return_pending", "partially_dispatched", "dispatched"):
-        return _view(order, status, _record(order))
-    shelf_of = _shelves(access.company_id)
-    shelf_rows = [_line(access, shelf_of, e) for e in entries if e.warehouse in shelf_of]
-    return _view(order, status, shelf_rows, _record(order) if status == "picking" else None)
+        data = _view(order, status, _record(order))
+    else:
+        shelf_of = _shelves(access.company_id)
+        shelf_rows = [_line(access, shelf_of, e) for e in entries if e.warehouse in shelf_of]
+        data = _view(order, status, shelf_rows, _record(order) if status == "picking" else None)
+    return {**data, "company_id": access.company_id}
 
 
 def _reserve(access, so_name: str, item_code: str, warehouse: str, detail_no: str, quantity: int, units=()) -> None:
@@ -189,6 +193,8 @@ def _chosen(payload: dict[str, Any], lines: list[dict]):
             raise _invalid("picked", "Choose an open reservation from this pick list.")
         matches = [i for i, line in enumerate(lines) if (line["location_id"], line["sku"]) == key
                    and ("reservation_id" not in item or line.get("reservation_id") == item["reservation_id"])]
+        if not matches and "reservation_id" in item:
+            raise AccessError("pick_reservation_changed", 409, "The pick reservation changed. Reopen the pick list and review the remaining quantities.")
         if len(matches) != 1:
             raise _invalid("picked", "Refresh the pick list and choose a distinct open reservation for each picked line.")
         index = matches[0]
@@ -284,6 +290,115 @@ def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
     return _view(order, new_status, remaining, record)
 
 
+def _order_line_quantity_evidence(company_id: str, order_id: str) -> dict[str, Any]:
+    """Internal read of recorded fulfillment for one ordinary stocked order."""
+    access = _manager(public_uuid(company_id, "company_id"))
+    # Take locks in the same order as the shipment writers. This read does
+    # not create staging, post a voucher, or change any fulfillment state.
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    order, status = _locked_order(access, order_id)
+
+    def unverified():
+        return AccessError("order_state", 409, "The recorded order quantities need review.")
+
+    if (status not in ("confirmed", "picking", "picked", "partially_dispatched", "dispatched")
+            or not order.sales_order or order.get("work_order") or order.get("delivery_return")):
+        raise unverified()
+    native_company = access.erpnext_company
+    sales = frappe.get_doc("Sales Order", order.sales_order)
+    if sales.company != native_company or sales.docstatus != 1 or sales.packed_items or not 1 <= len(sales.items) <= 100:
+        raise unverified()
+    items = {row.item_code for row in sales.items}
+    if not all(isinstance(item, str) and item for item in items):
+        raise unverified()
+    plain_stock = set(frappe.get_all("Item", {"name": ["in", sorted(items)], "is_stock_item": 1,
+                                             "has_serial_no": 0, "has_batch_no": 0}, pluck="name"))
+    if items != plain_stock:
+        raise unverified()
+
+    suffix = frappe.db.get_value("Company", native_company, "abbr")
+    stage = frappe.db.get_value("Warehouse", {"name": f"{STAGING_NAME} - {suffix}", "company": native_company,
+                                               "is_group": 0, "disabled": 0}, "name")
+    shelves = _shelves(access.company_id)
+    if stage in shelves:
+        raise unverified()
+    reservations = frappe.get_all("Stock Reservation Entry", {
+        "voucher_type": "Sales Order", "voucher_no": sales.name, "docstatus": 1,
+    }, ["name", "company", "warehouse", "item_code", "voucher_detail_no", "reserved_qty", "delivered_qty"],
+        limit_page_length=501)
+    if len(reservations) > 500:
+        raise unverified()
+    locations = {row.warehouse for row in reservations}
+    if not all(isinstance(location, str) and location for location in locations):
+        raise unverified()
+    native_locations = set(frappe.get_all("Warehouse", {"name": ["in", sorted(locations)], "company": native_company,
+                                                         "is_group": 0, "disabled": 0}, pluck="name")) if locations else set()
+    if (locations != native_locations or any(row.company != native_company or
+            (row.warehouse != stage and row.warehouse not in shelves) for row in reservations)):
+        raise unverified()
+
+    registered = frappe.get_all(shipments.SHIPMENT, {"company": access.company_id, "order": order.name},
+        ["delivery_note", "status", "delivery_return", "partial_return_id"], limit_page_length=51)
+    if (len(registered) > 50 or (order.delivery_note and registered) or
+            any(row.status != "dispatched" or row.delivery_return or row.partial_return_id for row in registered)):
+        raise unverified()
+    notes = [row.delivery_note for row in registered] if registered else ([order.delivery_note] if order.delivery_note else [])
+    details = []
+    if notes:
+        if not all(notes) or len(set(notes)) != len(notes):
+            raise unverified()
+        posted = set(frappe.get_all("Delivery Note", {"name": ["in", notes], "company": native_company,
+            "customer": sales.customer, "docstatus": 1, "is_return": 0, "is_internal_customer": 0}, pluck="name"))
+        if (posted != set(notes)
+                or frappe.db.exists("Delivery Note", {"docstatus": 1, "is_return": 1, "return_against": ["in", notes]})
+                or frappe.db.exists("Packed Item", {"parenttype": "Delivery Note", "parent": ["in", notes]})):
+            raise unverified()
+        details = frappe.get_all("Delivery Note Item", {"parenttype": "Delivery Note", "parent": ["in", notes]},
+            ["name", "parent", "item_code", "stock_qty", "conversion_factor", "so_detail", "against_sales_order"],
+            limit_page_length=501)
+        if len(details) > 500 or any(row.against_sales_order != sales.name for row in details):
+            raise unverified()
+    other = {"parenttype": "Delivery Note", "docstatus": 1, "against_sales_order": sales.name}
+    if notes:
+        other["parent"] = ["not in", notes]
+    if frappe.db.exists("Delivery Note Item", other):
+        raise unverified()
+    evidence = shipments.line_quantity_evidence(
+        sales.items, [row for row in reservations if row.warehouse != stage],
+        [row for row in reservations if row.warehouse == stage], details, notes,
+    )
+    return {"company_id": access.company_id, "order_id": order.name, "lines": evidence}
+
+
+def _fulfillment_rehearsal_enabled(company_id: str, site: str | None) -> bool:
+    profile = frappe.conf.get(FULFILLMENT_REHEARSAL_PROFILE)
+    return (isinstance(site, str)
+            and re.fullmatch(r"fixture-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-a\.smartstock\.localhost", site) is not None
+            and isinstance(profile, dict) and profile.get(company_id) is True)
+
+
+def order_fulfillment_rehearsal(company_id: str, order_id: str) -> dict[str, Any]:
+    """Read the fixture projection without returning native row or voucher identifiers."""
+    access = _manager(public_uuid(company_id, "company_id"))
+    order_id = public_uuid(order_id, "order_id")
+    if not _fulfillment_rehearsal_enabled(access.company_id, getattr(frappe.local, "site", None)):
+        raise AccessError("order_state", 404, "The order fulfillment rehearsal is unavailable.")
+    source = _order_line_quantity_evidence(access.company_id, order_id)
+    ordered = source["lines"]
+    items = {line["item_code"] for line in ordered.values()}
+    products = frappe.get_all("SmartStock Company Product",
+        {"company": access.company_id, "item": ["in", sorted(items)]},
+        ["item", "sku"], limit_page_length=101)
+    skus = {product.item: product.sku for product in products}
+    if set(skus) != items or len(skus) != len(products) or not all(skus.values()):
+        raise AccessError("order_state", 409, "The order's product mapping needs review.")
+    fields = ("ordered", "shelf_reserved", "staged", "shipped", "unclassified")
+    return {"company_id": access.company_id, "order_id": order_id, "lines": [
+        {"line_number": index, "sku": skus[line["item_code"]], **{key: line[key] for key in fields}}
+        for index, line in enumerate(ordered.values(), 1)
+    ]}
+
+
 def shipment_options(company_id, order_id):
     access = _manager(public_uuid(company_id, "company_id"))
     order, status = _locked_order(access, order_id)
@@ -292,7 +407,30 @@ def shipment_options(company_id, order_id):
         raise AccessError("order_state", 409, "Pick the order before shipping it.")
     warehouse = _staging(access.erpnext_company)
     reservations = shipments.open_reservations(order, warehouse)
-    return {"lines": shipments.lines(access.company_id, shipments.pending(reservations, "item_code"))}
+    return {"company_id": access.company_id, "order_id": order.name,
+            "lines": shipments.lines(access.company_id, shipments.pending(reservations, "item_code"))}
+
+
+def dispatch_result(company_id: str, order_id: str, operation_reference: str) -> dict[str, Any]:
+    """Read back the exact historical shipment; an absent row is not a definitive refusal."""
+    access = _manager(public_uuid(company_id, "company_id"))
+    order_id = public_uuid(order_id, "order_id")
+    reference = public_uuid(operation_reference, "operation_reference")
+    if not frappe.db.exists(ORDER, {"name": order_id, "company": access.company_id}):
+        raise AccessError("order_not_found", 404, "The order was not found in this company.")
+    result = {"company_id": access.company_id, "order_id": order_id, "operation_reference": reference}
+    row = frappe.db.get_value(
+        shipments.SHIPMENT, {"company": access.company_id, "order": order_id, "reference": reference},
+        ["name", "delivery_note"], as_dict=True,
+    )
+    if not row or not row.delivery_note:
+        return {**result, "status": "unconfirmed"}
+    return {**result, "status": "recorded", "shipment_id": row.name, "delivery_note": row.delivery_note}
+
+
+def _shipment_dispatch_result(shipment, order_status):
+    return {**shipments.public(shipment), "company_id": shipment.company, "order_id": shipment.order,
+            "operation_reference": shipment.reference, "status": order_status}
 
 
 def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
@@ -313,7 +451,7 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
             shipment = frappe.get_doc(shipments.SHIPMENT, prior)
             if frappe.parse_json(shipment.request_json)["requested"] != selected:
                 raise AccessError("idempotency_conflict", 409, "A different shipment already uses this reference.")
-            return {**shipments.public(shipment), "order_id": order.name, "status": status}
+            return _shipment_dispatch_result(shipment, status)
     if status == "dispatched":
         if not split and order.delivery_note:
             return {"order_id": order.name, "status": status, "delivery_note": order.delivery_note}
@@ -378,7 +516,7 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
             notifications.queue_dispatched(access.company_id, order)
         _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched",
                       {"status": status}, {"status": completed, "delivery_note": note.name, "shipment_id": shipment.name, "reference": ref, **evidence})
-        return {**shipments.public(shipment), "order_id": order.name, "status": completed}
+        return _shipment_dispatch_result(shipment, completed)
     frappe.db.set_value(ORDER, order.name, {"status": "dispatched", "delivery_note": note.name})
     notifications.queue_dispatched(access.company_id, order)
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched", {"status": status}, {"status": "dispatched", "delivery_note": note.name, **evidence})
@@ -464,7 +602,9 @@ def print_pick_list(company_id: str, order_id: str, format: str = "html", locale
     ]
     html = page(t["pick"], f"{t['order']} {identifier(data['display_code'], locale)}",
                 [t["location"], t["sku"], t["description"], t["quantity"]], rows, locale=locale)
-    return _document(data["order_id"], "pick_list", html, format)
+    return {**_document(data["order_id"], "pick_list", html, format), "scope": {
+        "company_id": company_id, "order_id": data["order_id"], "locale": locale,
+    }}
 
 
 def print_delivery_note(company_id: str, order_id: str, format: str = "html", shipment_id=None, locale: str = "de") -> dict[str, Any]:
@@ -473,7 +613,12 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html", sh
     order, _status = _locked_order(access, order_id)
     shipment = shipments.locate(order, shipment_id)
     from smartstock.receivables import balance
-    return render_delivery_note(order, shipment, format, locale, balance(access.erpnext_company, order))
+    printed = render_delivery_note(order, shipment, format, locale, balance(access.erpnext_company, order))
+    return {**printed, "scope": {
+        "company_id": access.company_id, "order_id": order.name,
+        "shipment_id": shipment.name if shipment else None,
+        "delivery_note": (shipment or order).delivery_note, "locale": locale,
+    }}
 
 
 def render_delivery_note(order, shipment, format, locale="de", payment=None):

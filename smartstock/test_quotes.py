@@ -1,6 +1,10 @@
 """Quote pricing, fulfillment, and authorization on the fixture ERPNext site."""
 
+from base64 import b64decode
 from datetime import timedelta
+import json
+import os
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -39,13 +43,30 @@ class TestQuotes(IntegrationTestCase):
             self.assertEqual(next(c["phone"] for c in sales["customers"] if c["customer_id"] == customer["customer_id"]), "00972501234567")
             self.assertIn("31.00", print_quote(COMPANY_A, quote["quote_id"])["html"])
             self.assertTrue(print_quote(COMPANY_A, quote["quote_id"], "pdf")["pdf_base64"].startswith("JVBER"))
+            evidence = None
+            if os.environ.get("SMARTSTOCK_PILOT_PDF_EVIDENCE") == "1":
+                from smartstock.fixtures import _require_browser_fixture
+
+                _require_browser_fixture()
+                evidence = Path("/tmp/smartstock-synthetic-pilot-pdfs")
+                evidence.mkdir(mode=0o700, exist_ok=True)
             for language, direction, label in (("ar", "rtl", "عرض سعر"), ("en", "ltr", "Quote"), ("de", "ltr", "Angebot")):
                 rendered = print_quote(COMPANY_A, quote["quote_id"], locale=language)["html"]
                 self.assertIn(f'lang="{language}" dir="{direction}"', rendered)
                 self.assertIn(f"<h1>{label}</h1>", rendered)
                 for value in (quote["quote_id"], quote["valid_until"], "RAM-001", "15.50", "31.00"):
                     self.assertIn(value, rendered)
-                self.assertTrue(print_quote(COMPANY_A, quote["quote_id"], "pdf", locale=language)["pdf_base64"].startswith("JVBER"))
+                document = print_quote(COMPANY_A, quote["quote_id"], "pdf", locale=language)
+                self.assertEqual((document["company_id"], document["quote_id"], document["locale"]),
+                                 (COMPANY_A, quote["quote_id"], language))
+                self.assertTrue(document["pdf_base64"].startswith("JVBER"))
+                if evidence is not None and language in ("ar", "en"):
+                    (evidence / f"offer-{language}-quote.pdf").write_bytes(b64decode(document["pdf_base64"], validate=True))
+            if evidence is not None:
+                # Read back only synthetic quote identity and date; the verifier
+                # derives the expected SKU and amounts independently.
+                (evidence / "quote-expected.json").write_text(
+                    json.dumps({"reference": quote["quote_id"], "expiry": quote["valid_until"]}), encoding="utf-8")
             save_price_list({"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": "Spring", "expected_revision": price_list["revision"], "prices": {PRODUCT_A: "28"}})
             update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32"})
             request = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}
@@ -57,6 +78,7 @@ class TestQuotes(IntegrationTestCase):
             self.assertEqual(len(recent), 100)
             self.assertNotIn(original.name, [row["quote_id"] for row in recent])
             self.assertEqual(get_quote(COMPANY_A, original.name), quote)
+            self.assertEqual(get_quote(COMPANY_A, original.name, include_company=True), {**quote, "company_id": COMPANY_A})
             self.assertIn(original.name, print_quote(COMPANY_A, original.name)["html"])
             order = convert_quote(request)
             self.assertEqual(convert_quote(request), order)
@@ -141,6 +163,7 @@ class TestQuotes(IntegrationTestCase):
                 "operation_ref": ref, "currency": currency_info(COMPANY_A)["base_currency"], "lines": [{"product_id": PRODUCT_A, "quantity": 2}],
             }
             original = create_quote(request)
+            self.assertEqual((original["company_id"], original["operation_ref"]), (COMPANY_A, ref))
             self.assertEqual(original["total"], "31.00")
             update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32.00"})
             self.assertEqual(code(self, lambda: create_quote({

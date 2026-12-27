@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LocalDate from "./LocalDate.vue";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ApiErrorCode, type OperationsSummary } from "./api";
 import { dateFormat, displayDate, displaySiteTime, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
@@ -19,6 +19,13 @@ const error = ref<ApiErrorCode | "loadFailed">();
 const summaryAccessError = ref<ApiErrorCode>();
 const busy = ref(false);
 let active = true;
+let ageingRevision = 0;
+const ageingPending = ref(false);
+const ageingCutoffChanged = ref(false);
+watch(end, () => {
+  ageingRevision++;
+  if (ageingPending.value) ageingCutoffChanged.value = true;
+}, { flush: "sync" });
 onBeforeUnmount(() => { active = false; });
 const card = "panel";
 const button = "action";
@@ -56,15 +63,22 @@ async function run(action: () => Promise<void>) {
 }
 const history = ref<Awaited<ReturnType<typeof api.backlog>>>();
 const historyError = ref(false);
+const historyAccessError = ref<ApiErrorCode>();
 const historyBusy = ref(false);
 async function loadHistory() {
-  if (historyBusy.value) return;
+  if (historyBusy.value || historyAccessError.value) return;
   historyBusy.value = true;
   historyError.value = false;
   try {
     history.value = await api.backlog(props.companyId);
-  } catch {
-    historyError.value = true;
+  } catch (failure) {
+    const denied = deniedReport(failure);
+    if (denied) {
+      history.value = undefined;
+      historyAccessError.value = denied;
+    } else {
+      historyError.value = true;
+    }
   } finally {
     historyBusy.value = false;
   }
@@ -119,8 +133,24 @@ const downloadAgeing = () => run(async () => {
   const company = props.companyId;
   const cutoff = end.value;
   if (!cutoff || !summary.value || cutoff > summary.value.business_date) return;
-  const report = await api.stockAgeing(company, cutoff);
-  if (!active || props.companyId !== company) return;
+  const revision = ageingRevision;
+  ageingCutoffChanged.value = false;
+  ageingPending.value = true;
+  const current = () => active && props.companyId === company && ageingRevision === revision;
+  let report: Awaited<ReturnType<typeof api.stockAgeing>>;
+  try {
+    report = await api.stockAgeing(company, cutoff);
+  } catch (failure) {
+    if (current() || (active && props.companyId === company && deniedReport(failure))) throw failure;
+    return;
+  } finally {
+    ageingPending.value = false;
+  }
+  if (!current()) return;
+  if (report?.company_id !== company || report.as_of !== cutoff
+      || report.filename !== `stock-ageing-${cutoff}.csv` || typeof report.csv !== "string") {
+    throw new ApiError("server", 502, "The export did not match the requested company or cutoff.");
+  }
   const url = URL.createObjectURL(new Blob(["\ufeff" + report.csv], { type: "text/csv" }));
   const link = document.createElement("a");
   link.href = url;
@@ -154,7 +184,8 @@ onMounted(() => {
     </div>
     <details class="panel" data-test="reports-backlog-history" :aria-busy="historyBusy">
       <summary class="cursor-pointer">{{ t("backlog") }}</summary>
-      <div v-if="historyError" class="space-y-2">
+      <p v-if="historyAccessError" role="alert" data-test="reports-backlog-access-error">{{ t("errors." + historyAccessError) }}</p>
+      <div v-else-if="historyError" class="space-y-2">
         <p role="alert">{{ t("loadFailed") }}</p>
         <button type="button" :class="button" :disabled="historyBusy" data-test="reports-backlog-retry"
           @click="loadHistory">{{ t("reportRetryBacklog") }}</button>
@@ -187,6 +218,9 @@ onMounted(() => {
           <button data-test="report-apply" :class="button" :disabled="busy">{{ t("reportApplyPeriod") }}</button>
           <button type="button" :class="button" :disabled="busy || !end || end > summary.business_date" @click="downloadAgeing">{{ t("reportDownloadAgeing") }}</button>
         </form>
+        <p v-if="ageingCutoffChanged" class="subtle mt-2" role="status" data-test="reports-ageing-date-changed">
+          {{ t("reportAgeingDateChanged") }}
+        </p>
         <button class="action mt-3" :disabled="busy" @click="compare">{{ t("compare") }} · {{ t("priorPeriod") }}</button>
         <div v-if="previous" class="comparison mt-3">
           <p dir="ltr">{{ previousRange.map(displayDate).join(" – ") }}</p>

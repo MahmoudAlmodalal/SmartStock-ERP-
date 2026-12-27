@@ -27,7 +27,12 @@ def list_boms(company_id, search=None):
     if search:
         if not isinstance(search, str) or len(search) > 100:
             raise _invalid("search", "Use up to 100 characters.")
-        filters["item_name"] = ["like", f"%{search.strip()}%"]
+        search = search.strip()
+        if search:
+            exact = frappe.get_all("BOM", {**filters, "name": search}, ["name", "item_name"], limit=1)
+            if exact:
+                return {"boms": exact}
+            filters["item_name"] = ["like", f"%{search}%"]
     return {"boms": frappe.get_all("BOM", filters, ["name", "item_name"], order_by="item_name asc, name asc", limit=50)}
 
 
@@ -48,16 +53,17 @@ def schedule_build(payload):
     snapshot = {"bom": bom, "quantity": quantity, "planned_start": planned.isoformat(timespec="minutes")}
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     scope = {"company": access.company_id, "operation_reference": reference}
+    acknowledgement = {"company_id": access.company_id, "operation_reference": reference, **snapshot}
     saved = frappe.db.get_value(SCHEDULE, scope, ["work_order", "request_snapshot"], as_dict=True, for_update=True)
     if saved:
         if frappe.parse_json(saved.request_snapshot) != snapshot:
             raise AccessError("idempotency_conflict", 409, "Another scheduled build uses this reference.")
-        return {"work_order": saved.work_order, "status": "released", "shortages": []}
+        return {**acknowledgement, "work_order": saved.work_order, "status": "released", "shortages": []}
     result = _release(access, bom, quantity, planned_start=planned)
     if result["work_order"]:
         frappe.get_doc({"doctype": SCHEDULE, **scope, "work_order": result["work_order"],
                         "request_snapshot": frappe.as_json(snapshot)}).insert(ignore_permissions=True)
-    return {key: result[key] for key in ("work_order", "status", "shortages")}
+    return {**acknowledgement, **{key: result[key] for key in ("work_order", "status", "shortages")}}
 
 
 def _number(value):
@@ -77,8 +83,9 @@ def overview(company_id, period_start, period_end):
     upper = datetime.combine(end + timedelta(days=1), time.min)
     orders = _orders(access.erpnext_company, lower, upper)
     currency = frappe.get_cached_value("Company", access.erpnext_company, "default_currency")
+    scope = {"company_id": access.company_id, "period_start": str(start), "period_end": str(end), "currency": currency}
     if not orders:
-        return {"currency": currency, "work_orders": [], "capacity": []}
+        return {**scope, "work_orders": [], "capacity": []}
     order_ids = [row.name for row in orders]
     boms = {row.name: row for row in frappe.get_all("BOM", {"name": ["in", list({row.bom_no for row in orders})], "company": access.erpnext_company},
                                                     ["name", "quantity", "base_raw_material_cost"])}
@@ -110,7 +117,7 @@ def overview(company_id, period_start, period_end):
             "planned_labor": _amount(planned_labor), "actual_labor": _amount(actual_labor),
             "additional_cost": _amount(_number(row.additional_operating_cost)), "operations": operations[row.name],
         })
-    return {"currency": currency, "work_orders": result, "capacity": _capacity(slots, start, end)}
+    return {**scope, "work_orders": result, "capacity": _capacity(slots, start, end)}
 
 
 def _orders(company, lower, upper):

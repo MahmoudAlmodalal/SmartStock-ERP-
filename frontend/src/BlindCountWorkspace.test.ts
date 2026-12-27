@@ -1,11 +1,12 @@
 import { createApp, nextTick, type App as VueApp } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type BlindCountScope } from "./api";
+import App from "./App.vue";
 import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 
 const company = "a0000000-0000-4000-8000-000000000001";
 let root: HTMLDivElement;
-let app: VueApp;
+let app: VueApp | undefined;
 async function settle() {
   for (let i = 0; i < 5; ++i) await nextTick();
 }
@@ -15,7 +16,6 @@ async function mount() {
   history.replaceState(null, "", "#/" + company + "/blindCount");
   root = document.createElement("div");
   document.body.append(root);
-  const { default: App } = await import("./App.vue");
   app = createApp(App);
   app.mount(root);
 }
@@ -45,6 +45,7 @@ function choose(test: string, value: string) {
 
 afterEach(() => {
   app?.unmount();
+  app = undefined;
   root?.remove();
   history.replaceState(null, "", "/");
   vi.restoreAllMocks();

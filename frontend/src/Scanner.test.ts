@@ -12,6 +12,14 @@ function camera(getUserMedia: MediaDevices["getUserMedia"], detect = vi.fn().moc
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
 }
 
+function cameraTrack(readyState: MediaStreamTrackState = "live") {
+  return Object.assign(new EventTarget(), { readyState, stop: vi.fn() });
+}
+
+function cameraStream(track: ReturnType<typeof cameraTrack>) {
+  return { getTracks: () => [track] } as unknown as MediaStream;
+}
+
 function mount() {
   const scan = vi.fn();
   host = document.createElement("div");
@@ -44,8 +52,8 @@ afterEach(() => {
 it("releases the camera in the background and ignores a scan that arrives after suspension", async () => {
   let done!: (hits: { rawValue: string }[]) => void;
   const detect = vi.fn().mockReturnValue(new Promise(resolve => { done = resolve; }));
-  const stop = vi.fn();
-  const start = vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] });
+  const track = cameraTrack();
+  const start = vi.fn().mockResolvedValue(cameraStream(track));
   camera(start, detect);
   let hidden = false;
   vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
@@ -56,7 +64,7 @@ it("releases the camera in the background and ignores a scan that arrives after 
   hidden = true;
   document.dispatchEvent(new Event("visibilitychange"));
   await settle();
-  expect(stop).toHaveBeenCalledOnce();
+  expect(track.stop).toHaveBeenCalledOnce();
   expect(host.querySelector("video")?.srcObject).toBeNull();
   done([{ rawValue: "STALE-SCAN" }]);
   hidden = false;
@@ -70,17 +78,68 @@ it("releases the camera in the background and ignores a scan that arrives after 
 
 it("stops a late camera-permission grant after leaving the page", async () => {
   let grant!: (stream: MediaStream) => void;
-  const stop = vi.fn();
+  const track = cameraTrack();
   const detect = vi.fn();
   camera(vi.fn().mockReturnValue(new Promise(resolve => { grant = resolve; })), detect);
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   mount();
   button()!.click();
   window.dispatchEvent(new Event("pagehide"));
-  grant({ getTracks: () => [{ stop }] } as unknown as MediaStream);
+  grant(cameraStream(track));
   await settle();
-  expect(stop).toHaveBeenCalledOnce();
+  expect(track.stop).toHaveBeenCalledOnce();
   expect(detect).not.toHaveBeenCalled();
+  expect(host.querySelector("video")?.srcObject).toBeNull();
+});
+
+it("ignores a pending barcode after the camera ends and lets the operator restart or type", async () => {
+  let result!: (hits: { rawValue: string }[]) => void;
+  const detect = vi.fn()
+    .mockReturnValueOnce(new Promise(resolve => { result = resolve; }))
+    .mockReturnValue(new Promise(() => {}));
+  const first = cameraTrack();
+  const second = cameraTrack();
+  const start = vi.fn()
+    .mockResolvedValueOnce(cameraStream(first))
+    .mockResolvedValueOnce(cameraStream(second));
+  camera(start, detect);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const scan = mount();
+  button()!.click();
+  await settle();
+  expect(detect).toHaveBeenCalledOnce();
+  first.readyState = "ended";
+  first.dispatchEvent(new Event("ended"));
+  await settle();
+  expect(first.stop).toHaveBeenCalledOnce();
+  expect(host.querySelector("video")?.srcObject).toBeNull();
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  result([{ rawValue: "STALE-STOCK" }]);
+  await settle();
+  expect(scan).not.toHaveBeenCalled();
+
+  typeAndSubmit("FIXTURE-TYPED");
+  expect(scan).toHaveBeenCalledExactlyOnceWith("FIXTURE-TYPED");
+  button()!.click();
+  await settle();
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(detect).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  first.dispatchEvent(new Event("ended"));
+  expect(second.stop).not.toHaveBeenCalled();
+});
+
+it("does not scan a camera stream that has already ended before setup", async () => {
+  const track = cameraTrack("ended");
+  const detect = vi.fn();
+  camera(vi.fn().mockResolvedValue(cameraStream(track)), detect);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  mount();
+  button()!.click();
+  await settle();
+  expect(detect).not.toHaveBeenCalled();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
   expect(host.querySelector("video")?.srcObject).toBeNull();
 });
 

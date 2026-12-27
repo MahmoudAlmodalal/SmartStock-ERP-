@@ -6,10 +6,22 @@ if [[ $# != 1 || ! $1 =~ ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ ]]; then
     echo 'Usage: runtime/verify-restore <fixture-run>' >&2
     exit 2
 fi
+require_receivables=${SMARTSTOCK_REQUIRE_RECEIVABLES:-0}
+if [[ $require_receivables != 0 && $require_receivables != 1 ]]; then
+    echo 'SMARTSTOCK_REQUIRE_RECEIVABLES must be 0 or 1' >&2
+    exit 2
+fi
+require_supplier_credit=${SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT:-0}
+if [[ $require_supplier_credit != 0 && $require_supplier_credit != 1 ]]; then
+    echo 'SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT must be 0 or 1' >&2
+    exit 2
+fi
 cd -- "$(dirname -- "$0")"
-exec ./compose run --rm -T bench bash -se -- "$1" <<'BENCH'
+exec ./compose run --rm -T bench bash -se -- "$1" "$require_receivables" "$require_supplier_credit" <<'BENCH'
 set -euo pipefail
 run=$1
+require_receivables=$2
+require_supplier_credit=$3
 src="fixture-$run-a.smartstock.localhost"
 scratch=$(mktemp -d)
 dst="restore-$run-${scratch##*.}.smartstock.localhost"
@@ -23,7 +35,11 @@ cleanup() {
 }
 trap cleanup EXIT
 snapshot() {
-    bench --site "$1" execute smartstock.restore_fixture.snapshot > "$2" || {
+    # bench execute reads --kwargs as a Python literal, not JSON.
+    local include_receivables=False include_supplier_credit=False
+    if [[ $require_receivables == 1 ]]; then include_receivables=True; fi
+    if [[ $require_supplier_credit == 1 ]]; then include_supplier_credit=True; fi
+    bench --site "$1" execute smartstock.restore_fixture.snapshot --kwargs "{\"include_receivables\": $include_receivables, \"include_supplier_credit\": $include_supplier_credit}" > "$2" || {
         cat "$2" >&2
         return 1
     }
@@ -32,9 +48,11 @@ snapshot() {
 bench --site "$src" execute smartstock.restore_fixture.seed
 bench --site "$src" execute smartstock.restore_putaway_fixture.seed_putaway
 bench --site "$src" execute smartstock.restore_tracked_fixture.seed_tracked
+bench --site "$src" execute smartstock.restore_tracked_fixture.seed_tracked_purchase_orders
 db="$scratch/database.sql.gz"
 pub="$scratch/public.tar"
 priv="$scratch/private.tar"
+bench --site "$src" execute smartstock.restore_fixture.verify_profitability_preview_disabled
 bench --site "$src" backup --with-files --backup-path-conf "$scratch/site-config.json" \
     --backup-path-db "$db" --backup-path-files "$pub" --backup-path-private-files "$priv"
 snapshot "$src" "$scratch/source.json"
@@ -50,10 +68,11 @@ if [[ -n $key ]]; then
 fi
 bench --site "$dst" restore "$db" --with-public-files "$pub" --with-private-files "$priv" --db-root-password "${DB_ROOT_PASSWORD:?}" --force
 bench --site "$dst" migrate --skip-search-index
+bench --site "$dst" execute smartstock.restore_fixture.verify_profitability_preview_disabled
 snapshot "$dst" "$scratch/restored.json"
 diff -u "$scratch/source.json" "$scratch/restored.json"
 echo "PASS memberships, companies, stock ledger, audit, public and private attachments, and pending work match"
-python3 - "$scratch/restored.json" <<'PROCUREMENT'
+python3 - "$scratch/restored.json" "$require_receivables" "$require_supplier_credit" <<'PROCUREMENT'
 import json
 import sys
 
@@ -68,8 +87,27 @@ assert putaway["count"] == 1, "Missing populated put-away evidence"
 print("PASS put-away evidence snapshot: 1 register record and original transfer verified")
 tracked = restored["tracked_evidence"]
 assert tracked["count"] == 2, "Missing restored native serial–lot links"
+assert restored["tracked_purchase_order_evidence"]["count"] == 2, "Missing restored tracked purchase orders"
 print("PASS tracked evidence snapshot: 2 native serial–lot links verified")
+print("PASS tracked purchase order restore: two exact receipt lines and separate order scopes verified")
+receivables = restored.get("receivable_evidence")
+if sys.argv[2] == "1":
+    assert receivables is not None, "Missing required native receivables restore evidence"
+if receivables is not None:
+    assert receivables["invoice"]["count"] == 1, "Missing exact restored receivables invoice"
+    assert receivables["ledger"]["count"] in (4, 5), "Missing restored receivables ledger rows"
+    assert receivables["preview_disabled"] is True, "Receivables preview was enabled during restore verification"
+    print("PASS receivables restore preserves invoice and exact dated allocations while preview stays disabled")
+supplier_credit = restored.get("supplier_credit_evidence")
+if sys.argv[3] == "1":
+    assert supplier_credit is not None, "Missing required native supplier credit restore evidence"
+if supplier_credit is not None:
+    assert supplier_credit["invoices"]["count"] == 2, "Missing original supplier bill or independent credit"
+    assert supplier_credit["ledger"]["count"] >= 2, "Missing exact supplier credit ledger links"
+    assert supplier_credit["preview_disabled"] is True, "Supplier preview was enabled during restore verification"
+    print("PASS supplier credit restore preserves the original bill and independent ledger while preview stays disabled")
 PROCUREMENT
+echo "PASS profitability rehearsal settings are absent before backup and after restore"
 echo "PASS restored site has an empty background queue"
 echo "Restore and verification took $((SECONDS - seconds_before)) seconds"
 BENCH

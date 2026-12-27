@@ -268,6 +268,142 @@ describe("catalog product editor", () => {
     expect(createOrder).toHaveBeenCalledTimes(1);
   });
 
+  it("shows verified partial invoice balances only for an enabled order and only on a read", async () => {
+    const order: SupplierOrder = {
+      order_id: "partial-order", supplier_id: "synthetic-supplier", supplier: "Synthetic supplier", product_id: "A",
+      quantity: 10, status: "partial", lines: [{ product_id: "A", quantity: 10, received_quantity: 6, sku: "SKU-A" }],
+      location_id: null, stock_entry: "RECEIPT-1", invoice_amount: null, invoice_reference: null,
+      partial_bill_review_available: true,
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order, { ...order, order_id: "disabled-order",
+      partial_bill_review_available: false }] });
+    const read = vi.spyOn(api, "reviewPartialSupplierBills").mockResolvedValue({
+      order_id: order.order_id, currency: "EUR",
+      invoices: [{ purchase_invoice: "PINV-A", reference: "A", amount: "600.00", outstanding_amount: "400.00" },
+        { purchase_invoice: "PINV-B", reference: "B", amount: "440.00", outstanding_amount: "440.00" }],
+      receipt_lines: [{ receipt_line_id: "LINE-1", stock_entry: "RECEIPT-1", product_id: "A", received_quantity: 6,
+        billed_quantity: 6, unbilled_quantity: 0, unit_rate: "100" }],
+    });
+    const pay = vi.spyOn(api, "recordSupplierPayment");
+    const bill = vi.spyOn(api, "recordSupplierInvoice");
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await tab("orders");
+    expect(read).not.toHaveBeenCalled();
+    const buttons = root.querySelectorAll<HTMLButtonElement>('[data-test="partial-bill-review-open"]');
+    expect(buttons).toHaveLength(1);
+    buttons[0].click();
+    await flush();
+    expect(read).toHaveBeenCalledExactlyOnceWith("company", "partial-order");
+    const panel = root.querySelector('[data-test="partial-bill-review"]')!;
+    expect(panel.textContent).toContain("PINV-A");
+    expect(panel.textContent).toContain(translate(locale.value, "supplierPaymentOutstanding", { amount: "400.00 EUR" }));
+    expect(panel.textContent).toContain("PINV-B");
+    expect(panel.textContent).toContain(translate(locale.value, "supplierPaymentOutstanding", { amount: "440.00 EUR" }));
+    expect(panel.textContent).toContain(translate(locale.value, "partialBillFixtureLot", { received: 6, billed: 6, unbilled: 0 }));
+    expect(panel.textContent).toContain("SKU-A");
+    expect(panel.querySelector('[data-test="partial-bill-native-controls"]')).toBeNull();
+    expect(pay).not.toHaveBeenCalled();
+    expect(bill).not.toHaveBeenCalled();
+  });
+
+  it("previews only valid unbilled lots and drops a late native result after editing", async () => {
+    const order: SupplierOrder = {
+      order_id: "partial-native-order", supplier_id: "supplier", supplier: "Synthetic supplier", product_id: "A",
+      quantity: 10, status: "partial", lines: [{ product_id: "A", quantity: 10, received_quantity: 8, sku: "SKU-A" }],
+      location_id: null, stock_entry: "RECEIPT-2", invoice_amount: null, invoice_reference: null,
+      partial_bill_review_available: true,
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order] });
+    const read = vi.spyOn(api, "reviewPartialSupplierBills").mockResolvedValue({
+      order_id: order.order_id, currency: "EUR", invoices: [], native_preview_available: true,
+      receipt_lines: [
+        { receipt_line_id: "EXHAUSTED", stock_entry: "RECEIPT-1", product_id: "A", received_quantity: 6,
+          billed_quantity: 6, unbilled_quantity: 0, unit_rate: "100" },
+        { receipt_line_id: "UNBILLED", stock_entry: "RECEIPT-2", product_id: "A", received_quantity: 2,
+          billed_quantity: 0, unbilled_quantity: 2, unit_rate: "10.0000" },
+      ],
+    });
+    const data = { order_id: order.order_id, currency: "EUR", posted: false as const,
+      receipt_subtotal: "20.00", native_grand_total: "22.00",
+      lines: [{ receipt_line_id: "UNBILLED", stock_entry: "RECEIPT-2", quantity: 2, unit_rate: "10", subtotal: "20.00" }],
+    };
+    let deliver!: (value: typeof data) => void;
+    const preview = vi.spyOn(api, "previewPartialSupplierBill")
+      .mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }))
+      .mockResolvedValueOnce({ ...data, lines: [{ ...data.lines[0], stock_entry: "ANOTHER-RECEIPT" }] })
+      .mockResolvedValueOnce({ ...data, receipt_subtotal: "20.01" })
+      .mockResolvedValueOnce({ ...data, lines: [{ ...data.lines[0], subtotal: "19.99" }] })
+      .mockResolvedValueOnce(data)
+      .mockRejectedValue(new ApiError("unknown", 409, "Receive history changed"));
+    const pay = vi.spyOn(api, "recordSupplierPayment");
+    const bill = vi.spyOn(api, "recordSupplierInvoice");
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const click = (test: string) => root.querySelector<HTMLButtonElement>(`[data-test="${test}"]`)!.click();
+    const set = (test: string, value: string) => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="${test}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+    };
+    await tab("orders");
+    click("partial-bill-review-open");
+    await flush();
+    expect(root.querySelectorAll('[data-test="partial-bill-native-qty"]')).toHaveLength(1);
+    set("partial-bill-native-reference", " BILL-1 ");
+    set("partial-bill-native-qty", "3");
+    click("partial-bill-native-preview");
+    await flush();
+    expect(preview).not.toHaveBeenCalled();
+    set("partial-bill-native-qty", "٢");
+    click("partial-bill-native-preview");
+    await flush();
+    expect(preview).toHaveBeenCalledExactlyOnceWith({ company_id: "company", order_id: order.order_id,
+      reference: "BILL-1", lines: [{ receipt_line_id: "UNBILLED", quantity: 2 }] });
+    set("partial-bill-native-reference", "BILL-2");
+    deliver(data);
+    await flush();
+    expect(root.querySelector('[data-test="partial-bill-native-result"]')).toBeNull();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      click("partial-bill-native-preview");
+      await flush();
+      expect(root.querySelector('[data-test="partial-bill-native-result"]')).toBeNull();
+    }
+    click("partial-bill-native-preview");
+    await flush();
+    const result = root.querySelector('[data-test="partial-bill-native-result"]')!;
+    expect(result.textContent).toContain("20.00 EUR");
+    expect(result.textContent).toContain("22.00 EUR");
+    expect(result.textContent).toContain(translate(locale.value, "partialBillNativeEstimated"));
+    const line = result.querySelector('[data-test="partial-bill-native-result-line"]')!;
+    expect(line.textContent).toContain("RECEIPT-2");
+    expect(line.textContent).toContain("SKU-A");
+    expect(line.textContent).toContain("10 EUR");
+    expect(line.textContent).toContain("20.00 EUR");
+    expect(line.textContent).not.toContain("22.00 EUR");
+    expect(line.textContent).not.toContain("RECEIPT-1");
+    click("partial-bill-native-preview");
+    await flush();
+    expect(root.querySelector('[data-test="partial-bill-native-result"]')).toBeNull();
+    read.mockResolvedValueOnce({ order_id: order.order_id, currency: "EUR", invoices: [], native_preview_available: true,
+      receipt_lines: [{ receipt_line_id: "UNBILLED", stock_entry: "RECEIPT-2", product_id: "A", received_quantity: 2,
+        billed_quantity: 1, unbilled_quantity: 1, unit_rate: "10" }] });
+    click("partial-bill-review-refresh");
+    await flush();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(preview).toHaveBeenCalledTimes(6);
+    expect(root.querySelector<HTMLInputElement>('[data-test="partial-bill-native-qty"]')?.value).toBe("");
+    expect(root.querySelector<HTMLInputElement>('[data-test="partial-bill-native-reference"]')?.value).toBe("BILL-2");
+    expect(root.querySelector('[data-test="partial-bill-review"]')?.textContent).toContain(
+      translate(locale.value, "partialBillFixtureLot", { received: 2, billed: 1, unbilled: 1 }));
+    expect(pay).not.toHaveBeenCalled();
+    expect(bill).not.toHaveBeenCalled();
+  });
+
   it("checks an uncertain supplier payment by exact invoice and does not submit it twice", async () => {
     const order: SupplierOrder = {
       order_id: "pay-order", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A", quantity: 1,
@@ -297,7 +433,8 @@ describe("catalog product editor", () => {
     expect(submit.disabled).toBe(true);
     expect(root.querySelector<HTMLButtonElement>('[data-test="order-return"]')!.disabled).toBe(true);
     expect(root.querySelector('[data-test="supplier-payment-pending"]')?.textContent).toContain("PINV-1");
-    expect(record).toHaveBeenCalledExactlyOnceWith({ company_id: "company", order_id: "pay-order", amount: "15.25", reference: "FIXTURE-REF" });
+    expect(record).toHaveBeenCalledExactlyOnceWith({ company_id: "company", order_id: "pay-order", amount: "15.25",
+      reference: "FIXTURE-REF", expected_invoice: "PINV-1" });
     root.querySelector<HTMLButtonElement>('[data-test="supplier-payment-check"]')!.click();
     await flush();
     expect(read).toHaveBeenCalledExactlyOnceWith("company", "pay-order");
@@ -731,7 +868,7 @@ describe("catalog warehouse switching", () => {
   const warehouses = ["A", "B", "C"].map((id) => ({
     warehouse_id: id, name: "Warehouse " + id, active: true, locations: 1,
   }));
-  const locations = (id: string) => ({ locations: [{
+  const locations = (id: string) => ({ warehouse_id: id, locations: [{
     location_id: id + "-01", warehouse_id: id, location_code: id + "-01", label: "", active: true,
   }] });
 
@@ -1008,13 +1145,16 @@ describe("catalog warehouse switching", () => {
       lines: [{ product_id: "A", quantity: 4 }], status: "draft", location_id: null,
       stock_entry: null, invoice_amount: null, invoice_reference: null,
     };
-    const received = { ...draft, status: "received", location_id: "A-01", stock_entry: "fixture-receipt" };
+    const received = { ...draft, status: "received", location_id: "A-01", stock_entry: "fixture-receipt",
+      receipt_stock_entry: "fixture-receipt" };
     const list = vi.spyOn(api, "supplierOrders")
       .mockResolvedValueOnce({ orders: [draft] })
       .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
       .mockResolvedValue({ orders: [received] });
     vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
-    const receive = vi.spyOn(api, "receiveSupplierOrder").mockResolvedValue(received);
+    const receive = vi.spyOn(api, "receiveSupplierOrder").mockImplementation(async body => ({
+      ...received, receipt_company_id: body.company_id, receipt_reference: body.reference,
+    }));
     root = document.createElement("div");
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
@@ -1095,8 +1235,13 @@ describe("catalog warehouse switching", () => {
     const received = { ...draft, status: "received", stock_entry: "latest-order-entry", receipt_stock_entry: "same-receipt" };
     vi.spyOn(api, "supplierOrders").mockResolvedValueOnce({ orders: [draft] }).mockResolvedValue({ orders: [received] });
     vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
-    const receive = vi.spyOn(api, "receiveSupplierOrder").mockRejectedValueOnce(new ApiError("network", 0, "offline"))
-      .mockResolvedValueOnce(received);
+    const receive = vi.spyOn(api, "receiveSupplierOrder").mockRejectedValueOnce(new ApiError("unknown", 503, "temporary error"))
+      .mockImplementationOnce(async body => ({
+        ...received, receipt_company_id: body.company_id, receipt_reference: "another-receipt",
+      }))
+      .mockImplementationOnce(async body => ({
+        ...received, receipt_company_id: body.company_id, receipt_reference: body.reference,
+      }));
     const mount = async () => {
       root = document.createElement("div");
       app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
@@ -1130,11 +1275,40 @@ describe("catalog warehouse switching", () => {
     root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-retry"]')!.click();
     await flush();
     expect(receive.mock.calls.map(([payload]) => payload)).toEqual([first, first]);
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="supplier-receipt-saved"]')).toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-retry"]')!.click();
+    await flush();
+    expect(receive.mock.calls.map(([payload]) => payload)).toEqual([first, first, first]);
     expect(root.querySelector('[data-test="supplier-receipt-pending"]')).toBeNull();
     const acknowledgement = root.querySelector('[data-test="supplier-receipt-saved"]')!.textContent;
     expect(acknowledgement).toContain("same-receipt");
     expect(acknowledgement).not.toContain("latest-order-entry");
     sessionStorage.clear();
+  });
+
+  it.each(["envelope", "row"] as const)("blocks a mismatched warehouse %s before a read-only retry", async mismatch => {
+    const bad = mismatch === "envelope"
+      ? { ...locations("A"), warehouse_id: "B" }
+      : { ...locations("A"), locations: [...locations("A").locations, ...locations("B").locations] };
+    const read = vi.spyOn(api, "shelves").mockResolvedValueOnce(bad).mockResolvedValueOnce(locations("A"));
+    const update = vi.spyOn(api, "updateShelf");
+    const count = vi.spyOn(api, "countStock");
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await tab("shelves");
+    expect(listedShelves()).toEqual([]);
+    await tab("count");
+    expect(countShelfValue()).toBe("");
+    await tab("shelves");
+    root.querySelector<HTMLButtonElement>('[data-test="shelf-read-retry"]')!.click();
+    await flush();
+    expect(listedShelves()).toEqual(["A-01"]);
+    expect(read.mock.calls).toEqual([["company", "A"], ["company", "A"]]);
+    expect(update).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
   });
 
   it("clears the previous shelf choice immediately and rejects out-of-order warehouse results", async () => {

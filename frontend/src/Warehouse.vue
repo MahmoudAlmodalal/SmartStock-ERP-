@@ -2,8 +2,8 @@
 import LabelButton from "./LabelButton.vue";
 import SupplierRmas from "./SupplierRmas.vue";
 import Pager from "./Pager.vue";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { api, ApiError, type ShelfContents } from "./api";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { api, ApiError, isStockQuantity, type ShelfContents } from "./api";
 import { numberFormat, unitLabel, t } from "./i18n";
 import { formatRoute } from "./route";
 
@@ -19,6 +19,8 @@ function clearSearch() {
   search.value = "";
   searchInput.value?.focus();
 }
+const resultsHeading = ref<HTMLElement>();
+const errorNotice = ref<HTMLElement>();
 const error = ref<ApiError | null>(null);
 const loaded = ref(false);
 const canRetry = computed(() => {
@@ -38,17 +40,31 @@ function submitSearch() {
 }
 
 
+function validTotals(value: ShelfContents["totals"] | ShelfContents["shelves"][number]["totals"] | undefined): boolean {
+  return !!value && [value.on_hand, value.reserved, value.available].every(isStockQuantity);
+}
+
+function validItems(items: ShelfContents["shelves"][number]["items"]): boolean {
+  return Array.isArray(items) && items.every(item => !!item &&
+    [item.quantity, item.reserved_quantity, item.available_quantity].every(isStockQuantity));
+}
+
 function verifyPage(result: ShelfContents, expectedPage: number, warehouse?: string, shelf?: string) {
   if (result?.page !== expectedPage || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
     !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.shelves) ||
+    !validTotals(result.totals) || !Number.isSafeInteger(result.totals.shelves) || result.totals.shelves < 0 ||
+    (result.totals.unavailable !== undefined && !isStockQuantity(result.totals.unavailable)) ||
+    result.shelves.some(row => !row || !validTotals(row.totals) || !validItems(row.items)) ||
+    (result.staging !== null && (!result.staging || !validTotals(result.staging.totals) || !validItems(result.staging.items))) ||
     (warehouse && (result.staging || result.shelves.some(row => row.warehouse_id !== warehouse))) ||
     (shelf && (result.staging || result.total > 1 || result.shelves.length > 1 ||
       result.shelves.some(row => row.location_id !== shelf)))) {
-    throw new ApiError("server", 502, "Warehouse shelves did not match the requested page or warehouse.");
+    throw new ApiError("server", 502, "Warehouse shelves or quantities did not match the requested stock view.");
   }
 }
 
-async function load(page=1) {
+async function load(page=1, returnFocus=false) {
+  const priorFocus = returnFocus ? document.activeElement : null;
   const request = ++revision;
   requestedPage = page;
   loaded.value = false;
@@ -82,8 +98,20 @@ async function load(page=1) {
       if (failure.code === "authentication_required") emit("session-changed", failure);
     }
   } finally {
-    if (request === revision) loaded.value = true;
+    if (request === revision) {
+      loaded.value = true;
+      if (priorFocus) {
+        await nextTick();
+        // Do not interrupt a new search or steal focus from another control.
+        if (request === revision && (document.activeElement === priorFocus || document.activeElement === document.body)) {
+          (error.value ? errorNotice.value : resultsHeading.value)?.focus();
+        }
+      }
+    }
   }
+}
+function changePage(page: number) {
+  void load(page, true);
 }
 function retry() {
   if (canRetry.value) void load(requestedPage);
@@ -130,12 +158,17 @@ const input = "field";
         data-test="warehouse-refresh-stock" @click="refresh">{{ t("warehouseRefreshStock") }}</button>
 
       <div v-if="error" class="mt-3 rounded border border-red-600 bg-red-50 p-3 text-red-900">
-        <p role="alert" data-test="warehouse-denied">✕ {{ t("errors." + error.code) }}</p>
+        <p ref="errorNotice" role="alert" tabindex="-1" data-test="warehouse-denied">✕ {{ t("errors." + error.code) }}</p>
         <button v-if="canRetry" type="button" class="action mt-2" data-test="warehouse-retry" @click="retry">{{ t("retry") }}</button>
       </div>
       <p v-else-if="!loaded" role="status" class="mt-3 text-sm">{{ t("loading") }}</p>
       <template v-else-if="data">
-        <Pager :total="data.total" :page="data.page" @change="load"/>
+        <h3 ref="resultsHeading" tabindex="-1" class="mt-4 font-semibold" data-test="warehouse-results-heading">
+          {{ t("warehouseResultsHeading") }}
+        </h3>
+        <nav v-if="data.total > data.page_size || data.page > 1" :aria-label="t('warehousePageTop')" data-test="warehouse-page-top">
+          <Pager :total="data.total" :page="data.page" :page-size="data.page_size" @change="changePage"/>
+        </nav>
         <div v-if="filtered" class="mt-3 flex flex-wrap items-center gap-2">
           <p role="status" data-test="warehouse-filtered-totals">{{ t("warehouseFilteredTotals") }}</p>
           <button type="button" class="action" data-test="warehouse-clear-search" @click="clearSearch">
@@ -238,6 +271,9 @@ const input = "field";
             </div>
           </article>
         </div>
+        <nav v-if="data.total > data.page_size || data.page > 1" :aria-label="t('warehousePageBottom')" data-test="warehouse-page-bottom">
+          <Pager :total="data.total" :page="data.page" :page-size="data.page_size" @change="changePage"/>
+        </nav>
       </template>
     </div>
   </section>

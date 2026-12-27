@@ -9,12 +9,13 @@ import { normalizeDecimalInput } from "./decimal-input";
 import { previewTotalsMatch } from "./bill-preview-totals";
 import { useDraft } from "./useDraft";
 import CatalogBatch from "./CatalogBatch.vue";
+import CatalogImportReview from "./CatalogImportReview.vue";
 import RecordTable from "./RecordTable.vue";
 import Pager from "./Pager.vue";
 import { useListing } from "./useListing";
 import CatalogPanel from "./CatalogPanel.vue";
 import { computed, reactive, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierBillPreview, type SupplierInvoiceLotEvidence, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierBillPreview, type SupplierInvoiceLotEvidence, type SupplierNativeBillPreview, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
@@ -25,7 +26,8 @@ import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
 import { loadPriceProposal, priceProposalKey } from "./supplier-price-proposal";
 import { directCountQuantity, normalizeUnitDigits, wholeUnitQuantity } from "./unit-quantity";
 
-const props = defineProps<{ userLogin:string; reorder?: string; record?: string; companyId: string; initial?: string; status?: string }>();
+const props = defineProps<{ userLogin:string; reorder?: string; record?: string; companyId: string; initial?: string; status?: string; importReviewEnabled?: boolean }>();
+const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const products = ref<Product[]>([]);
 const productSearch = ref("");
 const productQuery = computed(() => productSearch.value.trim());
@@ -72,6 +74,10 @@ const shelves = ref<ShelfRow[]>([]);
 const warehouseId = ref("");
 const loadingShelves = ref(false);
 const shelfError = ref<ApiError | null>(null);
+const canRetryShelves = computed(() => {
+  const issue = shelfError.value;
+  return issue !== null && (issue.uncertain || issue.status >= 500);
+});
 let shelfRevision = 0;
 const activeShelves = computed(() => loadingShelves.value || shelfError.value
   ? [] : shelves.value.filter((shelf) => shelf.active && shelf.warehouse_id === warehouseId.value));
@@ -171,6 +177,117 @@ async function toggleInvoiceEvidence(order: SupplierOrder) {
     }
   } catch {
     if (current()) invoiceEvidence.value = { ...opened, state: "error" };
+  }
+}
+const partialBillReview = shallowRef<{ orderId: string; loading: boolean; data?: Awaited<ReturnType<typeof api.reviewPartialSupplierBills>> } | null>(null);
+let partialBillReviewRevision = 0;
+let partialNativePreviewRevision = 0;
+const partialNativeReference = ref("");
+const partialNativeQuantities = ref(new Map<string, string>());
+const partialNativePreview = shallowRef<{ state: "invalid" | "pending" | "error" | "ready"; data?: SupplierNativeBillPreview } | null>(null);
+function invalidatePartialNativePreview() {
+  partialNativePreviewRevision++;
+  partialNativePreview.value = null;
+}
+function resetPartialNativePreview() {
+  invalidatePartialNativePreview();
+  partialNativeReference.value = "";
+  partialNativeQuantities.value.clear();
+}
+watch(() => props.companyId, () => {
+  partialBillReviewRevision++;
+  partialBillReview.value = null;
+  resetPartialNativePreview();
+}, { flush: "sync" });
+onBeforeUnmount(() => {
+  partialBillReviewRevision++;
+  invalidatePartialNativePreview();
+});
+const validPartialMoney = (value: unknown): value is string => typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value);
+const canonicalPartialMoney = (value: string) => value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
+function partialNativeProductLabel(order: SupplierOrder, receiptLine: string) {
+  const product = partialBillReview.value?.data?.receipt_lines.find(row => row.receipt_line_id === receiptLine)?.product_id;
+  return order.lines.find(row => row.product_id === product)?.sku || product;
+}
+function setPartialNativeQuantity(lot: string, event: Event) {
+  partialNativeQuantities.value.set(lot, (event.target as HTMLInputElement).value);
+  invalidatePartialNativePreview();
+}
+async function previewPartialNativeBill(order: SupplierOrder) {
+  const panel = partialBillReview.value;
+  const evidence = panel?.data;
+  if (panel?.orderId !== order.order_id || evidence?.native_preview_available !== true ||
+      partialNativePreview.value?.state === "pending") return;
+  const reference = partialNativeReference.value.trim();
+  const selected = new Map<string, { quantity: number; stockEntry: string; unitRate: string }>();
+  let invalid = !reference || reference.length > 64;
+  for (const lot of evidence.receipt_lines) {
+    const value = normalizeUnitDigits(partialNativeQuantities.value.get(lot.receipt_line_id) ?? "").trim();
+    if (!value || value === "0") continue;
+    const quantity = wholeUnitQuantity(value);
+    if (quantity == null || quantity <= 0 || quantity > lot.unbilled_quantity) invalid = true;
+    else selected.set(lot.receipt_line_id, { quantity, stockEntry: lot.stock_entry, unitRate: lot.unit_rate });
+  }
+  if (invalid || !selected.size || selected.size > 100) {
+    partialNativePreview.value = { state: "invalid" };
+    return;
+  }
+  const company_id = props.companyId, revision = ++partialNativePreviewRevision;
+  const current = () => revision === partialNativePreviewRevision && props.companyId === company_id;
+  partialNativePreview.value = { state: "pending" };
+  try {
+    const data = await api.previewPartialSupplierBill({ company_id, order_id: order.order_id, reference,
+      lines: [...selected].map(([receipt_line_id, row]) => ({ receipt_line_id, quantity: row.quantity })) });
+    if (!current()) return;
+    if (data.order_id !== order.order_id || data.currency !== evidence.currency || data.posted !== false ||
+        typeof data.native_grand_total !== "string" || !/^[0-9]{1,28}[.][0-9]{2}$/.test(data.native_grand_total) ||
+        !Array.isArray(data.lines) || data.lines.length !== selected.size || !previewTotalsMatch(data.lines, data.receipt_subtotal) ||
+        new Set(data.lines.map(line => line.receipt_line_id)).size !== selected.size ||
+        data.lines.some(line => {
+          const expected = selected.get(line.receipt_line_id);
+          return !expected || line.stock_entry !== expected.stockEntry || line.quantity !== expected.quantity ||
+            !validPartialMoney(line.unit_rate) || canonicalPartialMoney(line.unit_rate) !== canonicalPartialMoney(expected.unitRate) ||
+            !validPartialMoney(line.subtotal);
+        })) throw new Error("Unverified preview");
+    partialNativePreview.value = { state: "ready", data };
+  } catch {
+    if (current()) partialNativePreview.value = { state: "error" };
+  }
+}
+async function togglePartialBillReview(order: SupplierOrder) {
+  if (!order.partial_bill_review_available) return;
+  resetPartialNativePreview();
+  if (partialBillReview.value?.orderId === order.order_id && (partialBillReview.value.loading || partialBillReview.value.data)) {
+    partialBillReviewRevision++;
+    partialBillReview.value = null;
+    return;
+  }
+  await readPartialBillReview(order);
+}
+async function refreshPartialBillAvailability(order: SupplierOrder) {
+  if (partialBillReview.value?.orderId !== order.order_id || partialBillReview.value.loading) return;
+  invalidatePartialNativePreview();
+  partialNativeQuantities.value.clear();
+  await readPartialBillReview(order);
+}
+async function readPartialBillReview(order: SupplierOrder) {
+  const revision = ++partialBillReviewRevision;
+  const company = props.companyId;
+  const current = () => revision === partialBillReviewRevision && company === props.companyId;
+  partialBillReview.value = { orderId: order.order_id, loading: true };
+  try {
+    const data = await api.reviewPartialSupplierBills(company, order.order_id);
+    if (!current()) return;
+    if (data.order_id !== order.order_id || !/^[A-Z]{3}$/.test(data.currency) || !Array.isArray(data.invoices) ||
+        !Array.isArray(data.receipt_lines) ||
+        new Set(data.receipt_lines.map(row => row.receipt_line_id)).size !== data.receipt_lines.length ||
+        data.invoices.some(row => !row.purchase_invoice || !row.reference || !validPartialMoney(row.amount) || !validPartialMoney(row.outstanding_amount)) ||
+        data.receipt_lines.some(row => !row.receipt_line_id || !row.product_id || !row.stock_entry ||
+          ![row.received_quantity, row.billed_quantity, row.unbilled_quantity].every(q => Number.isSafeInteger(q) && q >= 0) ||
+          row.billed_quantity + row.unbilled_quantity !== row.received_quantity || !validPartialMoney(row.unit_rate))) throw new Error("Unverified summary");
+    partialBillReview.value = { orderId: order.order_id, loading: false, data };
+  } catch {
+    if (current()) partialBillReview.value = { orderId: order.order_id, loading: false };
   }
 }
 const replenishmentRevision = ref(0);
@@ -553,8 +670,9 @@ async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
     const apiError = failure instanceof ApiError ? failure : new ApiError("server", 0, "The draft acknowledgement could not be read.");
     // A fresh rejection need not be retried. A retry can be refused for lost
     // permission even if the first attempt saved, so keep that reference.
-    draftConflict.value = apiError.code === "idempotency_conflict";
-    if ((!retry && !apiError.uncertain) || draftConflict.value) clearSupplierDraft(attempt);
+    // Do not discard a committed draft's reference when a gateway could not return its acknowledgement.
+    draftConflict.value = apiError.status === 409 && apiError.code === "idempotency_conflict";
+    if ((!retry && !apiError.uncertain && apiError.status < 500) || draftConflict.value) clearSupplierDraft(attempt);
     if (!draftConflict.value) errors.orders = apiError;
     return;
   } finally {
@@ -606,9 +724,12 @@ async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boole
   savedSupplierReceipt.value = null;
   try {
     const updated = await api.receiveSupplierOrder(attempt.request);
-    if (updated.receipt_stock_entry) {
-      savedSupplierReceipt.value = { reference: attempt.request.reference, stockEntry: updated.receipt_stock_entry };
+    if (updated?.order_id !== attempt.request.order_id || updated.receipt_company_id !== attempt.request.company_id ||
+        updated.receipt_reference !== attempt.request.reference ||
+        typeof updated.receipt_stock_entry !== "string" || !updated.receipt_stock_entry.trim()) {
+      throw new ApiError("server", 502, "Could not verify the saved supplier receipt.");
     }
+    savedSupplierReceipt.value = { reference: attempt.request.reference, stockEntry: updated.receipt_stock_entry };
     clearSupplierReceipt(attempt);
     ++replenishmentRevision.value;
     closeSupplierHistory(attempt.request.order_id);
@@ -621,8 +742,9 @@ async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boole
     const apiError = failure as ApiError;
     // An excess-quantity response is definitive even on a retry: the server
     // checks the saved reference before testing the remaining quantity.
-    const quantityChanged = apiError.code === "receipt_exceeds_order";
-    if (quantityChanged || (!retry && !apiError.uncertain)) clearSupplierReceipt(attempt);
+    const quantityChanged = apiError.code === "receipt_exceeds_order" && apiError.status === 409;
+    const receiptUncertain = apiError.uncertain || apiError.status >= 500;
+    if (quantityChanged || (!retry && !receiptUncertain)) clearSupplierReceipt(attempt);
     errors.orders = apiError;
     if (!quantityChanged) return;
   } finally {
@@ -798,7 +920,9 @@ async function reverseOrder(o: SupplierOrder, review?: ReturnReview) {
       rememberSupplierOrder(updated);
       ++replenishmentRevision.value;
     } catch (failure) {
-      if (target && (failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain))) {
+      // A proxy can report a 5xx after either the stock issue or linked credit was saved.
+      if (target && (failure instanceof TypeError ||
+          (failure instanceof ApiError && (failure.uncertain || failure.status >= 500)))) {
         if (returnReview.value === review) returnReview.value = null;
         return;
       }
@@ -834,7 +958,8 @@ async function sendSupplierBill(attempt: SupplierBillAttempt, retry: boolean) {
   } catch (failure) {
     if (!returnViewActive) return;
     const known = failure instanceof ApiError ? failure : new ApiError("server", 0, "Supplier invoice result is unknown.");
-    if (!retry && !known.uncertain && known.code !== "idempotency_conflict") pendingSupplierBill.value = null;
+    // A server error still needs an exact read of the supplier order and bill.
+    if (!retry && !known.uncertain && known.status < 500 && known.code !== "idempotency_conflict") pendingSupplierBill.value = null;
     if (known.code === "idempotency_conflict") supplierBillOutcome.value = "conflict";
     error.value = known;
   } finally { busy.value = false; }
@@ -886,7 +1011,7 @@ async function sendSupplierPayment(attempt: SupplierPaymentAttempt, retry: boole
   error.value = null;
   supplierPaymentOutcome.value = null;
   try {
-    const order = await api.recordSupplierPayment(attempt.request);
+    const order = await api.recordSupplierPayment({ ...attempt.request, expected_invoice: attempt.invoiceId });
     if (!returnViewActive) return;
     const outcome = matchSupplierPayment(attempt, [order]);
     if (outcome.state !== "found") throw new ApiError("server", 502, "Missing matching payment allocation.");
@@ -894,7 +1019,8 @@ async function sendSupplierPayment(attempt: SupplierPaymentAttempt, retry: boole
   } catch (failure) {
     if (!returnViewActive) return;
     const known = failure instanceof ApiError ? failure : new ApiError("server", 0, "Supplier payment result is unknown.");
-    if (!retry && !known.uncertain && known.code !== "idempotency_conflict") pendingSupplierPayment.value = null;
+    // Do not let a gateway failure reopen payment entry before the allocation is checked.
+    if (!retry && !known.uncertain && known.status < 500 && known.code !== "idempotency_conflict") pendingSupplierPayment.value = null;
     if (known.code === "idempotency_conflict") supplierPaymentOutcome.value = "conflict";
     error.value = known;
   } finally { busy.value = false; }
@@ -965,10 +1091,16 @@ async function postCount(attempt: CountAttempt, retry: boolean) {
   countError.value = null;
   countSaved.value = false;
   try {
-    await api.countStock(attempt.request);
+    const saved = await api.countStock(attempt.request);
+    const target = attempt.request;
+    if (saved?.company_id !== target.company_id || saved.operation_reference !== target.operation_reference ||
+        saved.location_id !== target.location_id || saved.product_id !== target.product_id ||
+        saved.counted_quantity !== target.counted_quantity || typeof saved.count_id !== "string" || !saved.count_id.trim()) {
+      throw new ApiError("server", 502, "Could not verify the saved stock count.");
+    }
   } catch (failure) {
     const error = failure as ApiError;
-    if (!retry && !error.uncertain) clearCountAttempt(attempt);
+    if (!retry && !error.uncertain && error.status < 500) clearCountAttempt(attempt);
     countError.value = error;
     return;
   } finally {
@@ -1013,12 +1145,16 @@ function retryCount() {
 }
 const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string; hadApprovedRate: boolean; revision?: string } | null>(null);
 const productEditConflict = ref(false);
+type ProductSaveAttempt = { sku: string; body: Parameters<typeof api.updateProduct>[0] };
+const productSavePending = shallowRef<ProductSaveAttempt | null>(null);
+const productSaveEvidence = ref<"matched" | "different" | null>(null);
 const productReceiptRate = computed(() => salesPriceInput(editing.value?.rate ?? ""));
 const productSalesRate = computed(() => salesPriceInput(editing.value?.salesRate ?? ""));
 const invalidReceiptRate = computed(() => !!editing.value
   && (editing.value.hadApprovedRate || !!editing.value.rate.trim()) && productReceiptRate.value === null);
 const invalidSalesRate = computed(() => !!editing.value?.salesRate.trim() && productSalesRate.value === null);
 const loadingProduct = ref(false);
+const productDetailMismatch = ref(false);
 let editRevision = 0;
 onBeforeUnmount(() => { ++editRevision; });
 
@@ -1088,15 +1224,21 @@ const addProduct = () =>
     tracking.value = "none";
   });
 async function edit(p: Pick<Product, "product_id" | "sku">) {
-  if (busy.value) return;
+  if (busy.value || productSavePending.value) return;
   const request = ++editRevision;
   editing.value = null;
   productEditConflict.value = false;
+  productDetailMismatch.value = false;
+  productSaveEvidence.value = null;
   loadingProduct.value = true;
   delete errors.products;
   try {
     const full = await api.product(props.companyId, p.product_id);
     if (request !== editRevision) return;
+    if (full?.product_id !== p.product_id || full.sku !== p.sku) {
+      productDetailMismatch.value = true;
+      return;
+    }
     editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "", hadApprovedRate: full.approved_rate != null, revision: full.revision };
   } catch (e) {
     if (request === editRevision) errors.products = e as ApiError;
@@ -1106,19 +1248,57 @@ async function edit(p: Pick<Product, "product_id" | "sku">) {
 }
 function saveEdit() {
   const e = editing.value;
-  if (!e || busy.value || productEditConflict.value || invalidReceiptRate.value || invalidSalesRate.value) return;
+  if (!e || busy.value || productSavePending.value || productEditConflict.value
+      || invalidReceiptRate.value || invalidSalesRate.value) return;
   const approvedRate = productReceiptRate.value;
-  const salesRate = productSalesRate.value ?? "";
+  const body = { company_id: props.companyId, product_id: e.product_id, name: e.name,
+    revision: e.revision, barcode: e.barcode.trim(),
+    ...(approvedRate === null ? {} : { approved_rate: approvedRate }), sales_rate: productSalesRate.value ?? "" };
+  const revision = editRevision;
+  productSaveEvidence.value = null;
   return run("products", async () => {
     try {
-      await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name,
-        revision: e.revision, barcode: e.barcode.trim(),
-        ...(approvedRate === null ? {} : { approved_rate: approvedRate }), sales_rate: salesRate });
+      const saved = await api.updateProduct(body);
+      if (revision !== editRevision) return;
+      if (saved?.product_id !== body.product_id) {
+        throw new ApiError("server", 502, "Missing or mismatched product save confirmation.");
+      }
       editing.value = null;
     } catch (failure) {
-      if ((failure as ApiError).code !== "idempotency_conflict") throw failure;
-      productEditConflict.value = true;
+      if (revision !== editRevision) return;
+      if (failure instanceof ApiError && (failure.uncertain || failure.status >= 500)) {
+        productSavePending.value = { sku: e.sku, body };
+      } else if (failure instanceof ApiError && failure.code === "idempotency_conflict") {
+        productEditConflict.value = true;
+      } else throw failure;
     }
+  });
+}
+
+function checkProductSave() {
+  const attempt = productSavePending.value;
+  if (!attempt || busy.value || attempt.body.company_id !== props.companyId) return;
+  const revision = editRevision;
+  const body = attempt.body;
+  return run("products", async () => {
+    const saved = await api.product(body.company_id, body.product_id);
+    if (revision !== editRevision || productSavePending.value !== attempt) return;
+    if (saved?.product_id !== body.product_id || saved.sku !== attempt.sku || !saved.revision
+        || typeof saved.name !== "string") {
+      productDetailMismatch.value = true;
+      return;
+    }
+    productDetailMismatch.value = false;
+    // The request encoder omits empty optional values. Compare only fields we sent.
+    const matchesRate = (actual: string | null | undefined, expected?: string) =>
+      !expected || (!!actual && salesPriceInput(actual) !== null && Number(actual) === Number(expected));
+    const matches = saved.name === body.name?.trim()
+      && (!body.barcode || saved.barcode === body.barcode)
+      && matchesRate(saved.approved_rate, body.approved_rate) && matchesRate(saved.sales_rate, body.sales_rate);
+    productSavePending.value = null;
+    productSaveEvidence.value = matches ? "matched" : "different";
+    if (matches) editing.value = null;
+    else productEditConflict.value = true; // Keep draft for review; do not replay a stale revision.
   });
 }
 const toggleProduct = (p: Product) => run("products", () => api.updateProduct({ company_id: props.companyId, product_id: p.product_id, active: p.active ? 0 : 1 }));
@@ -1140,15 +1320,24 @@ async function loadShelves(id: string) {
   if (!id) return;
   try {
     const result = await api.shelves(props.companyId, id);
-    if (request === shelfRevision) shelves.value = result.locations;
+    if (request !== shelfRevision) return;
+    if (result?.warehouse_id !== id || !Array.isArray(result.locations)
+        || result.locations.some(row => row?.warehouse_id !== id || !row.location_id
+          || typeof row.location_code !== "string" || typeof row.active !== "boolean")) {
+      throw new ApiError("server", 502, "Shelf list did not match the selected warehouse.");
+    }
+    shelves.value = result.locations;
   } catch (failure) {
     if (request === shelfRevision) {
       shelves.value = [];
-      shelfError.value = failure as ApiError;
+      shelfError.value = failure instanceof ApiError ? failure : new ApiError("unknown", 0, "Could not read shelves.");
     }
   } finally {
     if (request === shelfRevision) loadingShelves.value = false;
   }
+}
+function retryShelves() {
+  if (warehouseId.value && canRetryShelves.value && !loadingShelves.value) void loadShelves(warehouseId.value);
 }
 watch(warehouseId, (id) => {
   shelves.value = [];
@@ -1203,7 +1392,10 @@ const catalogColumns=computed(()=>[
             <select v-model="warehouseId" :class="input" data-test="warehouse"><option v-for="w in warehouses" :key="w.warehouse_id" :value="w.warehouse_id">{{ w.name }} ({{ w.locations }})</option></select>
           </label>
           <p v-if="loadingShelves" role="status" class="mt-3" data-test="shelves-loading">{{ t("loading") }}</p>
-          <p v-else-if="shelfError" role="alert" class="mt-3 text-red-800 dark:text-red-300">{{ t("errors." + shelfError.code) }}</p>
+          <div v-else-if="shelfError" class="mt-3 space-y-2">
+          <p role="alert" class="text-red-800 dark:text-red-300">{{ t(canRetryShelves ? "loadFailed" : "errors." + shelfError.code) }}</p>
+          <button v-if="canRetryShelves" type="button" :class="button" data-test="shelf-read-retry" @click="retryShelves">{{ t("retry") }}</button>
+        </div>
         </div>
         <KeepAlive>
           <CatalogPanel :key="activeTab" :tab="activeTab">
@@ -1219,24 +1411,35 @@ const catalogColumns=computed(()=>[
                 <p v-else-if="fetching" role="status">{{ t("loading") }}</p>
                 <p v-else-if="products.length && !matching.length" data-test="catalog-search-empty" role="status" class="subtle">{{ t("noRecords") }}</p>
                 <RecordTable :company="companyId" category="catalog-table" :rows="matching" :identify="p=>p.product_id" test="product" :columns="catalogColumns">
-                  <template #actions="{row:p}"><button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="edit-product" @click="edit(p)">{{ t("edit") }}</button><button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-product" @click="toggleProduct(p)">{{ p.active ? t("archive") : t("restore") }}</button></template>
+                  <template #actions="{row:p}"><button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy || !!productSavePending" data-test="edit-product" @click="edit(p)">{{ t("edit") }}</button><button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-product" @click="toggleProduct(p)">{{ p.active ? t("archive") : t("restore") }}</button></template>
                 </RecordTable>
               </div>
 
               <p v-if="loadingProduct" role="status" data-test="edit-loading">{{ t("loading") }}</p>
+              <p v-else-if="productDetailMismatch" role="alert" class="text-red-800 dark:text-red-300" data-test="edit-product-unverified">
+                {{ t("loadFailed") }}
+              </p>
+              <p v-if="productSaveEvidence === 'matched'" role="status" data-test="edit-product-save-matched">{{ t("profileSaveMatches") }}</p>
               <form v-if="editing" novalidate :class="[card, 'space-y-3']" data-test="edit-form" @submit.prevent="saveEdit">
                 <h2 class="text-lg font-semibold">{{ t("edit") }} <span class="code">{{ editing.sku }}</span></h2>
+                <fieldset :disabled="busy || !!productSavePending" class="space-y-3">
                 <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
                 <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="editing.barcode" autocomplete="off" :class="input" data-test="edit-barcode" /></label>
                 <label class="block"><span class="font-medium">{{ t("productRate") }}</span><input v-model="editing.rate" inputmode="decimal" autocomplete="off" :class="input" dir="ltr" :aria-invalid="invalidReceiptRate" data-test="edit-rate" /><span v-if="invalidReceiptRate" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span></label>
                 <label class="block"><span class="font-medium">{{ t("productSalesRate") }}</span><input v-model="editing.salesRate" inputmode="decimal" autocomplete="off" :class="input" dir="ltr" :aria-invalid="invalidSalesRate" data-test="edit-sales-rate" /><span v-if="invalidSalesRate" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span></label>
-                <p v-if="productEditConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="edit-product-conflict">{{ t("productEditConflict") }}</p>
+                </fieldset>
+                <p v-if="productSavePending" role="alert" class="text-red-800 dark:text-red-300">{{ t("profileCheckAfterSave") }}</p>
+                <p v-if="productEditConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="edit-product-conflict">
+                  {{ t(productSaveEvidence === "different" ? "profileSaveDiffers" : "productEditConflict") }}
+                </p>
                 <div class="flex flex-wrap gap-2">
+                  <button v-if="productSavePending" type="button" :class="button" :disabled="busy" data-test="edit-product-check-save" @click="checkProductSave">{{ t("profileCheckSaveButton") }}</button>
                   <button v-if="productEditConflict" type="button" :class="button" :disabled="busy" data-test="edit-product-reload" @click="edit(editing)">{{ t("productEditLoadLatest") }}</button>
-                  <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || productEditConflict || invalidReceiptRate || invalidSalesRate" data-test="edit-save">{{ t("save") }}</button>
-                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
+                  <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !!productSavePending || productEditConflict || invalidReceiptRate || invalidSalesRate" data-test="edit-save">{{ t("save") }}</button>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!productSavePending" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
                 </div>
               </form>
+              <CatalogImportReview v-if="importReviewEnabled" :company-id="companyId" @session-changed="emit('session-changed', $event)" />
             </template>
             <template #add>
               <form novalidate :class="[card, 'space-y-3']" @submit.prevent="addProduct">
@@ -1457,6 +1660,71 @@ const catalogColumns=computed(()=>[
                       <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="!!pendingSupplierBill || busy" data-test="invoice-save" @click="saveInvoice(o)">{{ t("supplierInvoiceSave") }}</button>
                       <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id) || pendingSupplierPayment?.request.order_id === o.order_id" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
                     </template>
+                    <div v-if="o.partial_bill_review_available" class="basis-full">
+                      <button type="button" :class="button" data-test="partial-bill-review-open"
+                        :aria-expanded="partialBillReview?.orderId === o.order_id" @click="togglePartialBillReview(o)">
+                        {{ t("partialBillFixtureReview") }}
+                      </button>
+                      <div v-if="partialBillReview?.orderId === o.order_id" data-test="partial-bill-review">
+                        <p v-if="partialBillReview.loading" role="status">{{ t("loading") }}</p>
+                        <div v-else-if="!partialBillReview.data">
+                          <p role="alert">{{ t("partialBillFixtureUnavailable") }}</p>
+                          <button type="button" :class="button" data-test="partial-bill-review-refresh" @click="refreshPartialBillAvailability(o)">
+                            {{ t("partialBillNativeRefresh") }}
+                          </button>
+                        </div>
+                        <template v-else>
+                          <p>{{ t("partialBillFixtureReadOnly") }}</p>
+                          <ul>
+                            <li v-for="bill in partialBillReview.data.invoices" :key="bill.purchase_invoice" data-test="partial-bill-reviewed-invoice">
+                              <bdi>{{ bill.purchase_invoice }}</bdi> · <bdi>{{ bill.reference }}</bdi> ·
+                              <bdi>{{ bill.amount }} {{ partialBillReview.data.currency }}</bdi> ·
+                              {{ t("supplierPaymentOutstanding", { amount: bill.outstanding_amount + " " + partialBillReview.data.currency }) }}
+                            </li>
+                          </ul>
+                          <ul>
+                            <li v-for="line in partialBillReview.data.receipt_lines" :key="line.receipt_line_id" data-test="partial-bill-reviewed-lot">
+                              <bdi>{{ line.stock_entry }}</bdi> · <bdi>{{ o.lines.find(row => row.product_id === line.product_id)?.sku || line.product_id }}</bdi> ·
+                              {{ t("partialBillFixtureLot", { received: line.received_quantity, billed: line.billed_quantity, unbilled: line.unbilled_quantity }) }}
+                              <label v-if="partialBillReview.data.native_preview_available === true && line.unbilled_quantity > 0" class="block break-words">
+                                {{ t("partialBillNativeUnits", { sku: o.lines.find(row => row.product_id === line.product_id)?.sku || line.product_id,
+                                                               receipt: line.stock_entry, quantity: line.unbilled_quantity }) }}
+                                <input :value="partialNativeQuantities.get(line.receipt_line_id) ?? ''" @input="setPartialNativeQuantity(line.receipt_line_id, $event)"
+                                  dir="ltr" inputmode="numeric" autocomplete="off" maxlength="10" :class="[input, 'w-24']" data-test="partial-bill-native-qty" />
+                              </label>
+                            </li>
+                          </ul>
+                          <div v-if="partialBillReview.data.native_preview_available === true" class="mt-2 space-y-2" data-test="partial-bill-native-controls">
+                            <label class="block">{{ t("supplierInvoiceRef") }}
+                              <input v-model="partialNativeReference" @input="invalidatePartialNativePreview" maxlength="64"
+                                autocomplete="off" :class="input" data-test="partial-bill-native-reference" />
+                            </label>
+                            <button type="button" :class="button" @click="previewPartialNativeBill(o)"
+                              :disabled="partialNativePreview?.state === 'pending'" data-test="partial-bill-native-preview">{{ t("supplierBillPreviewSelected") }}</button>
+                            <p v-if="partialNativePreview?.state === 'invalid'" role="alert">{{ t("partialBillNativeInvalid") }}</p>
+                            <p v-else-if="partialNativePreview?.state === 'pending'" role="status">{{ t("loading") }}</p>
+                            <div v-else-if="partialNativePreview?.state === 'error'">
+                              <p role="alert">{{ t("supplierBillPreviewFailed") }}</p>
+                              <button type="button" :class="button" data-test="partial-bill-review-refresh" @click="refreshPartialBillAvailability(o)">
+                                {{ t("partialBillNativeRefresh") }}
+                              </button>
+                            </div>
+                            <div v-else-if="partialNativePreview?.data" role="status" data-test="partial-bill-native-result">
+                              <ul class="space-y-1 break-words">
+                                <li v-for="line in partialNativePreview.data.lines" :key="line.receipt_line_id" data-test="partial-bill-native-result-line">
+                                  <bdi>{{ line.stock_entry }}</bdi> · <bdi>{{ partialNativeProductLabel(o, line.receipt_line_id) }}</bdi> ·
+                                  {{ t("supplierBillPreviewLineQty") }} <bdi>{{ line.quantity }}</bdi> ·
+                                  {{ t("supplierBillPreviewLineRate") }} <bdi>{{ line.unit_rate }} {{ partialNativePreview.data.currency }}</bdi> ·
+                                  {{ t("supplierBillPreviewLineAmount") }} <bdi>{{ line.subtotal }} {{ partialNativePreview.data.currency }}</bdi>
+                                </li>
+                              </ul>
+                              <p>{{ t("supplierBillPreviewSubtotal") }}: <bdi>{{ partialNativePreview.data.receipt_subtotal }} {{ partialNativePreview.data.currency }}</bdi></p>
+                              <p>{{ t("partialBillNativeEstimated") }}: <bdi>{{ partialNativePreview.data.native_grand_total }} {{ partialNativePreview.data.currency }}</bdi></p>
+                            </div>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
                     <div v-if="returnReview && returnReview.order.order_id === o.order_id" class="basis-full space-y-2 rounded border border-amber-500 p-3" data-test="supplier-return-review">
                       <p class="font-semibold">{{ t("supplierReturnReviewTitle") }} <bdi>{{ returnReview.order.supplier }}</bdi></p>
                       <p>{{ t("supplierReturnReviewStock") }}</p>

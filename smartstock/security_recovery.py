@@ -79,6 +79,16 @@ class OperationPermission:
 
 # ((methods, audience, kind, capabilities, sensitive, export_grant), names)
 _OPERATION_GROUPS = (
+    ((('GET',), 'company_member', 'read', ('manage_orders',), True, False), ('dispatch_result', 'order_fulfillment_rehearsal')),
+    ((('GET',), 'company_member', 'read', ('manage_invoices',), True, False), (
+        'customer_receivables_rehearsal_options', 'customer_receivables_rehearsal',
+        'supplier_payables_rehearsal_options', 'supplier_payables_rehearsal',
+        'order_profitability_rehearsal', 'review_partial_supplier_bills',
+    )),
+    ((('POST',), 'company_member', 'read', ('manage_invoices',), True, False), ('preview_partial_supplier_bill',)),
+    ((('GET',), 'company_member', 'read', ('receive_stock',), True, False), (
+        'putaway_fixture_source_choices', 'putaway_fixture_quantity_preview', 'tracked_receiving_counts_fixture',
+    )),
     ((('GET',), 'company_member', 'read', (), True, False), ('list_eligible_approvers',)),
     ((('POST',), 'company_member', 'read', (), True, False), ('check_approval',)),
     ((('GET',), 'authenticated_user', 'read', (), False, False), ('context',)),

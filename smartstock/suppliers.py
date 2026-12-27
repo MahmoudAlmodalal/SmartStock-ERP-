@@ -105,7 +105,13 @@ def list_supplier_orders(company_id: str, order_id: str | None = None) -> dict[s
         orders.append(row)
     _add_line_labels(access.company_id, orders)
     if with_finance:
+        from smartstock.supplier_partial_bills import browser_review_enabled
+
         _add_price_agreement_summaries(orders, {row.name: row.agreed_currency for row in named if row.agreed_currency})
+        if browser_review_enabled(access):
+            for row in orders:
+                if row["status"] in {"partial", "received"} and not any(row[key] for key in ("invoice_reference", "invoice_amount", "purchase_invoice")):
+                    row["partial_bill_review_available"] = True
     return {"orders": orders, **options}
 
 
@@ -530,7 +536,8 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
                 given = {product: qty for product, qty in remaining.items() if qty}
             if same["location"] != location_id or same["lines"] != given or same.get("tracking", {}) != tracking:
                 raise AccessError("idempotency_conflict", 409, "This receipt reference was already used for a different receipt.")
-            return {**_order_row(order.name, for_update=True), "receipt_stock_entry": same["stock_entry"]}
+            return {**_order_row(order.name, for_update=True), "receipt_stock_entry": same["stock_entry"],
+                    "receipt_company_id": access.company_id, "receipt_reference": same["reference"]}
     if order.status == "received":
         # Only an exact replay found above is an acknowledgement of a referenced
         # delivery. The legacy unreferenced "receive all" remains a no-op.
@@ -604,7 +611,8 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     status = "received" if complete else "partial"
     frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": status, "location": location.name, "stock_entry": entry.name})
     _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_received" if complete else "supplier_order_part_received", {"status": order.status}, {"status": status, "quantity": sum(wanted.values()), "location": location.location_code, "stock_entry": entry.name, "reference": reference})
-    return {**_order_row(order.name, for_update=True), "receipt_stock_entry": entry.name}
+    return {**_order_row(order.name, for_update=True), "receipt_stock_entry": entry.name,
+            "receipt_company_id": access.company_id, "receipt_reference": reference}
 
 
 def _payment_amount(value):
@@ -642,6 +650,7 @@ def preview_supplier_bill(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("order_not_found", 404, "The supplier order was not found in this company.")
     if order.status not in {"partial", "received"} or order.invoice_reference or order.invoice_amount or order.purchase_invoice:
         raise AccessError("order_state", 409, "Only an order with unbilled posted receipts can be previewed.")
+    _require_no_partial_bill(access.company_id, order_id)
     raw = payload["lines"]
     if not isinstance(raw, list) or not 1 <= len(raw) <= 100 or any(
         not isinstance(row, dict) or set(row) != {"receipt_line_id", "quantity"} for row in raw
@@ -670,6 +679,14 @@ def preview_supplier_bill(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _require_no_partial_bill(company_id: str, order_id: str) -> None:
+    from smartstock.supplier_partial_bills import DOCTYPE
+
+    if frappe.db.exists(DOCTYPE, {"company": company_id, "supplier_order": order_id}):
+        raise AccessError("invoice_reconciliation_pending", 409,
+                          "Use verified lot-level history rather than the whole-order billing or return path.")
+
+
 def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
     """Record the supplier bill against the posted receipts for a fully received order."""
     unknown = sorted(set(payload) - {"company_id", "order_id", "amount", "reference"})
@@ -680,6 +697,7 @@ def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("permission_denied", 403, "Invoice changes are not allowed.")
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
     order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
+    _require_no_partial_bill(access.company_id, order.name)
     reference = payload.get("reference")
     if not isinstance(reference, str) or not reference.strip() or len(reference.strip()) > 64:
         raise _invalid("reference", "Use 1 to 64 characters.")
@@ -710,7 +728,7 @@ def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def record_supplier_payment(payload):
-    unknown = sorted(set(payload) - {"company_id", "order_id", "amount", "reference"})
+    unknown = sorted(set(payload) - {"company_id", "order_id", "amount", "reference", "expected_invoice"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
     access = require_company_access(public_uuid(payload.get("company_id"), "company_id"))
@@ -721,8 +739,19 @@ def record_supplier_payment(payload):
     if not isinstance(reference, str) or not 1 <= len(reference.strip()) <= 64:
         raise _invalid("reference", "Use 1 to 64 characters for the payment reference.")
     reference = reference.strip()
+    expected_invoice = payload.get("expected_invoice")
+    if "expected_invoice" in payload and (
+        not isinstance(expected_invoice, str) or not expected_invoice or expected_invoice.strip() != expected_invoice
+        or len(expected_invoice) > 140
+    ):
+        raise _invalid("expected_invoice", "Use the exact invoice shown during review.")
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
     order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
+    # The current browser always sends its reviewed invoice. Omission remains
+    # supported for existing callers which did not previously send the field.
+    if expected_invoice is not None and order.purchase_invoice != expected_invoice:
+        raise AccessError("supplier_payment_invoice_changed", 409,
+                          "The supplier invoice changed since review. This attempt posted no payment.")
     if order.purchase_invoice:
         same_reference = [row for row in payables.invoice_payments(order.purchase_invoice, access.erpnext_company)
                           if (row.reference or "").casefold() == reference.casefold()]
@@ -765,6 +794,7 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "cancelled"})
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_cancelled", {"status": "draft"}, {"status": "cancelled"})
         return _order_row(order.name)
+    _require_no_partial_bill(access.company_id, order.name)
     if order.purchase_invoice:
         payables.require_clear_supplier_return_credit(access, order.purchase_invoice)
     receipts = _receipts(order.name, for_update=True)

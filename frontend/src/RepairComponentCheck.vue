@@ -133,7 +133,8 @@ async function post(attempt: RepairComponentCheckRequest) {
     settled.value = true;
     clear(attempt);
   } catch (failure) {
-    if (failure instanceof ApiError && !failure.uncertain && !["authentication_required", "permission_denied"].includes(failure.code)) {
+    if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
+      && !["authentication_required", "permission_denied"].includes(failure.code)) {
       settled.value = true;
       clear(attempt);
     }

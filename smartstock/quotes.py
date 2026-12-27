@@ -174,9 +174,10 @@ def list_sales(company_id, search=None):
     }
 
 
-def get_quote(company_id, quote_id):
+def get_quote(company_id, quote_id, *, include_company=False):
     access = _manager(public_uuid(company_id, "company_id"))
-    return _quote_view(_scoped(QUOTE, access.company_id, quote_id, "quote_id"))
+    quote = _quote_view(_scoped(QUOTE, access.company_id, quote_id, "quote_id"))
+    return {**quote, "company_id": access.company_id} if include_company else quote
 
 
 def create_quote(payload):
@@ -212,6 +213,7 @@ def _create_quote(access, payload):
     from smartstock import commerce
     config = commerce.settings(access)
     currency = payload.get("currency", config["sales_currency"])
+    acknowledgement = {"company_id": access.company_id, "operation_ref": ref} if ref else {}
     digest = None
     if ref:
         canonical = json.dumps([customer_id, price_list_id, raw, requested, *([currency] if "currency" in payload else [])], separators=(",", ":"))
@@ -224,7 +226,7 @@ def _create_quote(access, payload):
         if previous:
             if previous.request_hash != digest:
                 raise AccessError("idempotency_conflict", 409, "This reference was already used for another quote submission.")
-            return _quote_view(previous)
+            return {**_quote_view(previous), **acknowledgement}
 
     if expires < frappe.utils.getdate():
         raise _invalid("valid_until", "Use today or a future date in YYYY-MM-DD format.")
@@ -251,7 +253,7 @@ def _create_quote(access, payload):
                     lines_json=frappe.as_json(lines), operation_ref=ref, request_hash=digest,
                     shipping_address=f"{customer.display_name}\n{customer.shipping_address}\n{customer.destination_country}")
     _audit(access, quote, "sales_quote_created", {"quote": quote.name})
-    return _quote_view(quote)
+    return {**_quote_view(quote), **acknowledgement}
 
 def convert_quote(payload):
     access = _access(payload, ("quote_id",))
@@ -297,4 +299,5 @@ def print_quote(company_id, quote_id, format="html", locale="de"):
     from smartstock.picking import _document
     from smartstock.printouts import quote_page
 
-    return _document(quote.name, "quote", quote_page(view, access.erpnext_company, quote.shipping_address, locale), format)
+    rendered = _document(quote.name, "quote", quote_page(view, access.erpnext_company, quote.shipping_address, locale), format)
+    return {**rendered, "company_id": access.company_id, "quote_id": quote.name, "locale": locale} if format == "pdf" else rendered

@@ -37,7 +37,7 @@ def recover_registered_putaway(route: PutAwayRoute, reference, receipt: str, rec
     )
     if not exact:
         raise AccessError("idempotency_conflict", 409, "This operation reference belongs to a different put-away.")
-    move = verified_putaway_movement(route, row.stock_entry, quantity)
+    move = verified_putaway_movement(route, row.stock_entry, quantity, **lock)
     if move.child != row.stock_entry_detail:
         raise AccessError("putaway_movement_unverified", 409, "The original stock transfer could not be verified.")
     return move

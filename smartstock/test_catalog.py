@@ -117,7 +117,55 @@ class TestCatalog(IntegrationTestCase):
             result = validate_import({"company_id": COMPANY_A, "rows": rows})
             self.assertEqual((result["rows"], result["valid"]), (5, 1))
             self.assertEqual([(e["row"], e["field"]) for e in result["errors"]], [(2, "sku"), (3, "sku"), (4, "unit_code"), (5, "approved_rate")])
+            self.assertEqual([(e["reason"], e.get("related_row")) for e in result["errors"]],
+                             [("repeated_value", 1), ("existing_value", None),
+                              ("invalid_field", None), ("invalid_field", None)])
             self.assertEqual(frappe.db.count("SmartStock Company Product"), before)
             self.assertEqual(code(self, lambda: validate_import({"company_id": COMPANY_A, "rows": []})), "validation_error")
         with signed_in_as(VIEWER):
             self.assertEqual(code(self, lambda: validate_import({"company_id": COMPANY_A, "rows": rows})), "permission_denied")
+
+    def test_import_review_reports_unsupported_and_malformed_fields_without_posting(self):
+        with signed_in_as(ADMINISTRATOR):
+            counts = lambda: (frappe.db.count("SmartStock Company Product"), frappe.db.count("Item"))
+            before = counts()
+            base = {"name": "Catalog rehearsal", "unit_code": "pcs"}
+            rows = [
+                {**base, "sku": "CAT-INVALID-UNIT", "unit_code": ["pcs"]},
+                {**base, "sku": "CAT-INVALID-PRICE", "sales_rate": "1.234"},
+                {**base, "sku": "CAT-INVALID-TRACKING", "tracking": "lot_number"},
+                {**base, "sku": "CAT-UNKNOWN-FIELD", "company_id": COMPANY_A, "case_size": "twenty"},
+                {**base, "sku": "CAT-VALID", "sales_rate": "7.50", "tracking": "none"},
+            ]
+            result = validate_import({"company_id": COMPANY_A, "rows": rows})
+            self.assertEqual((result["rows"], result["valid"]), (5, 1))
+            self.assertEqual([(entry["row"], entry["field"]) for entry in result["errors"]],
+                             [(1, "unit_code"), (2, "sales_rate"), (3, "tracking"),
+                              (4, "case_size"), (4, "company_id")])
+            self.assertEqual(code(self, lambda: new(sku="CAT-INVALID-UNIT", unit_code=["pcs"])), "validation_error")
+            self.assertEqual(counts(), before)
+
+
+    def test_catalog_import_checks_only_file_identities_and_reserves_archived_codes(self):
+        from unittest.mock import patch
+
+        with signed_in_as(ADMINISTRATOR):
+            archive = new(sku="CAT-ARCHIVED-REVIEW", barcode="001204020")["product_id"]
+            update_product({"company_id": COMPANY_A, "product_id": archive, "active": 0})
+            before = frappe.db.count("SmartStock Company Product")
+            with patch("smartstock.catalog.frappe.get_all", wraps=frappe.get_all) as get_all:
+                result = validate_import({"company_id": COMPANY_A, "rows": [
+                    {"sku": " cat-archived-review ", "name": "Existing", "unit_code": "pcs"},
+                    {"sku": "CAT-NEW-REVIEW", "name": "Barcode collision", "barcode": "001204020", "unit_code": "pcs"},
+                    {"sku": "CAT-VALID-REVIEW", "name": "Good", "unit_code": "pcs"},
+                ]})
+                lookups = [call for call in get_all.call_args_list
+                           if call.args and call.args[0] == "SmartStock Company Product"]
+            self.assertEqual([c.args[1] for c in lookups], [
+                {"company": COMPANY_A, "sku": ["in", ["CAT-ARCHIVED-REVIEW", "CAT-NEW-REVIEW", "CAT-VALID-REVIEW"]]},
+                {"company": COMPANY_A, "barcode": ["in", ["001204020"]]},
+            ])
+            self.assertEqual([(e["row"], e["field"], e["reason"]) for e in result["errors"]],
+                             [(1, "sku", "existing_value"), (2, "barcode", "existing_value")])
+            self.assertEqual(result["valid"], 1)
+            self.assertEqual(frappe.db.count("SmartStock Company Product"), before)

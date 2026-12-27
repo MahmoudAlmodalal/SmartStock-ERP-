@@ -8,7 +8,7 @@ const selection: PutawaySelection = {
 };
 
 function response(scope: PutawayScope): PutawaySnapshot {
-  return { ...scope, heldQuantity: 4, receiptRemaining: 2, shelfAvailable: 1, sku: "SSD", shelfCode: "A-01" };
+  return { ...scope, heldQuantity: 4, receiptRemaining: 2, shelfAvailable: 1, sku: "SSD", shelfCode: "A-01", warehouseName: "North sample warehouse" };
 }
 
 function deferred() {

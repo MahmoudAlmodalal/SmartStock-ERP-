@@ -234,10 +234,13 @@ def get_invoice(company_id: str, order_id: str, shipment_id=None) -> dict[str, A
 def returnable_items(company_id: str, order_id: str, shipment_id=None) -> dict[str, Any]:
     access = _return_access(company_id)
     order, _status = _locked_order(access, order_id)
-    source = shipments.locate(order, shipment_id) or order
+    shipment = shipments.locate(order, shipment_id)
+    source = shipment or order
     if source.status not in ("dispatched", "partially_returned") or not source.delivery_note:
         raise AccessError("order_state", 409, "Only a dispatched order can be returned.")
-    return {"lines": shipment_returns.available(source)}
+    return {"company_id": access.company_id, "order_id": order.name,
+            "shipment_id": shipment.name if shipment else None,
+            "lines": shipment_returns.available(source)}
 
 
 def return_history(company_id: str, order_id: str, shipment_id=None) -> dict[str, Any]:
@@ -472,7 +475,11 @@ def _returned(order, installment=None, shipment=None) -> dict[str, Any]:
 def print_invoice(company_id: str, order_id: str, format: str = "html", shipment_id=None, locale: str = "de") -> dict[str, Any]:
     """The invoice of an order as a printout. Reads only."""
     data = get_invoice(company_id, order_id, shipment_id)
-    return render_invoice(data, shipment_id, format, locale=locale)
+    document = render_invoice(data, shipment_id, format, locale=locale)
+    return {**document, "scope": {
+        "company_id": public_uuid(company_id, "company_id"), "order_id": data["order_id"],
+        "shipment_id": data["shipment_id"], "invoice": data["invoice"], "locale": locale,
+    }}
 
 
 def render_invoice(data, shipment_id, format, *, locale="de", reference_kind="delivery"):

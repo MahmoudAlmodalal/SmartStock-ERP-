@@ -71,12 +71,14 @@ async function send(request: SupplierPriceProposalRequest, retry: boolean) {
     alreadyApproved.value = result.status === "approved";
   } catch (failure) {
     if (id !== lifetime) return;
-    if (failure instanceof ApiError && ["stale_price_proposal", "idempotency_conflict", "supplier_price_proposal_exists"].includes(failure.code)) {
+    if (failure instanceof ApiError && failure.status === 409 &&
+        ["stale_price_proposal", "idempotency_conflict", "supplier_price_proposal_exists"].includes(failure.code)) {
       clearAttempt(request);
       snapshot.value = null;
       error.value = "changed";
     } else {
-      if (!retry && failure instanceof ApiError && !failure.uncertain) clearAttempt(request);
+      // A gateway can lose the reply after the proposal is saved; hold it for exact replay.
+      if (!retry && failure instanceof ApiError && !failure.uncertain && failure.status < 500) clearAttempt(request);
       error.value = "write";
     }
   } finally { if (id === lifetime) saving.value = false; }

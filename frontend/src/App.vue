@@ -6,7 +6,7 @@ import {
   api, ApiError, type Balance, type Context, type Location, type Movement,
   type Product, type ReceiptRequest, type ReceiptResult,
 } from "./api";
-import { applyLocale, unitLabel, dateFormat, LOCALES, locale, movementQuantityFormat, numberFormat, siteTimezone, t, type Locale } from "./i18n";
+import { applyLocale, unitLabel, dateFormat, LOCALES, locale, movementQuantityFormat, movementTimeLabel, numberFormat, siteTimezone, t, type Locale } from "./i18n";
 import ReceiptPricing from "./ReceiptPricing.vue";
 import SerialInput from "./SerialInput.vue";
 import SerialLookup from "./SerialLookup.vue";
@@ -35,7 +35,7 @@ import Quotes from "./Quotes.vue";
 import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 import { formatRoute, parseRoute, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
-import { clearPending, inspectPending, loadPending, loadPendingSku, newOperationRef, pendingKey, releaseRecordedPending, savePending } from "./pending";
+import { clearPending, inspectPending, loadPendingSku, newOperationRef, pendingKey, releaseRecordedPending, savePending } from "./pending";
 import { directReceiptQuantity } from "./unit-quantity";
 
 const ctx = ref<Context | null>(null);
@@ -82,6 +82,11 @@ function resetMovementHistory() {
 }
 
 const receiptProduct = ref<SkuSelection | null>(null);
+const receiptProductTouched = ref(false);
+function chooseReceiptProduct(product: SkuSelection | null) {
+  receiptProductTouched.value = true;
+  receiptProduct.value = product;
+}
 const receiptBarcodePending = ref(false);
 const productId = computed(() => receiptProduct.value?.product_id ?? "");
 const locationId = ref("");
@@ -105,12 +110,26 @@ const replayed = ref(false);
 const receiptReadOnly = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
 const receiptStorageError = ref(false);
+const pendingSlotBlocked = ref(false);
+function recoverLocalPending() {
+  const receiptKey = key.value;
+  if (!canReceive.value || !receiptKey) return;
+  try {
+    pending.value = inspectPending(localStorage, receiptKey, companyId.value);
+    pendingSlotBlocked.value = false;
+  } catch {
+    pendingSlotBlocked.value = true;
+  }
+}
+
 const receiptDiscardError = ref(false);
-const pendingRetryNotice = ref<"newer" | "blocked">();
+const pendingCheckNotice = ref<"newer" | "blocked">();
 const receiptResultBusy = ref(false);
 const pendingReferenceCopy = ref<"copied" | "manual">();
+const pendingHandoffCopy = ref<"copied" | "manual">();
 const receiptResultCheck = ref<{ status: "unconfirmed" | "error" } | { status: "recorded"; receipt: ReceiptResult }>();
 let receiptResultTicket = 0;
+let handoffCopyTicket = 0;
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
 const views = computed(() => permitted(caps.value, ctx.value?.blind_count_workspace === true));
@@ -136,6 +155,16 @@ const dashboard = ref("overview");
 const saving = ref(false);
 const saveFailed = ref(false);
 const stockFailed = ref(false);
+const dashboardMovements = ref<Movement[]>([]);
+const dashboardMovementBusy = ref(false);
+const dashboardMovementFailed = ref(false);
+let dashboardMovementRequest = 0;
+
+function resetDashboardMovements() {
+  dashboardMovementRequest++;
+  dashboardMovements.value = [];
+  dashboardMovementBusy.value = dashboardMovementFailed.value = false;
+}
 const balanceTotal = ref(0);
 type InstallRequest=Event & {prompt:()=>Promise<void>};
 const installer=ref<InstallRequest>();
@@ -159,6 +188,7 @@ const query = ref(new URLSearchParams(location.hash.split("?")[1]));
 const filter = ref("");
 const stockPage = ref(1);
 const stockUpdating = ref(false);
+const receivingBalanceUnavailable = ref(false);
 function navigate(target: View, q = "", stage = "") {
   const params = new URLSearchParams();
   if (q) params.set("q",q);
@@ -288,6 +318,7 @@ async function loadCompany() {
   loadingCompany.value = true;
   resetStockReport();
   receiptProduct.value = null;
+  receiptProductTouched.value = false;
   receiptBarcodePending.value = false;
   locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
   switching.value = true;
@@ -297,7 +328,9 @@ async function loadCompany() {
   locations.value = [];
   balances.value = [];
   resetMovementHistory();
+  resetDashboardMovements();
   pending.value = null;
+  pendingSlotBlocked.value = false;
   filter.value = view.value === "stock" ? query.value.get("q") ?? "" : "";
   stockPage.value = pageFromStockRoute();
   step.value = "form";
@@ -315,7 +348,7 @@ async function loadCompany() {
     if (!views.value.includes(view.value) && view.value !== "blindCount") view.value = "home";
     localStorage.setItem("smartstock:company", id);
     syncHash();
-    if (canReceive.value) pending.value = loadPending(localStorage, key.value);
+    if (canReceive.value) recoverLocalPending();
     if (view.value !== "blindCount") await refresh();
   } catch (e) {
     if (!isCurrentCompany(id, epoch)) return;
@@ -463,9 +496,39 @@ async function readStockBalances(id: string, search: string, requestedPage: numb
   return read(last);
 }
 
+function isTemporaryBalanceFailure(error: unknown): boolean {
+  return error instanceof ApiError && (error.code === "network" || error.status === 429 || error.status >= 500);
+}
+
 function retryStockRead() {
   if (view.value === "stock") refreshVisibleStock();
-  else if (view.value === "receiving") void refresh();
+  else if (view.value === "receiving" && !stockUpdating.value && !expired.value && !offline.value) {
+    if (receivingBalanceUnavailable.value) void retryReceivingBalances();
+    else void refresh();
+  }
+}
+
+async function retryReceivingBalances() {
+  const id = companyId.value;
+  const token = generation;
+  const request = ++refreshId;
+  const current = () => token === generation && id === companyId.value && request === refreshId && view.value === "receiving";
+  stockFailed.value = false;
+  receivingBalanceUnavailable.value = false;
+  stockUpdating.value = true;
+  try {
+    const result = await api.balances(id);
+    if (!current()) return;
+    balanceTotal.value = result.total;
+    balances.value = result.balances;
+  } catch (error) {
+    if (!current()) return;
+    noteSession(error);
+    receivingBalanceUnavailable.value = isTemporaryBalanceFailure(error);
+    stockFailed.value = true;
+  } finally {
+    if (current()) stockUpdating.value = false;
+  }
 }
 
 function refreshVisibleStock() {
@@ -548,39 +611,82 @@ async function refreshStockMovements(page = movementPage.value) {
   }
 }
 
+async function refreshDashboardMovements() {
+  if (view.value !== "home" || expired.value || offline.value) return;
+  const id = companyId.value;
+  const epoch = companyEpoch;
+  const token = ++dashboardMovementRequest;
+  const current = () => token === dashboardMovementRequest && isCurrentCompany(id, epoch) && view.value === "home";
+  dashboardMovementBusy.value = true;
+  dashboardMovementFailed.value = false;
+  dashboardMovements.value = [];
+  try {
+    const response = await api.movements(id);
+    if (!current()) return;
+    if (response?.page !== 1 || response.page_size !== 10 || !Array.isArray(response.movements)) {
+      throw new ApiError("server", 502, "Dashboard movements did not match the requested page.");
+    }
+    dashboardMovements.value = response.movements;
+  } catch (error) {
+    if (current()) {
+      noteSession(error);
+      dashboardMovementFailed.value = true;
+    }
+  } finally {
+    if (current()) dashboardMovementBusy.value = false;
+  }
+}
+
 async function refresh() {
   const id = companyId.value;
   const request = ++refreshId;
   const token = generation;
-  const stockView = view.value === "stock";
+  const readView = view.value;
+  const stockView = readView === "stock";
+  const balanceView = stockView || readView === "receiving";
+  const dashboardRead = readView === "home";
   const current = () => token === generation && id === companyId.value && request === refreshId &&
-    (!stockView || view.value === "stock");
+    (!balanceView || view.value === readView);
   stockFailed.value = false;
-  if (stockView) stockUpdating.value = true;
+  receivingBalanceUnavailable.value = false;
+  if (balanceView) stockUpdating.value = true;
+  if (dashboardRead) void refreshDashboardMovements();
   const requestedPage = stockView ? stockPage.value : 1;
-  const stockBalances = stockView
+  const stockBalances = (stockView
     ? readStockBalances(id, filter.value.trim(), requestedPage, current)
-    : api.balances(id);
+    : api.balances(id)
+  ).catch(error => {
+    // An unavailable balance display must not discard an independently
+    // verified catalog or shelf list. Authentication and permission failures
+    // still take the original fail-closed path.
+    if (!isTemporaryBalanceFailure(error)) throw error;
+    if (current()) {
+      noteSession(error);
+      stockFailed.value = true;
+    }
+    return null;
+  });
   if (stockView) void refreshStockMovements();
   const [p, l, b, m] = await Promise.all([
     canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
     locationsForCompany(id,token),
     stockBalances,
-    stockView ? Promise.resolve(null) : api.movements(id),
+    stockView || dashboardRead ? Promise.resolve(null) : api.movements(id),
   ]).catch((e) => {
     if (current()) { noteSession(e); stockFailed.value = true; }
     return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value, page: requestedPage }, null] as const;
   });
   if (!current()) return;
-  stockLookupsReady = !stockFailed.value;
-  if (stockView) {
-    stockUpdating.value = false;
-    if (!stockFailed.value && stockPage.value !== b.page) setStockSearchPage(b.page);
-  }
+  stockLookupsReady = !stockFailed.value || b === null;
+  receivingBalanceUnavailable.value = readView === "receiving" && b === null;
   products.value = p.products;
   locations.value = l.locations;
-  balanceTotal.value = b.total;
-  balances.value = b.balances;
+  if (b) {
+    if (stockView && !stockFailed.value && stockPage.value !== b.page) setStockSearchPage(b.page);
+    balanceTotal.value = b.total;
+    balances.value = b.balances;
+  }
+  if (balanceView) stockUpdating.value = false;
   if(view.value==="stock"){
     const position=returnPositions.get(location.hash);
     if(position?.focus) nextTick(()=>{
@@ -590,7 +696,11 @@ async function refresh() {
     });
   }
   if (m && view.value !== "stock") movements.value = m.movements;
-  if (products.value.length === 1 && !receiptProduct.value) receiptProduct.value = products.value[0];
+  // A late catalog refresh must not override a cleared selection or attach
+  // an already-entered quantity to a product the operator did not choose.
+  if (products.value.length === 1 && !receiptProduct.value && !receiptProductTouched.value && !quantity.value && step.value === "form") {
+    receiptProduct.value = products.value[0];
+  }
 }
 
 async function downloadReport() {
@@ -636,7 +746,8 @@ function validate(): boolean {
 }
 
 function toReview() {
-  if (expired.value || busy.value || pending.value || receiptBarcodePending.value || !companyReady.value) return;
+  if (expired.value || busy.value || pending.value || pendingSlotBlocked.value ||
+      receiptBarcodePending.value || !companyReady.value) return;
   error.value = null;
   receiptStorageError.value = false;
   if (validate() && receiptCost.value) step.value = "review";
@@ -660,6 +771,9 @@ async function send(request: ReceiptRequest) {
   error.value = null;
   try {
     const { status, data } = await api.postReceipt(request);
+    if (!matchesPendingReceipt(data, request) || !matchesReceiptTracking(data, request)) {
+      throw new ApiError("server", 502, "Stock receipt did not match the reviewed movement.");
+    }
     clearSettledReceipt(receiptKey, request.operation_ref);
     if (!isCurrentReceipt()) return;
     pending.value = null;
@@ -672,14 +786,16 @@ async function send(request: ReceiptRequest) {
   } catch (e) {
     if (request.company_id !== companyId.value) return;
     const failure = e as ApiError;
-    if (!failure.uncertain && failure.code !== "authentication_required") clearSettledReceipt(receiptKey, request.operation_ref);
+    // A structured gateway error can arrive after the stock movement committed.
+    const unverified = failure.uncertain || failure.status >= 500;
+    if (!unverified && failure.code !== "authentication_required") clearSettledReceipt(receiptKey, request.operation_ref);
     if (!isCurrentReceipt()) return;
     error.value = failure;
     noteSession(failure);
     if (failure.code === "authentication_required") {
       // Keep the review and the saved reference. Sending stays blocked until sign-in.
       step.value = "review";
-    } else if (failure.uncertain) {
+    } else if (unverified) {
       step.value = "form";
     } else {
       pending.value = null;
@@ -712,7 +828,7 @@ async function send(request: ReceiptRequest) {
 }
 
 function confirm() {
-  if (expired.value || busy.value || pending.value || !companyReady.value || offline.value) return;
+  if (expired.value || busy.value || pending.value || pendingSlotBlocked.value || !companyReady.value || offline.value) return;
   if (!validate()) {
     step.value = "form";
     return;
@@ -721,6 +837,22 @@ function confirm() {
   const units = reviewedUnits.value;
   if (expired.value || busy.value || pending.value || !companyReady.value || !unit || !selectedShelf.value || !units) return;
   if (offline.value || !receiptCost.value) return;
+  const receiptKey = key.value;
+  if (!receiptKey) return;
+  // A different tab may have saved a pending request while this form was in review.
+  try {
+    const existing = inspectPending(localStorage, receiptKey, companyId.value);
+    if (existing) {
+      pending.value = existing;
+      pendingCheckNotice.value = "newer";
+      step.value = "form";
+      return;
+    }
+  } catch {
+    pendingSlotBlocked.value = true;
+    step.value = "form";
+    return;
+  }
   const request: ReceiptRequest = {
     ...receiptCost.value,
     company_id: companyId.value,
@@ -733,10 +865,10 @@ function confirm() {
     ...(needsSerial.value ? { serial_numbers: serialNumbers.value } : {}),
     ...(needsBatch.value ? { batch_number: batchNumber.value.trim() } : {}),
   };
-  // Keep the reference before sending so a reload can retry the same one.
+  // Keep the reference before sending so a reload can check the same operation.
   receiptStorageError.value = false;
   try {
-    savePending(localStorage, key.value, request, product.value?.sku);
+    savePending(localStorage, receiptKey, request, product.value?.sku);
   } catch {
     receiptStorageError.value = true;
     return;
@@ -761,6 +893,44 @@ async function copyPendingReceiptReference() {
   }
 }
 
+const showPendingHandoff = computed(() => receiptResultCheck.value?.status === "unconfirmed" ||
+  receiptResultCheck.value?.status === "error" || pendingCheckNotice.value === "blocked");
+const pendingHandoffText = computed(() => {
+  const request = pending.value;
+  if (!request || !showPendingHandoff.value) return "";
+  const shelf = locations.value.find(row => row.location_id === request.location_id &&
+    row.warehouse_id === request.warehouse_id);
+  const destination = shelf?.warehouse_name && shelf.location_code
+    ? [t("colShelf") + ": " + shelf.warehouse_name + " / " + shelf.location_code]
+    : [t("pendingHandoffWarehouseId") + ": " + request.warehouse_id,
+       t("pendingHandoffShelfId") + ": " + request.location_id];
+  return [
+    t("pendingHandoffStatus"),
+    t("pendingOperationReference") + " " + request.operation_ref,
+    (pendingSku.value ? t("colSku") + ": " + pendingSku.value : t("product") + ": " + request.product_id),
+    t("colQty") + ": " + fmt(request.quantity) + " " + request.expected_unit_code,
+    ...destination,
+  ].join("\n");
+});
+async function copyPendingHandoff() {
+  const message = pendingHandoffText.value;
+  const savedKey = key.value;
+  const ref = pending.value?.operation_ref;
+  if (!message || !savedKey || !ref || !companyReady.value || expired.value || view.value !== "receiving") return;
+  const attempt = ++handoffCopyTicket;
+  const checked = receiptResultTicket;
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(message);
+      copied = true;
+    }
+  } catch { /* An exact, selectable copy remains visible if the browser declines. */ }
+  if (attempt === handoffCopyTicket && checked === receiptResultTicket && companyReady.value &&
+      key.value === savedKey && pending.value?.operation_ref === ref && view.value === "receiving" &&
+      pendingHandoffText.value === message && !expired.value) pendingHandoffCopy.value = copied ? "copied" : "manual";
+}
+
 function matchesPendingReceipt(record: ReceiptResult | undefined, request: ReceiptRequest): record is ReceiptResult {
   return typeof record?.movement_id === "string" && !!record.movement_id &&
     record.operation_ref === request.operation_ref && record.warehouse_id === request.warehouse_id &&
@@ -768,10 +938,37 @@ function matchesPendingReceipt(record: ReceiptResult | undefined, request: Recei
     record.quantity === request.quantity && record.unit === request.expected_unit_code;
 }
 
+// Direct POST returns reviewed tracking identities; the read-only status endpoint intentionally redacts them.
+function matchesReceiptTracking(record: ReceiptResult, request: ReceiptRequest): boolean {
+  if (record.batch_number !== request.batch_number) return false;
+  if (!request.serial_numbers) return record.serial_numbers === undefined;
+  const actual = record.serial_numbers;
+  if (!Array.isArray(actual) || actual.some(serial => typeof serial !== "string") ||
+      actual.length !== request.serial_numbers.length) return false;
+  const expected = [...request.serial_numbers].sort();
+  return [...actual].sort().every((serial, index) => serial === expected[index]);
+}
+
 async function checkPendingReceipt() {
   const request = pending.value;
-  if (!request || receiptResultBusy.value || busy.value || expired.value || offline.value || !companyReady.value) return;
+  if (!request || receiptResultCheck.value?.status === "recorded" || receiptResultBusy.value ||
+      busy.value || expired.value || offline.value || !companyReady.value) return;
   const initialKey = key.value;
+  if (!initialKey || request.company_id !== companyId.value || view.value !== "receiving") return;
+  pendingCheckNotice.value = undefined;
+  pendingHandoffCopy.value = undefined;
+  handoffCopyTicket++;
+  try {
+    const saved = inspectPending(localStorage, initialKey, request.company_id);
+    if (saved && saved.operation_ref !== request.operation_ref) {
+      pending.value = saved;
+      pendingCheckNotice.value = "newer";
+      return;
+    }
+  } catch {
+    pendingCheckNotice.value = "blocked";
+    return;
+  }
   const ticket = ++receiptResultTicket;
   const current = () => ticket === receiptResultTicket && key.value === initialKey && companyReady.value &&
     view.value === "receiving" && pending.value?.operation_ref === request.operation_ref;
@@ -827,41 +1024,6 @@ function viewRecordedReceipt() {
   if (!offline.value) void refresh();
 }
 
-function retryPending() {
-  const request = pending.value;
-  if (!request || !key.value || receiptResultBusy.value || busy.value || expired.value || offline.value ||
-      !companyReady.value || request.company_id !== companyId.value) return;
-  receiptDiscardError.value = false;
-  pendingRetryNotice.value = undefined;
-  try {
-    const saved = inspectPending(localStorage, key.value, request.company_id);
-    if (saved && saved.operation_ref !== request.operation_ref) {
-      pending.value = saved;
-      pendingRetryNotice.value = "newer";
-      return;
-    }
-  } catch {
-    pendingRetryNotice.value = "blocked";
-    return;
-  }
-  return send(request);
-}
-function discardPending() {
-  const saved = pending.value;
-  const initialKey = key.value;
-  if (busy.value || receiptResultBusy.value || !saved || !initialKey ||
-      !window.confirm(t("pendingDiscardConfirm"))) return;
-  if (key.value !== initialKey || pending.value?.operation_ref !== saved.operation_ref) return;
-  try {
-    clearPending(localStorage, initialKey, saved.operation_ref);
-  } catch {
-    receiptDiscardError.value = true;
-    return;
-  }
-  pending.value = null;
-  receiptDiscardError.value = false;
-  again();
-}
 function again() {
   step.value = "form";
   result.value = null;
@@ -884,12 +1046,14 @@ watch([key, () => pending.value?.operation_ref, view], () => {
   receiptResultBusy.value = false;
   receiptResultCheck.value = undefined;
   pendingReferenceCopy.value = undefined;
-  pendingRetryNotice.value = undefined;
+  pendingHandoffCopy.value = undefined;
+  pendingCheckNotice.value = undefined;
 }, { flush: "sync" });
 watch([productId, () => product.value?.tracking, () => product.value?.unit_code, locationId], () => {
   serialText.value = batchNumber.value = "";
 }, { flush: "sync" });
 watch(view, (next, previous) => {
+  if (next !== "home") resetDashboardMovements();
   if (previous === "stock" && next !== "stock") {
     resetStockReport();
     resetMovementHistory();
@@ -933,7 +1097,7 @@ const input = "field";
 const button = "action";
 const movementColumns=computed(()=>[
   {id:"sku",title:t("colSku"),value:(m:Movement)=>m.sku || "–"},
-  {id:"time",title:t("colWhen"),value:(m:Movement)=>m.posted_at,display:(m:Movement)=>when(m.posted_at)},
+  {id:"time",title:t("colWhen"),value:(m:Movement)=>m.posted_at,display:(m:Movement)=>movementTimeLabel(m.posted_at,m.posted_at_site)},
   {id:"shelf",title:t("colShelf"),value:(m:Movement)=>{
     const location = shelfName(m.location_id);
     return [m.warehouse_name || location.warehouse, m.location_code || location.code].filter(Boolean).join(" · ");
@@ -1015,8 +1179,10 @@ const movementColumns=computed(()=>[
             data-test="open-pending-receipt">{{ t("openPendingReceipt") }}</a>
         </aside>
         <Dashboard v-if="view === 'home'" :key="companyId" :company-id="companyId" :role="current?.role ?? ''" :views="views" :selected="dashboard"
-          :movements="movements" :stock-failed="stockFailed" :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refresh" />
-        <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }}
+          :movements="dashboardMovements" :movement-busy="dashboardMovementBusy" :movement-failed="dashboardMovementFailed"
+          :movement-refresh-disabled="expired || offline"
+          :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refreshDashboardMovements" />
+        <div v-if="stockFailed && (view === 'stock' || (view === 'receiving' && !receivingBalanceUnavailable))" role="alert">{{ t("loadFailed") }}
           <button type="button" class="underline" data-test="stock-read-retry" :disabled="expired || offline" @click="retryStockRead">{{ t("retry") }}</button>
         </div>
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
@@ -1029,20 +1195,32 @@ const movementColumns=computed(()=>[
         <AssignedFulfillment v-if="view === 'orders' && !canManageOrders && (caps.includes('pick_orders') || caps.includes('dispatch_orders'))"
           :key="companyId + ':' + ctx.user.login" :company-id="companyId" :caps="caps" />
         <Orders :initial-invoice="query.get('invoice') ?? ''" :caps="caps" :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" :initial-order-id="query.get('record') ?? undefined" v-if="view === 'orders' && canManageOrders" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required"
+          :fulfillment-preview-enabled="!expired && companyReady && canManageOrders && ctx.order_fulfillment_rehearsal === true"
           :printing-allowed="!expired" :assigned-reference-issuance="ctx.assigned_pick_reference_issuance === true && !expired" @session-changed="noteSession" />
-        <Finance v-if="view === 'finance'" :key="companyId+query.toString()" :record="query.get('record')??''" :company-id="companyId" />
+        <Finance v-if="view === 'finance'" :key="companyId+query.toString()" :record="query.get('record')??''" :company-id="companyId"
+          :receivables-rehearsal="!expired && ctx.company_id === companyId && ctx.receivables_rehearsal === true"
+          :payables-rehearsal="!expired && ctx.company_id === companyId && ctx.payables_cutoff_rehearsal === true"
+          :profitability-order="!expired && ctx.company_id === companyId ? ctx.profitability_rehearsal_order_id : undefined" />
         <Reports :user-login="ctx.user.login" v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
         <Quotes :user-login="ctx.user.login" v-if="view === 'quotes'" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :printing-allowed="!expired" />
-        <Repairs :user-login="ctx.user.login" v-if="view === 'repairs' && canManageOrders" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
+        <Repairs :user-login="ctx.user.login" v-if="view === 'repairs' && canManageOrders" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" :printing-allowed="!expired" />
+        <Catalog :user-login="ctx.user.login" :record="query.get('record')??''" :reorder="query.get('reorder')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId"
+          :import-review-enabled="companyReady && !expired && caps.includes('manage_catalog')" @session-changed="noteSession" />
         <Warehouse :warehouse="query.get('warehouse') ?? ''" :shelf="query.get('shelf') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" @session-changed="noteSession" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" :can-review-supplier-prices="ctx.supplier_price_review === true" @ownership-changed="refreshCapabilities(true)" />
+        <section v-if="pendingSlotBlocked && canReceive && view === 'receiving'" role="alert" class="panel" data-test="pending-slot-blocked">
+          <p>{{ t("pendingSlotBlocked") }}</p>
+          <button type="button" class="action" :disabled="expired || !companyReady || busy"
+            data-test="pending-slot-recheck" @click="recoverLocalPending">{{ t("pendingSlotRecheck") }}</button>
+        </section>
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
-          <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
-          <p class="mt-1 text-sm">{{ t("pendingDiscardNote") }}</p>
+          <template v-if="receiptResultCheck?.status !== 'recorded'">
+            <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
+          </template>
           <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
-          <p v-if="pendingRetryNotice" class="mt-1 text-sm" role="status" data-test="pending-retry-notice">
-            {{ t(pendingRetryNotice === "newer" ? "pendingRetryNewer" : "pendingRetryStorageBlocked") }}
+          <p v-if="pendingCheckNotice" class="mt-1 text-sm" role="status" data-test="pending-check-notice">
+            {{ t(pendingCheckNotice === "newer" ? "pendingCheckNewer" : "pendingCheckStorageBlocked") }}
           </p>
           <p v-if="pendingSku" class="mt-1 text-sm">{{ t("colSku") }}: <bdi class="code" data-test="pending-receipt-sku">{{ pendingSku }}</bdi></p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ unitLabel(pending.expected_unit_code) }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
@@ -1057,14 +1235,21 @@ const movementColumns=computed(()=>[
             {{ receiptResultCheck.status === "recorded" ? t("pendingResultRecorded", { reference: receiptResultCheck.receipt.movement_id }) :
               t(receiptResultCheck.status === "unconfirmed" ? "pendingResultUnconfirmed" : "pendingResultFailed") }}
           </p>
+          <div v-if="showPendingHandoff && !expired" class="mt-2 text-sm" data-test="pending-operations-handoff">
+            <p>{{ t("pendingOperationsHandoff") }}</p>
+            <button type="button" class="min-h-11 underline" data-test="copy-operations-handoff" @click="copyPendingHandoff">
+              {{ t("copyPendingHandoff") }}
+            </button>
+            <p v-if="pendingHandoffCopy" role="status" data-test="pending-handoff-copy-status">
+              {{ t(pendingHandoffCopy === "copied" ? "pendingHandoffCopied" : "pendingHandoffCopyManual") }}
+            </p>
+            <pre v-if="pendingHandoffCopy === 'manual'" class="whitespace-pre-wrap break-all select-all" data-test="pending-handoff-text">{{ pendingHandoffText }}</pre>
+          </div>
           <div class="mt-3 flex flex-wrap gap-3">
-            <button :class="[button, 'border border-slate-500']" :disabled="receiptResultBusy || busy || expired || offline"
-              data-test="receipt-check-result" @click="checkPendingReceipt">{{ t(receiptResultBusy ? "loading" : "pendingCheckResult") }}</button>
-            <button v-if="receiptResultCheck?.status === 'recorded'" :class="[button, 'border border-slate-500']"
+            <button v-if="receiptResultCheck?.status === 'recorded'" :class="[button, 'bg-blue-700 text-white']"
               :disabled="busy || expired || receiptResultBusy" data-test="view-recorded-receipt" @click="viewRecordedReceipt">{{ t("viewRecordedReceipt") }}</button>
-            <button :class="[button, 'bg-blue-700 text-white']" :disabled="receiptResultBusy || busy || expired || offline" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
-            <button :class="[button, 'border border-slate-500']" :disabled="busy || receiptResultBusy"
-              data-test="discard-pending-receipt" @click="discardPending">{{ t("pendingDiscard") }}</button>
+            <button v-else :class="[button, 'bg-blue-700 text-white']" :disabled="receiptResultBusy || busy || expired || offline"
+              data-test="receipt-check-result" @click="checkPendingReceipt">{{ t(receiptResultBusy ? "loading" : "pendingCheckResult") }}</button>
           </div>
         </section>
 
@@ -1104,7 +1289,8 @@ const movementColumns=computed(()=>[
               v-model="receiptCost" :company="companyId" :warehouse="selectedShelf.warehouse_id" :product="productId"
               :quantity="Number(quantity)" :review="step === 'review'" />
             <template v-if="step === 'form'">
-              <ActiveSkuPicker v-model="receiptProduct" :company-id="companyId" :products="products" select-exact-barcode
+              <ActiveSkuPicker :model-value="receiptProduct" @update:model-value="chooseReceiptProduct"
+                :company-id="companyId" :products="products" select-exact-barcode
                 @barcode-selected="quantity = ''" @barcode-rejected="quantity = ''"
                 @barcode-pending="receiptBarcodePending = $event" search-test="receiving" select-test="product" :input-class="input" :button-class="button"
                 :invalid="fieldErrors.product" :described-by="fieldErrors.product ? 'e-product' : undefined"
@@ -1139,7 +1325,7 @@ const movementColumns=computed(()=>[
                 <span v-if="fieldErrors.batch" class="text-sm text-red-800 dark:text-red-300">{{ t("receiptBatchError") }}</span>
               </label>
 
-              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending || !receiptCost || receiptBarcodePending" data-test="review">{{ t("review") }}</button>
+              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending || pendingSlotBlocked || !receiptCost || receiptBarcodePending" data-test="review">{{ t("review") }}</button>
             </template>
 
             <template v-else>
@@ -1150,7 +1336,7 @@ const movementColumns=computed(()=>[
               <p v-if="needsSerial" class="break-words text-sm">{{ t("trackingSerialNumber") }} · <span class="code">{{ serialNumbers.join(", ") }}</span></p>
               <p v-if="receiptStorageError" role="alert" class="text-sm text-red-800 dark:text-red-300" data-test="receipt-storage-error">{{ t("receiptStorageError") }}</p>
               <div class="flex gap-3">
-                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || offline || expired || !!pending || !receiptCost" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || offline || expired || !!pending || pendingSlotBlocked || !receiptCost" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="step = 'form'">{{ t("edit") }}</button>
               </div>
             </template>
@@ -1159,11 +1345,17 @@ const movementColumns=computed(()=>[
 
         <a v-if="view === 'receiving' && caps.includes('manage_catalog')" class="action" :href="formatRoute({ companyId, view: 'catalog' })">{{ t("pcSupplier") }}</a>
         <Delivery v-if="view === 'receiving' && canReceive" :key="companyId+query.toString()" :delivery="query.get('delivery') ?? ''" :initial-shelf="query.get('shelf') ?? ''" :company="companyId" :login="ctx.user.login"
-          :products="products" :locations="locations" :blocked="!!pending || expired || busy" @posted="refresh" />
+          :products="products" :locations="locations" :blocked="!!pending || pendingSlotBlocked || expired || busy" @posted="refresh" />
         <AssignedPickPreview v-if="view === 'stock' && ctx.assigned_pick_preview === true && !expired"
           :key="companyId + ctx.user.login" :company-id="companyId" :login="ctx.user.login" @session-changed="noteSession" />
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
+          <div v-if="view === 'receiving' && receivingBalanceUnavailable && stockFailed" role="alert"
+            class="mb-2 text-sm" data-test="receiving-balance-error">
+            <p>{{ t("receivingBalanceUnavailable") }}</p>
+            <button type="button" class="action mt-1" data-test="stock-read-retry"
+              :disabled="expired || offline" @click="retryStockRead">{{ t("retry") }}</button>
+          </div>
           <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending"
             :aria-describedby="filter.trim() ? 'stock-report-scope' : undefined" @click="downloadReport">{{ t("reportDownload") }}</button>
           <p v-if="view === 'stock' && filter.trim()" id="stock-report-scope" class="mb-2 subtle" data-test="stock-report-scope">{{ t("reportDownloadFullScope") }}</p>
@@ -1171,11 +1363,11 @@ const movementColumns=computed(()=>[
           <button v-if="view === 'stock'" type="button" class="mb-2 ms-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="stock-refresh"
             :disabled="stockUpdating || expired || offline" @click="refreshVisibleStock">{{ t("stockRefresh") }}</button>
           <label v-if="view === 'stock'" class="stock-filter"><Search :size="18"/><input type="search" v-model="filter" @input="searchStock()" @keydown.enter.prevent="submitStockSearch" data-test="stock-filter" :aria-label="t('stockQuery')" :placeholder="t('stockQuery')" /></label>
-          <p v-if="view === 'stock' && stockUpdating" role="status" class="subtle" data-test="stock-updating">{{ t("loading") }}</p>
+          <p v-if="stockUpdating" role="status" class="subtle" data-test="stock-updating">{{ t("loading") }}</p>
           <Pager v-if="view === 'stock' && !stockUpdating && !stockFailed" :total="balanceTotal" :page="stockPage" @change="searchStock" />
-          <p v-if="balances.length < balanceTotal && (view !== 'stock' || (!stockUpdating && !stockFailed))" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
-          <p v-if="!stockFailed && (view !== 'stock' || !stockUpdating) && !balances.length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
-          <div v-for="b in (view === 'stock' && (stockUpdating || stockFailed) ? [] : balances)" :key="b.product_id" class="mb-3" data-test="balance">
+          <p v-if="!stockFailed && !stockUpdating && balances.length < balanceTotal" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
+          <p v-if="!stockFailed && !stockUpdating && !balances.length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
+          <div v-for="b in (stockFailed || stockUpdating ? [] : balances)" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="balance-line"><span class="code">{{ b.sku }}</span><span>{{ t("statAvailable") }} <strong class="num">{{ fmt(b.available_quantity) }}</strong></span>
               <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ unitLabel(b.unit_code) }}</span>
               <button v-if="view === 'stock'" type="button" class="action" :disabled="expired || offline"

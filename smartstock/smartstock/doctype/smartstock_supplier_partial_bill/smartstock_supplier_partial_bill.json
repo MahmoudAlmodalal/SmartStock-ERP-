@@ -1,0 +1,20 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": ["company", "supplier_order", "native_supplier", "reference", "reference_key", "request_fingerprint", "purchase_invoice", "currency", "amount"],
+  "fields": [
+    {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "SmartStock Company", "reqd": 1, "read_only": 1},
+    {"fieldname": "supplier_order", "fieldtype": "Link", "label": "Supplier order", "options": "SmartStock Supplier Order", "reqd": 1, "search_index": 1, "read_only": 1},
+    {"fieldname": "native_supplier", "fieldtype": "Link", "label": "Native supplier", "options": "Supplier", "reqd": 1, "read_only": 1},
+    {"fieldname": "reference", "fieldtype": "Data", "label": "Supplier bill reference", "reqd": 1, "read_only": 1},
+    {"fieldname": "reference_key", "fieldtype": "Data", "label": "Supplier bill reference key", "reqd": 1, "unique": 1, "read_only": 1},
+    {"fieldname": "request_fingerprint", "fieldtype": "Data", "label": "Exact bill request fingerprint", "reqd": 1, "read_only": 1},
+    {"fieldname": "purchase_invoice", "fieldtype": "Link", "label": "Purchase invoice", "options": "Purchase Invoice", "reqd": 1, "unique": 1, "read_only": 1},
+    {"fieldname": "currency", "fieldtype": "Link", "label": "Currency", "options": "Currency", "reqd": 1, "read_only": 1},
+    {"fieldname": "amount", "fieldtype": "Data", "label": "Verified total", "reqd": 1, "read_only": 1}
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Supplier Partial Bill",
+  "permissions": [{"role": "System Manager", "read": 1}]
+}

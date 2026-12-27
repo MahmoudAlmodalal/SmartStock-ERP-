@@ -65,6 +65,8 @@ class TestStockAgeingLabels(unittest.TestCase):
         ):
             def data():
                 exported = operations_report.stock_ageing("fixture-a", "2026-12-15")
+                self.assertEqual((exported["company_id"], exported["as_of"], exported["filename"]),
+                                 ("fixture-a", "2026-12-15", "stock-ageing-2026-12-15.csv"))
                 return [(row["warehouse"], row["shelf"], row["quantity"])
                         for row in csv.DictReader(StringIO(exported["csv"]))]
 

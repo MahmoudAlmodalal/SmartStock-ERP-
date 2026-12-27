@@ -82,7 +82,7 @@ def serial_rows():
             for row in components()]
 
 
-def test_rows(sequence=1, result="pass", checks=REQUIRED_TESTS):
+def assembly_test_rows(sequence=1, result="pass", checks=REQUIRED_TESTS):
     return [{"check": check, "result": result,
              "evidence_reference": f"EV-{check}",
              "technician": "tech@example.com", "sequence": sequence}
@@ -167,7 +167,7 @@ class FinishPreview(WiringCase):
             device_id="DEV-1", serials=serial_rows(),
             reservations=[{"component_type": row["component_type"],
                            "sku": row["sku"]} for row in components()],
-            tests=test_rows(), technician="tech@example.com",
+            tests=assembly_test_rows(), technician="tech@example.com",
             labor_minutes=90)
         payload.update(overrides)
         return payload
@@ -180,7 +180,7 @@ class FinishPreview(WiringCase):
         self.assertEqual(result["total_labor_minutes"], 90)
 
     def test_failed_qc_and_stale_retest_block(self):
-        tests = test_rows()
+        tests = assembly_test_rows()
         tests[0] = dict(tests[0], result="fail")
         self.assertIn("qc_not_passed", self.refused(
             wiring.preview_finish, self.finish_body(tests=tests)))
@@ -189,7 +189,7 @@ class FinishPreview(WiringCase):
             wiring.preview_finish,
             self.finish_body(correction_sequence=1)))
         result = self.run_wiring(wiring.preview_finish, self.finish_body(
-            tests=test_rows(sequence=2), correction_sequence=1))
+            tests=assembly_test_rows(sequence=2), correction_sequence=1))
         self.assertEqual(result["device_id"], "DEV-1")
 
     def test_quarantined_serial_and_unreserved_block(self):

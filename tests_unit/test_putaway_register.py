@@ -64,6 +64,15 @@ class TestPutAwayRegister(unittest.TestCase):
         self.db.set_value.assert_not_called()
         self.db.commit.assert_not_called()
 
+    def test_locked_register_recovery_verifies_native_movement_in_the_same_current_snapshot(self):
+        move = register.recover_registered_putaway(self.route, REF, "receipt", "source-line", 2, for_update=True)
+        self.assertEqual(move, PutAwayMovement("movement", "movement-line", 2))
+        self.db.get_value.assert_called_once_with(
+            register.DOCTYPE, {"company": COMPANY, "operation_key": self.key}, list(register.FIELDS),
+            as_dict=True, for_update=True,
+        )
+        self.verify.assert_called_once_with(self.route, "movement", 2, for_update=True)
+
     def test_unknown_key_is_not_a_verified_transfer(self):
         self.db.get_value.return_value = None
         self.assertIsNone(self.recover())

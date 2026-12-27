@@ -74,7 +74,7 @@ const quote = () => run(async () => {
     label.value = result;
     openedQuote.value = false;
   } catch (e) {
-    if (!(e instanceof ApiError) || e.uncertain || e.code === "carrier_review") {
+    if (!(e instanceof ApiError) || e.uncertain || e.status >= 500 || e.code === "carrier_review") {
       label.value = null;
       openedQuote.value = false;
       statusNeeded.value = quoteStatusNeeded.value = true;
@@ -93,14 +93,14 @@ const purchase = () => run(async () => {
     }
     label.value = result;
   } catch (e) {
-    if (e instanceof ApiError && e.code === "carrier_quote_expired" && label.value?.rate_id === rate) {
+    if (e instanceof ApiError && e.status === 409 && e.code === "carrier_quote_expired" && label.value?.rate_id === rate) {
       label.value = { ...label.value, quote_expired: true };
       return;
     }
     label.value = null;
     openedQuote.value = false;
     statusNeeded.value = true;
-    purchaseUnclear.value = !(e instanceof ApiError) || e.uncertain;
+    purchaseUnclear.value = !(e instanceof ApiError) || e.uncertain || e.status >= 500;
     throw e;
   }
 });

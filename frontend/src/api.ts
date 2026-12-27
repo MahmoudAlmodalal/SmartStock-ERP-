@@ -1,4 +1,5 @@
 import { locale } from "./i18n";
+import type { DraftCatalogRow } from "./catalog-review-csv";
 
 export type ApiErrorCode =
   | "receivables_configuration" | "advance_active"
@@ -16,6 +17,7 @@ export type ApiErrorCode =
   | "receipt_rate_missing"
   | "receipt_exceeds_order"
   | "supplier_order_changed"
+  | "pick_reservation_changed"
   | "supplier_credit_review_required"
   | "stale_price_proposal"
   | "stale_company_profile"
@@ -94,11 +96,20 @@ export type ApiErrorCode =
   | "terminal_duplicate"
   | "warehouse_expansion_restricted"
   | "datev_empty"
+  | "receivables_rehearsal_unavailable"
+  | "payables_cutoff_unavailable"
+  | "profitability_rehearsal_unavailable"
+  | "order_cost_rehearsal_unavailable"
+  | "payables_cutoff_unverified"
+  | "receivables_unverified"
+  | "return_quantity_conflict"
   | "return_quarantine_unavailable"
   | "payables_configuration"
   | "receipt_unconfirmed"
   | "operation_unconfirmed"
   | "change_unconfirmed"
+  | "supplier_payment_draft_mismatch"
+  | "supplier_payment_invoice_changed"
   | "server"
   | "unknown";
 
@@ -121,6 +132,12 @@ export class ApiError extends Error {
 const KNOWN: ApiErrorCode[] = [
   "receivables_configuration", "advance_active",
   "exchange_rate_missing", "exchange_rate_changed", "accounting_conflict", "accounting_review",
+  "receivables_rehearsal_unavailable",
+  "payables_cutoff_unavailable",
+  "profitability_rehearsal_unavailable",
+  "order_cost_rehearsal_unavailable",
+  "payables_cutoff_unverified",
+  "receivables_unverified",
   "stale_price_proposal",
   "stale_company_profile",
   "supplier_price_proposal_exists",
@@ -184,8 +201,11 @@ const KNOWN: ApiErrorCode[] = [
   "terminal_duplicate",
   "warehouse_expansion_restricted",
   "datev_empty",
+  "return_quantity_conflict",
   "return_quarantine_unavailable",
   "payables_configuration",
+  "supplier_payment_draft_mismatch",
+  "supplier_payment_invoice_changed",
   "authentication_required",
   "permission_denied",
   "company_inactive",
@@ -199,6 +219,7 @@ const KNOWN: ApiErrorCode[] = [
   "receipt_rate_missing",
   "receipt_exceeds_order",
   "supplier_order_changed",
+  "pick_reservation_changed",
   "supplier_credit_review_required",
   "stock_in_use",
   "unit_mismatch",
@@ -249,7 +270,7 @@ function serviceFailure(method: "GET" | "POST", name: string, params: Record<str
   return new ApiError(code, status, "Submission not confirmed.");
 }
 
-async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>, cache?: RequestCache): Promise<{ status: number; data: T }> {
+async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>, cache?: RequestCache, signal?: AbortSignal): Promise<{ status: number; data: T }> {
   const clean = Object.fromEntries(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ""),
   );
@@ -260,6 +281,7 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
       method,
       credentials: "same-origin",
       cache,
+      ...(signal ? { signal } : {}),
       headers: {
         Accept: "application/json",
         ...(method === "POST"
@@ -287,9 +309,45 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
   return { status: response.status, data: body.message as T };
 }
 
+const CATALOG_REVIEW_REASONS = ["invalid_row", "unknown_field", "invalid_field", "existing_value", "repeated_value"] as const;
+export interface CatalogImportReview {
+  rows: number;
+  valid: number;
+  errors: { row: number; field: string; message: string; reason?: typeof CATALOG_REVIEW_REASONS[number]; related_row?: number }[];
+}
+
+function readCatalogImportReview(data: unknown, expectedRows: number): CatalogImportReview {
+  const invalid = () => new ApiError("server", 502, "Invalid catalog review response.");
+  const result = data as Partial<CatalogImportReview> | null | undefined;
+  if (!result || result.rows !== expectedRows || typeof result.valid !== "number" ||
+      !Number.isInteger(result.valid) || result.valid < 0 || result.valid > expectedRows ||
+      !Array.isArray(result.errors) || result.errors.length > expectedRows * 7) throw invalid();
+  const invalidRows = new Set<number>();
+  const errors: CatalogImportReview["errors"] = result.errors.map(entry => {
+    if (!entry || !Number.isInteger(entry.row) || entry.row < 1 || entry.row > expectedRows ||
+        typeof entry.field !== "string" || !entry.field.trim() || entry.field.length > 64 ||
+        typeof entry.message !== "string" || !entry.message.trim() || entry.message.length > 240) throw invalid();
+    if (entry.reason !== undefined && !CATALOG_REVIEW_REASONS.includes(entry.reason)) throw invalid();
+    if (entry.reason === "repeated_value") {
+      if (typeof entry.related_row !== "number" || !Number.isInteger(entry.related_row) ||
+          entry.related_row < 1 || entry.related_row >= entry.row) throw invalid();
+    } else if (entry.related_row !== undefined) throw invalid();
+    invalidRows.add(entry.row);
+    return { row: entry.row, field: entry.field, message: entry.message,
+      ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
+      ...(entry.related_row !== undefined ? { related_row: entry.related_row } : {}) };
+  });
+  if (invalidRows.size !== expectedRows - result.valid) throw invalid();
+  return { rows: expectedRows, valid: result.valid, errors };
+}
+
 export interface Capabilities { company_id: string; capabilities: string[] }
 export interface Context {
   site_timezone?: string;
+  receivables_rehearsal?: true;
+  payables_cutoff_rehearsal?: true;
+  profitability_rehearsal_order_id?: string;
+  order_fulfillment_rehearsal?: true;
   user: { login: string; name: string };
   companies: { company_id: string; name: string; role: string }[];
   company_id?: string;
@@ -392,6 +450,42 @@ export interface RepairReplacement {
 }
 export type RepairDetail = Repair & { customer_phone?: string | null; invoice_summary?: (SaleTotal & {items: {name: string; quantity: number}[]}) | null; replacements?: RepairReplacement[]; installations?: RepairInstallation[]; requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified"; part_serial?: string } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
+export interface SupplierPayableChoices {
+  company_id: string; search: string; business_date: string; has_more: boolean;
+  suppliers: { supplier_id: string; display_name: string }[];
+}
+export interface SupplierPayableSnapshot {
+  company_id: string; supplier_id: string; as_of: string;
+  invoices: { voucher: string; currency: string; due_date: string; billed: string;
+    allocated_payments: string; allocated_credits: string; outstanding: string }[];
+  unallocated_advances: { voucher: string; currency: string; unused: string }[];
+  unallocated_credit_notes: { voucher: string; invoice: string; currency: string; unused: string }[];
+}
+
+export interface OrderProfitabilityRehearsal {
+  company_id: string;
+  order_id: string;
+  currency: string;
+  net_revenue: string | null;
+  net_cogs: string | null;
+  gross_profit: string | null;
+  gross_profit_pct: string | null;
+  net_carrier_cost: string | null;
+  contribution_after_freight: string | null;
+  contribution_pct: string | null;
+  missing_sources: ("revenue" | "cost" | "carrier")[];
+  rehearsal_only: true;
+}
+
+export interface ReceivablesRehearsal {
+  company_id: string;
+  as_of: string;
+  customer_id: string;
+  invoices: { voucher: string; currency: string; due_date: string; billed: string; allocated_payments: string;
+    allocated_credits: string; outstanding: string }[];
+  unallocated_receipts: { voucher: string; currency: string; unused: string }[];
+  unallocated_credit_notes: { voucher: string; invoice: string; currency: string; unused: string }[];
+}
 export interface SalesCustomer { phone?: string | null; customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; revision?: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }
 export type QuoteSubmission = {
@@ -444,6 +538,46 @@ type ComponentAction = BuildRequest & { item_code: string; serial: string; opera
 
 export interface SaleTotal { total: string; currency: string }
 export interface Order extends PaymentBalance { sale?: SaleTotal | null; ready_for_pickup?: boolean; display_code?: string; order_source?:string; recipient_name?:string; customer_phone?:string; notes?:string; currency?:string; order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; build?: Build | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface FulfillmentRehearsalLine {
+  line_number: number;
+  sku: string;
+  ordered: number;
+  shelf_reserved: number;
+  staged: number;
+  shipped: number;
+  unclassified: number;
+}
+export interface FulfillmentRehearsal {
+  company_id: string;
+  order_id: string;
+  lines: FulfillmentRehearsalLine[];
+}
+
+function readFulfillmentRehearsal(data: unknown, company_id: string, order_id: string): FulfillmentRehearsal {
+  const invalid = () => new ApiError("server", 502, "The fulfillment snapshot could not be verified.");
+  const snapshot = data as Partial<FulfillmentRehearsal> | null | undefined;
+  if (snapshot?.company_id !== company_id || snapshot.order_id !== order_id ||
+      !Array.isArray(snapshot.lines) || snapshot.lines.length < 1 || snapshot.lines.length > 100) throw invalid();
+  const whole = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  const lines = snapshot.lines.map((row, index) => {
+    if (!row || typeof row !== "object") throw invalid();
+    const { line_number, sku, ordered, shelf_reserved, staged, shipped, unclassified } = row;
+    if (line_number !== index + 1 || typeof sku !== "string" || !sku.trim() ||
+        !whole(ordered) || ordered === 0 || !whole(shelf_reserved) || !whole(staged) ||
+        !whole(shipped) || !whole(unclassified)) throw invalid();
+    // Subtract only verified whole units from a non-negative balance.
+    let remainder = ordered;
+    for (const units of [shelf_reserved, staged, shipped, unclassified]) {
+      if (units > remainder) throw invalid();
+      remainder -= units;
+    }
+    if (remainder !== 0) throw invalid();
+    return { line_number, sku, ordered, shelf_reserved, staged, shipped, unclassified };
+  });
+  return { company_id, order_id, lines };
+}
+
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
 export interface CarrierLabel { carrier: string; quote_expired?: boolean; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
 type ShipmentScope = { company_id: string; order_id: string; shipment_id?: string };
@@ -452,6 +586,10 @@ export interface ReturnOption {
   item_code: string; sku: string; quantity: number; tracking?: "serial" | "batch"; serial_numbers?: string[];
   batches?: { batch_id: string; batch_number: string; quantity: number }[];
 }
+export type ReturnInspectionAcknowledgement = {
+  status: string; order_id: string; return_id: string | null; delivery_return: string;
+  disposition: "restock" | "scrap"; credit_note: string | null;
+};
 export interface ShipmentReturn { return_id: string | null; delivery_return: string; posting_date: string; credit_note: string | null; disposition: "restock" | "scrap" | null; stock_entry: string | null; lines: { sku: string; quantity: number; serial_numbers?: string[]; batch_numbers?: string[] }[] }
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
 export interface InboxEvent {
@@ -486,7 +624,7 @@ export interface BatchSummary {invoice_count:number; credit_count:number; totals
 export interface QuickProduct {product_id:string;sku:string;name:string;unit_price:string|null;shelves:{warehouse:string;code:string;available:number}[]}
 export interface QuickCustomer {customer_id:string;display_name:string;phone:string}
 export interface DatevBatch { provider?:string; file_format?:string; summary?:BatchSummary; batch_id: string; period_start: string; period_end: string; status: "prepared" | "accepted" | "rejected" | "voided"; decision_reference: string | null; row_count: number; file_sha256: string }
-export interface OperationsSummary { business_date: string; period_start: string; period_end: string; sales: { currency: string; total: string; base_total?:string; base_currency?:string }[]; purchases: { currency: string; total: string; base_total?:string; base_currency?:string }[]; orders_waiting: number; supplier_orders_waiting: number; stock: { on_hand: string; reserved: string; unavailable: string; value: string | null; currency: string } }
+export interface OperationsSummary { company_id: string; business_date: string; period_start: string; period_end: string; sales: { currency: string; total: string; base_total?:string; base_currency?:string }[]; purchases: { currency: string; total: string; base_total?:string; base_currency?:string }[]; orders_waiting: number; supplier_orders_waiting: number; stock: { on_hand: string; reserved: string; unavailable: string; value: string | null; currency: string } }
 export interface ManufacturingOverview {
   currency: string;
   work_orders: {
@@ -523,7 +661,14 @@ export interface SupplierPriceProposal { proposal_id: string; order_id: string; 
 export interface SupplierPriceReview { proposal_id: string; order_id: string; product_id: string; sku?: string | null; currency: string;
   open_units: number; current_unit_rate: string; proposed_unit_rate: string; price_revision: number;
   reason: string; proposed_by: string; state: "pending" | "approved" | "unavailable"; }
-export interface SupplierOrder { currency?:string; base_total?:string; base_currency?:string; exchange_rate?:string; order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; has_serial_no?: boolean; has_batch_no?: boolean; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null; agreed_unit_rate?: string }[]; agreed_currency?: string; agreement_unavailable?: boolean; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
+export interface SupplierPartialBillReview {
+  order_id: string; currency: string; native_preview_available?: true;
+  invoices: { purchase_invoice: string; reference: string; amount: string; outstanding_amount: string }[];
+  receipt_lines: { receipt_line_id: string; stock_entry: string; product_id: string;
+    received_quantity: number; billed_quantity: number; unbilled_quantity: number; unit_rate: string }[];
+}
+export type SupplierNativeBillPreview = SupplierBillPreview & { native_grand_total: string; posted: false };
+export interface SupplierOrder { partial_bill_review_available?: boolean; currency?:string; base_total?:string; base_currency?:string; exchange_rate?:string; order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; has_serial_no?: boolean; has_batch_no?: boolean; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null; agreed_unit_rate?: string }[]; agreed_currency?: string; agreement_unavailable?: boolean; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 type BlindCountCompany = { company_id: string };
 export type BlindCountSelection = BlindCountCompany & { location_id: string; product_id: string };
@@ -553,6 +698,25 @@ export interface Balance {
   product_id: string; sku: string; unit_code: string; name?: string; total_quantity: string; reserved_quantity: string; available_quantity: string;
   locations: { location_id: string; warehouse_id: string; location_code: string; quantity: string }[];
 }
+type BalancePage = { balances: Balance[]; page: number; page_size: number; total: number };
+
+export function isStockQuantity(value: unknown): boolean {
+  // ERPNext emits decimal text. Never let a blank string become a real zero.
+  return typeof value === "string" && value.length <= 64 && value.trim() === value &&
+    /^-?\d+(?:\.\d+)?$/.test(value);
+}
+
+function verifiedBalancePage(result: BalancePage, requestedPage: number): BalancePage {
+  if (result?.page !== requestedPage || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
+      !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.balances) ||
+      !result.balances.every(balance => !!balance &&
+        [balance.total_quantity, balance.reserved_quantity, balance.available_quantity].every(isStockQuantity) &&
+        Array.isArray(balance.locations) && balance.locations.every(location => !!location && isStockQuantity(location.quantity)))) {
+    throw new ApiError("server", 502, "Product balances did not match the requested page or quantity format.");
+  }
+  return result;
+}
+
 export interface ShelfItem {
   product_id: string | null; sku: string; name: string; unit_code: string;
   quantity: string; reserved_quantity: string; available_quantity: string;
@@ -577,7 +741,7 @@ export interface ShelfContents {
   page: number; page_size: number; total: number;
 }
 export interface Movement {
-  movement_id: string; posted_at: string; type: string; operation_ref: string | null;
+  movement_id: string; posted_at: string; posted_at_site?: string; type: string; operation_ref: string | null;
   actor: string | null; product_id: string; sku?: string; warehouse_id: string; warehouse_name?: string;
   location_id: string; location_code?: string; unit: string; quantity: string;
 }
@@ -687,8 +851,15 @@ export const api = {
     call<Preference>("GET","workspace_preference",{company_id,category}).then(r=>r.data),
   savePreference: (company_id:string,category:string,revision:number,value:Record<string,unknown>) =>
     call<Preference>("POST","save_workspace",{company_id,category,revision,value}).then(r=>r.data),
-  backlog: (company_id:string) =>
-    call<{days:{day:string;orders:number;purchases:number;captured:string}[]}>("GET","backlog_history",{company_id}).then(r=>r.data.days),
+  backlog: (company_id: string) =>
+    call<{ company_id: string; days: { day: string; orders: number; purchases: number; captured: string }[] }>(
+      "GET", "backlog_history", { company_id }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || !Array.isArray(data.days)) {
+        throw new ApiError("server", 502, "Backlog history did not match the requested company.");
+      }
+      return data.days;
+    }),
   repairs: (company_id: string, page = 1, serial_number = "", search?:string) =>
     call<{ repairs: Repair[]; page: number; has_more: boolean; diagnosis_only: boolean }>("GET", "list_repairs", { company_id, page, serial_number, search }).then((r) => r.data),
   repairDetail: (company_id: string, repair_id: string) =>
@@ -744,8 +915,8 @@ export const api = {
   logout,
   draftKey: (company_id:string,warehouse:string)=>
     call<{key:string;partition:string}>("POST","receiving_draft_key",{company_id,warehouse}).then(r=>r.data),
-  delivery: (scope: DeliveryScope) =>
-    call<{ lines: DeliveryLine[]; supervisor: boolean }>("GET", "delivery_lines", {...scope}).then(r => r.data),
+  delivery: (scope: DeliveryScope, cache?: RequestCache) =>
+    call<{ lines: DeliveryLine[]; supervisor: boolean }>("GET", "delivery_lines", {...scope}, cache).then(r => r.data),
   changeLine: (scope: DeliveryScope, change: Record<string, unknown>) =>
     call<DeliveryLine>("POST", "change_delivery_line", {...scope, ...change}).then(r => r.data),
   supervisors: (company_id: string, user: string, warehouse?: string, enabled?: number) =>
@@ -753,12 +924,15 @@ export const api = {
   saveDashboard: (company_id: string, view: string) =>
     call<{ dashboard_view: string }>("POST", "set_dashboard_view", { company_id, view }),
   context: (company_id?: string) => call<Context>("GET", "context", { company_id }).then((r) => r.data),
-  products: (company_id: string, search?: string, exact = false) =>
-    call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, exact: exact ? 1 : undefined, active: 1, page_size: 100 }).then((r) => r.data),
+  products: (company_id: string, search?: string, exact = false, signal?: AbortSignal) =>
+    call<{ products: Product[]; total: number }>(
+      "GET", "list_products", { company_id, search, exact: exact ? 1 : undefined, active: 1, page_size: 100 }, undefined, signal,
+    ).then((r) => r.data),
   locations: (company_id: string, search?: string, page=1) =>
     call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page, page_size: 100 }).then((r) => r.data),
   balances: (company_id: string, search?: string, page = 1) =>
-    call<{ balances: Balance[]; page: number; page_size: number; total: number }>("GET", "list_balances", { company_id, search, page, page_size: 100 }, "no-store").then((r) => r.data),
+    call<BalancePage>("GET", "list_balances", { company_id, search, page, page_size: 100 }, "no-store")
+      .then(r => verifiedBalancePage(r.data, page)),
   advanceRma: (company_id: string, unit_key: string, status: string, receipt?: string) =>
     call("POST", "advance_supplier_rma", { company_id, unit_key, status, receipt }),
   shelfContents: (company_id: string, search?: string, page=1,warehouse_id?:string, location_id?: string) =>
@@ -773,12 +947,20 @@ export const api = {
     call<Member>("POST", "update_member", body).then((r) => r.data),
   catalog: (company_id: string, search?: string, active?: 1, page = 1) =>
     call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active, page, page_size: 100 }).then((r) => r.data),
+  validateCatalogImport: (company_id: string, rows: DraftCatalogRow[], signal?: AbortSignal) => {
+    const expectedRows = rows.length;
+    if (expectedRows < 1 || expectedRows > 500) {
+      return Promise.reject(new ApiError("validation_error", 400, "Select a catalog file with 1 to 500 rows."));
+    }
+    return call<unknown>("POST", "validate_catalog_import", { company_id, rows }, "no-store", signal)
+      .then(({ data }) => readCatalogImportReview(data, expectedRows));
+  },
   createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string; tracking?: TrackingMode }) =>
     call<Product>("POST", "create_product", body).then((r) => r.data),
   traceInventory: (company_id: string, product_id: string, kind: string, identifier: string, page: number, after_movement?: string) =>
     call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page, after_movement }, "no-store").then((r) => r.data),
   product: (company_id: string, product_id: string) =>
-    call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }).then((r) => r.data),
+    call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }, "no-store").then((r) => r.data),
   exportProducts: (company_id:string,product_ids:string[],locale:string)=>
     call<{file:string}>("POST","export_products",{company_id,product_ids,locale}).then(r=>r.data.file),
   updateProduct: (body: { revision?:string; company_id: string; product_id: string; name?: string; barcode?: string; approved_rate?: string; sales_rate?: string; active?: number }) =>
@@ -787,6 +969,23 @@ export const api = {
     call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {
       company_id, page, page_size: pageSize, order_reference, status, search, stage,
     }).then((r) => r.data),
+  waitingOrderPreview: (company_id: string) => {
+    const pageSize = 5;
+    const stages = new Set(["imported", "shortage", "confirmed", "assembling", "picking", "picked",
+      "partially_dispatched", "return_pending", "return_inspection"]);
+    type PreviewRow = Pick<Order, "order_id" | "external_order_id" | "seller_account" | "marketplace" | "status">;
+    return call<{ company_id: string; stage: string; orders: PreviewRow[]; total: number; page: number; page_size: number }>(
+      "GET", "list_orders", { company_id, page: 1, page_size: pageSize, stage: "waiting" }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.stage !== "waiting" || data.page !== 1 || data.page_size !== pageSize
+          || !Number.isSafeInteger(data.total) || data.total < 0 || !Array.isArray(data.orders)
+          || data.orders.length > pageSize || data.orders.some(row => !row || !stages.has(row.status)
+            || typeof row.order_id !== "string" || !row.order_id || typeof row.external_order_id !== "string")) {
+        throw new ApiError("server", 502, "Waiting orders did not match the requested company and scope.");
+      }
+      return { orders: data.orders, total: data.total };
+    });
+  },
   orderById: (company_id: string, order_id: string) =>
     call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {
       company_id, order_id, page: 1, page_size: 1,
@@ -795,8 +994,31 @@ export const api = {
     call<{ orders: Order[] }>("GET", "list_orders", { company_id, order_reference }, "no-store").then(r => r.data),
   sales: (company_id: string, search?:string) =>
     call<{ business_date: string; pricing?: Record<string, {cost: number | null; price: number | null}>; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
+  orderFulfillmentRehearsal: (company_id: string, order_id: string, signal?: AbortSignal) =>
+    call<unknown>("GET", "order_fulfillment_rehearsal", { company_id, order_id }, "no-store", signal)
+      .then(({ data }) => readFulfillmentRehearsal(data, company_id, order_id)),
+  orderProfitabilityRehearsal: (company_id: string, order_id: string) =>
+    call<OrderProfitabilityRehearsal>("GET", "order_profitability_rehearsal", { company_id, order_id }, "no-store").then(r => r.data),
+  supplierPayablesChoices: (company_id: string, search = "") =>
+    call<SupplierPayableChoices>("GET", "supplier_payables_rehearsal_options", { company_id, search }, "no-store").then(r => r.data),
+  supplierPayablesSnapshot: (company_id: string, supplier_id: string, as_of: string) =>
+    call<SupplierPayableSnapshot>("GET", "supplier_payables_rehearsal",
+      { company_id, supplier_id, as_of, credit_view: "1" }, "no-store").then(r => r.data),
+  receivablesRehearsalOptions: (company_id: string, search = "") =>
+    call<{ company_id: string; search: string; business_date: string; has_more: boolean; customers: Pick<SalesCustomer, "customer_id" | "display_name">[] }>(
+      "GET", "customer_receivables_rehearsal_options", { company_id, search }, "no-store").then(r => r.data),
+  receivablesRehearsal: (company_id: string, customer_id: string, as_of: string) =>
+    call<ReceivablesRehearsal>("GET", "customer_receivables_rehearsal", { company_id, customer_id, as_of }, "no-store").then(r => r.data),
   getSalesQuote: (company_id: string, quote_id: string) =>
-    call<SalesQuote>("GET", "get_sales_quote", { company_id, quote_id }).then((r) => r.data),
+    call<SalesQuote & { company_id: string }>("GET", "get_sales_quote",
+      { company_id, quote_id: quote_id.trim().toLowerCase() }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.quote_id !== quote_id.trim().toLowerCase()) {
+        throw new ApiError("server", 502, "The returned quote did not match the selected company and reference.");
+      }
+      const { quote_id: id, customer_id, price_list_id, valid_until, currency, order_id, total, lines } = data;
+      return { quote_id: id, customer_id, price_list_id, valid_until, currency, order_id, total, lines };
+    }),
   createSalesCustomer: (body: { company_id: string; display_name: string; shipping_address: string; destination_country: string; buyer_type?: "b2b" | "b2c" }) =>
     call<SalesCustomer>("POST", "create_sales_customer", body).then((r) => r.data),
   salesPriceList: (company_id: string, price_list_id: string) =>
@@ -804,11 +1026,32 @@ export const api = {
   saveSalesPriceList: (body: { company_id: string; title: string; price_list_id?: string; expected_revision?: string; prices: Record<string, string> }) =>
     call<SalesPriceList>("POST", "save_sales_price_list", body).then((r) => r.data),
   createSalesQuote: (body: QuoteSubmission) =>
-    call<SalesQuote>("POST", "create_sales_quote", body).then((r) => r.data),
+    call<SalesQuote & { company_id?: string; operation_ref?: string }>("POST", "create_sales_quote", body).then(({ data }) => {
+      if (!body.operation_ref) return data;
+      if (data?.company_id !== body.company_id || data.operation_ref !== body.operation_ref
+          || typeof data.quote_id !== "string" || !data.quote_id.trim()
+          || data.customer_id !== body.customer_id || data.valid_until !== body.valid_until
+          || (data.price_list_id ?? null) !== (body.price_list_id ?? null)
+          || !Array.isArray(data.lines) || data.lines.length !== body.lines.length
+          || data.lines.some((line, index) => line?.product_id !== body.lines[index].product_id
+            || line.quantity !== body.lines[index].quantity)) {
+        throw new ApiError("server", 502, "Quote acknowledgement did not match the pending submission.");
+      }
+      const { quote_id, customer_id, price_list_id, valid_until, currency, order_id, total, lines } = data;
+      return { quote_id, customer_id, price_list_id: price_list_id ?? null, valid_until, currency, order_id, total, lines };
+    }),
   convertSalesQuote: (body: { company_id: string; quote_id: string }) =>
     call<SalesQuote>("POST", "convert_sales_quote", body).then((r) => r.data),
-  salesQuotePdf: (company_id: string, quote_id: string) =>
-    call<{ pdf_base64: string }>("GET", "print_sales_quote", { company_id, quote_id, format: "pdf", locale: locale.value }, "no-store").then((r) => r.data),
+  salesQuotePdf: (company_id: string, quote_id: string, language = locale.value) =>
+    call<{ company_id: string; quote_id: string; locale: string; pdf_base64: string }>(
+      "GET", "print_sales_quote", { company_id, quote_id, format: "pdf", locale: language }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.quote_id !== quote_id || data.locale !== language
+          || typeof data.pdf_base64 !== "string" || !data.pdf_base64.startsWith("JVBERi0")) {
+        throw new ApiError("server", 502, "The PDF did not match the requested quote and language.");
+      }
+      return { pdf_base64: data.pdf_base64 };
+    }),
   importOrders: (body: { company_id: string; seller_account: string; marketplace: string; file_text: string; dry_run: string }) =>
     call<ImportResult>("POST", "import_orders", body).then((r) => r.data),
   importReviews: (company_id: string, page = 1) =>
@@ -825,6 +1068,11 @@ export const api = {
     call<{ receipts: SupplierReceipt[] }>("GET", "list_supplier_receipts", { company_id, order_id }, "no-store").then((r) => r.data),
   previewSupplierBill: (body: { company_id: string; order_id: string; lines: { receipt_line_id: string; quantity: number }[] }) =>
     call<SupplierBillPreview>("POST", "preview_supplier_bill", body, "no-store").then((r) => r.data),
+  reviewPartialSupplierBills: (company_id: string, order_id: string) =>
+    call<SupplierPartialBillReview>("GET", "review_partial_supplier_bills", { company_id, order_id }, "no-store").then(r => r.data),
+  previewPartialSupplierBill: (body: { company_id: string; order_id: string; reference: string;
+    lines: { receipt_line_id: string; quantity: number }[] }) =>
+    call<SupplierNativeBillPreview>("POST", "preview_partial_supplier_bill", body, "no-store").then(r => r.data),
   supplierInvoiceLotEvidence: (company_id: string, order_id: string) =>
     call<SupplierInvoiceLotEvidence>("GET", "supplier_invoice_lot_evidence", { company_id, order_id }, "no-store").then((r) => r.data),
   supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[]; pricing_currency?: string; amendment_proposals?: true }> =>
@@ -848,18 +1096,30 @@ export const api = {
   createSupplierOrder: (body: { company_id: string; supplier_id: string; operation_reference?: string; product_id?: string; quantity?: number;
     currency?: string; agreed_currency?: string; lines?: { product_id: string; quantity: number; unit_cost?: string; agreed_unit_rate?: string }[] }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "create_supplier_order", body).then((r) => r.data),
-  receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number; serial_numbers?: string[]; batch_number?: string }[]; reference?: string }): Promise<SupplierOrder & { receipt_stock_entry?: string }> =>
-    call<SupplierOrder & { receipt_stock_entry?: string }>("POST", "receive_supplier_order", body).then((r) => r.data),
+  receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number; serial_numbers?: string[]; batch_number?: string }[]; reference?: string }) =>
+    call<SupplierOrder & { receipt_stock_entry?: string; receipt_company_id?: string; receipt_reference?: string | null }>(
+      "POST", "receive_supplier_order", body,
+    ).then((r) => r.data),
   reverseSupplierOrder: (body: { company_id: string; order_id: string; action: "cancel" | "return";
     expected_status: "draft" | "partial" | "received"; stock_entry: string | null;
     invoice_reference: string | null; payment_entry?: string | null }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "reverse_supplier_order", body).then((r) => r.data),
   recordSupplierInvoice: (body: { company_id: string; order_id: string; amount: string; reference: string }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "record_supplier_invoice", body).then((r) => r.data),
-  recordSupplierPayment: (body: { company_id: string; order_id: string; amount: string; reference: string }) =>
+  recordSupplierPayment: (body: { company_id: string; order_id: string; amount: string; reference: string; expected_invoice?: string }) =>
     call<SupplierOrder>("POST", "record_supplier_payment", body).then((r) => r.data),
-  printBuildPickList: (company_id: string, work_order: string) =>
-    call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order, locale: locale.value }).then((r) => r.data.html),
+  printBuildPickList: (company_id: string, work_order: string) => {
+    const language = locale.value;
+    return call<{ document: string; html: string; scope: {
+      company_id: string; work_order: string; locale: string;
+    } }>("GET", "print_build_pick_list", { company_id, work_order, locale: language }, "no-store").then(({ data }) => {
+      if (data?.document !== "build_pick_list" || data.scope?.company_id !== company_id || data.scope.work_order !== work_order
+          || data.scope.locale !== language || typeof data.html !== "string" || !data.html.trim()) {
+        throw new ApiError("server", 502, "The parts list did not match the selected work order.");
+      }
+      return data.html;
+    });
+  },
   dailyReceipts: (company_id: string, day: string) =>
     call<{ day: string; totals: DailyReceipt[] }>("GET", "daily_receipts", { company_id, day }, "no-store").then(r => r.data),
   recordCustomerPayment: (body: CustomerPayment) =>
@@ -867,8 +1127,19 @@ export const api = {
   issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string; billing?: BillingDetails; shipment_id?: string }) =>
     call<Invoice>("POST", "issue_invoice", body).then((r) => r.data),
   getInvoice: (company_id: string, order_id: string, shipment_id?: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id, shipment_id }, "no-store").then((r) => r.data),
-  printInvoice: (company_id: string, order_id: string, shipment_id?: string) =>
-    call<{ html: string }>("GET", "print_invoice", { company_id, order_id, shipment_id, locale: locale.value }).then((r) => r.data.html),
+  printInvoice: (company_id: string, order_id: string, shipment_id: string | undefined, invoice: string) => {
+    const language = locale.value;
+    return call<{ document: string; html: string; scope: {
+      company_id: string; order_id: string; shipment_id: string | null; invoice: string; locale: string;
+    } }>("GET", "print_invoice", { company_id, order_id, shipment_id, locale: language }, "no-store").then(({ data }) => {
+      if (data?.document !== "invoice" || data.scope?.company_id !== company_id || data.scope.order_id !== order_id
+          || data.scope.shipment_id !== (shipment_id ?? null) || data.scope.invoice !== invoice || data.scope.locale !== language
+          || typeof data.html !== "string" || !data.html.trim()) {
+        throw new ApiError("server", 502, "The printout did not match the selected invoice and shipment.");
+      }
+      return data.html;
+    });
+  },
   stockReport: (company_id: string) =>
     call<{ company_id: string; filename: string; csv: string; rows: number }>("GET", "stock_report_csv", { company_id }, "no-store").then((r) => r.data),
   previewBlindCount: (scope: BlindCountSelection) =>
@@ -892,12 +1163,20 @@ export const api = {
   saveBlindRecount: (body: BlindCountSave) =>
     call<{ attempt_id: string }>("POST", "save_blind_recount", body).then((r) => r.data),
   countStock: (body: { company_id: string; location_id: string; product_id: string; counted_quantity: number; operation_reference: string }) =>
-    call<StockCount>("POST", "count_stock", body).then((r) => r.data),
+    call<StockCount & { company_id: string; operation_reference: string }>("POST", "count_stock", body).then((r) => r.data),
   listCounts: (company_id: string) => call<{ counts: StockCount[] }>("GET", "list_counts", { company_id }).then((r) => r.data),
   retryTransfer: (body: { company_id: string; invoice: string; operation_reference: string; earlier_posting?: "posted" | "not_posted"; external_reference?: string }) =>
     call<InvoiceSync & { invoice: string }>("POST", "retry_transfer", body).then((r) => r.data),
   returnableItems: (company_id: string, order_id: string, shipment_id?: string) =>
-    call<{ lines: ReturnOption[] }>("GET", "returnable_items", { company_id, order_id, shipment_id }).then((r) => r.data),
+    call<{ company_id: string; order_id: string; shipment_id: string | null; lines: ReturnOption[] }>(
+      "GET", "returnable_items", { company_id, order_id, shipment_id }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.order_id !== order_id ||
+        data.shipment_id !== (shipment_id ?? null) || !Array.isArray(data.lines)) {
+        throw new ApiError("server", 502, "Could not verify the return items for this order and shipment.");
+      }
+      return { lines: data.lines };
+    }),
   returnHistory: (company_id: string, order_id: string, shipment_id?: string) =>
     call<{ returns: ShipmentReturn[] }>("GET", "return_history", { company_id, order_id, shipment_id }, "no-store").then((r) => r.data),
   returnShipment: (body: { company_id: string; order_id: string; operation_reference: string; shipment_id?: string; lines?: ReturnLine[] }) =>
@@ -905,7 +1184,7 @@ export const api = {
   returnLocations: (company_id: string) =>
     call<{ locations: Pick<Location, "location_id" | "location_code" | "warehouse_name">[] }>("GET", "return_locations", { company_id }).then((r) => r.data),
   inspectReturn: (body: { company_id: string; order_id: string; operation_reference: string; disposition: "restock" | "scrap"; location_id?: string; return_id?: string; shipment_id?: string }) =>
-    call<{ status: string; credit_note: string | null }>("POST", "inspect_return", body).then((r) => r.data),
+    call<ReturnInspectionAcknowledgement>("POST", "inspect_return", body).then((r) => r.data),
   datevBatches: (company_id: string, batch_id?: string) =>
     call<{ batches: DatevBatch[] }>("GET", "list_datev_batches", { company_id, batch_id }, "no-store").then((r) => r.data),
   createDatevBatch: (body: { company_id: string; period_start: string; period_end: string }) =>
@@ -915,17 +1194,56 @@ export const api = {
   decideDatevBatch: (body: { company_id: string; batch_id: string; status: "accepted" | "rejected" | "voided"; reference: string }) =>
     call<DatevBatch>("POST", "decide_datev_batch", body).then((r) => r.data),
   operationsSummary: (company_id: string, period_start?: string, period_end?: string) =>
-    call<OperationsSummary>("GET", "operations_summary", { company_id, period_start, period_end }).then((r) => r.data),
+    call<OperationsSummary>("GET", "operations_summary", { company_id, period_start, period_end }, "no-store").then(({ data }) => {
+      const businessDate = data?.business_date;
+      const expectedStart = period_start ?? (typeof businessDate === "string" ? businessDate.slice(0, 8) + "01" : undefined);
+      const expectedEnd = period_end ?? businessDate;
+      if (data?.company_id !== company_id || typeof businessDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(businessDate)
+          || data.period_start !== expectedStart || data.period_end !== expectedEnd) {
+        throw new ApiError("server", 502, "Operations summary did not match the requested company and period.");
+      }
+      return data;
+    }),
   manufacturingOverview: (company_id: string, period_start: string, period_end: string) =>
-    call<ManufacturingOverview>("GET", "manufacturing_overview", { company_id, period_start, period_end }, "no-store").then((r) => r.data),
+    call<ManufacturingOverview & { company_id: string; period_start: string; period_end: string }>(
+      "GET", "manufacturing_overview", { company_id, period_start, period_end }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.period_start !== period_start || data.period_end !== period_end
+          || !Array.isArray(data.work_orders) || !Array.isArray(data.capacity)) {
+        throw new ApiError("server", 502, "Manufacturing plan did not match the requested company and period.");
+      }
+      const { currency, work_orders, capacity } = data;
+      return { currency, work_orders, capacity } satisfies ManufacturingOverview;
+    }),
   manufacturingBoms: (company_id: string, search?: string) =>
     call<{ boms: { name: string; item_name: string }[] }>("GET", "manufacturing_boms", { company_id, search }).then((r) => r.data),
   scheduleBuild: (body: { company_id: string; bom: string; quantity: number; planned_start: string; operation_reference: string }) =>
-    call<{ work_order: string | null; status: string; shortages: { item_code: string; missing: number }[] }>("POST", "schedule_build", body).then((r) => r.data),
+    call<typeof body & { work_order: string | null; status: string; shortages: { item_code: string; missing: number }[] }>(
+      "POST", "schedule_build", body,
+    ).then(({ data }) => {
+      if (data?.company_id !== body.company_id || data.operation_reference !== body.operation_reference
+          || data.bom !== body.bom || data.quantity !== body.quantity || data.planned_start !== body.planned_start
+          || !Array.isArray(data.shortages)
+          || (data.status === "released" ? typeof data.work_order !== "string" || !data.work_order.trim()
+            : data.status !== "awaiting_stock" || data.work_order !== null)) {
+        throw new ApiError("server", 502, "Build acknowledgement did not match the pending release.");
+      }
+      const { work_order, status, shortages } = data;
+      return { work_order, status, shortages };
+    }),
   operationsAudit: (company_id: string, page: number) =>
-    call<{ rows: AuditRow[]; page: number; page_size: number; total: number }>("GET", "operations_audit", { company_id, page }).then((r) => r.data),
+    call<{ company_id: string; rows: AuditRow[]; page: number; page_size: number; total: number }>(
+      "GET", "operations_audit", { company_id, page }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.page !== page || !Number.isSafeInteger(data.page_size)
+          || data.page_size < 1 || !Number.isSafeInteger(data.total) || data.total < 0
+          || !Array.isArray(data.rows) || data.rows.length > data.page_size) {
+        throw new ApiError("server", 502, "Audit history did not match the requested company and page.");
+      }
+      return data;
+    }),
   stockAgeing: (company_id: string, as_of: string) =>
-    call<{ filename: string; csv: string }>("GET", "stock_ageing_csv", { company_id, as_of }).then((r) => r.data),
+    call<{ company_id: string; as_of: string; filename: string; csv: string }>("GET", "stock_ageing_csv", { company_id, as_of }, "no-store").then((r) => r.data),
   recordAssemblyInspection: (body: AssemblyInspectionRequest) =>
     call<{ inspection_id: string; passed: boolean }>("POST", "record_assembly_inspection", body).then((r) => r.data),
   latestAssemblyInspection: (company_id: string, order_id: string) =>
@@ -961,13 +1279,53 @@ export const api = {
   assignedPickPreview: (company_id: string, order_id: string) =>
     call<AssignedPickPreview>("GET", "assigned_pick_preview", { company_id, order_id }, "no-store").then((r) => r.data),
   pickList: (company_id: string, order_id: string) =>
-    call<{ lines: PickLine[]; picked?: PickLine[] }>("GET", "get_pick_list", { company_id, order_id }).then((r) => r.data),
-  printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string) =>
-    call<{ html: string }>("GET", document === "pick_list" ? "print_pick_list" : "print_delivery_note", { company_id, order_id, shipment_id, locale: locale.value }).then((r) => r.data.html),
+    call<{ company_id: string; order_id: string; lines: PickLine[]; picked?: PickLine[] }>(
+      "GET", "get_pick_list", { company_id, order_id }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.order_id !== order_id || !Array.isArray(data.lines)
+          || (data.picked !== undefined && !Array.isArray(data.picked))) {
+        throw new ApiError("server", 502, "Could not verify the pick list for this order.");
+      }
+      return { lines: data.lines, ...(data.picked === undefined ? {} : { picked: data.picked }) };
+    }),
+  printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string, delivery_note?: string) => {
+    const language = locale.value;
+    const query = { company_id, order_id, shipment_id, locale: language };
+    if (document === "pick_list") {
+      return call<{ document: string; html: string; scope: { company_id: string; order_id: string; locale: string } }>(
+        "GET", "print_pick_list", { company_id, order_id, locale: language }, "no-store",
+      ).then(({ data }) => {
+        if (data?.document !== "pick_list" || data.scope?.company_id !== company_id || data.scope.order_id !== order_id
+            || data.scope.locale !== language || typeof data.html !== "string" || !data.html.trim()) {
+          throw new ApiError("server", 502, "The pick list did not match the selected order.");
+        }
+        return data.html;
+      });
+    }
+    return call<{ document: string; html: string; scope: {
+      company_id: string; order_id: string; shipment_id: string | null; delivery_note: string; locale: string;
+    } }>("GET", "print_delivery_note", query, "no-store").then(({ data }) => {
+      if (data?.document !== "delivery_note" || data.scope?.company_id !== company_id || data.scope.order_id !== order_id
+          || data.scope.shipment_id !== (shipment_id ?? null) || data.scope.locale !== language
+          || typeof data.scope.delivery_note !== "string" || !data.scope.delivery_note.trim()
+          || (delivery_note !== undefined && data.scope.delivery_note !== delivery_note)
+          || typeof data.html !== "string" || !data.html.trim()) {
+        throw new ApiError("server", 502, "The delivery note did not match the selected order and shipment.");
+      }
+      return data.html;
+    });
+  },
   confirmPick: (body: { company_id: string; order_id: string; picked?: { reservation_id?: string; location_id: string; sku: string; quantity: number; serial_numbers?: string[] }[] }) =>
     call<{ status: string }>("POST", "confirm_pick", body).then((r) => r.data),
   shipmentOptions: (company_id: string, order_id: string) =>
-    call<{ lines: (ReturnLine & { sku: string })[] }>("GET", "shipment_options", { company_id, order_id }).then((r) => r.data),
+    call<{ company_id: string; order_id: string; lines: (ReturnLine & { sku: string })[] }>(
+      "GET", "shipment_options", { company_id, order_id }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.order_id !== order_id || !Array.isArray(data.lines)) {
+        throw new ApiError("server", 502, "Could not verify the remaining items for this order.");
+      }
+      return { lines: data.lines };
+    }),
   carrierLabel: (scope: ShipmentScope) =>
     call<{ carriers: string[]; label: CarrierLabel | null; test_mode: boolean }>("GET", "carrier_label", { ...scope }, "no-store").then((r) => r.data),
   quoteCarrierLabel: (body: ShipmentScope & { carrier: string; recipient: Record<string, string>; parcel: Record<string, string> }) =>
@@ -976,8 +1334,32 @@ export const api = {
     call<CarrierLabel>("POST", "purchase_carrier_label", body).then((r) => r.data),
   reconcileCarrierLabel: (body: ShipmentScope & { transaction_id?: string }) =>
     call<CarrierLabel & { label_url: string | null }>("POST", "reconcile_carrier_label", body).then((r) => r.data),
+  dispatchResult: (company_id: string, order_id: string, operation_reference: string) =>
+    call<{ company_id: string; order_id: string; operation_reference: string } &
+      ({ status: "unconfirmed" } | { status: "recorded"; shipment_id: string; delivery_note: string })>(
+      "GET", "dispatch_result", { company_id, order_id, operation_reference }, "no-store",
+    ).then(({ data }) => {
+      if (data?.company_id !== company_id || data.order_id !== order_id || data.operation_reference !== operation_reference ||
+          (data.status !== "unconfirmed" && !(data.status === "recorded" &&
+            typeof data.shipment_id === "string" && data.shipment_id.trim() &&
+            typeof data.delivery_note === "string" && data.delivery_note.trim()))) {
+        throw new ApiError("server", 502, "Could not verify the shipment confirmation.");
+      }
+      return data;
+    }),
   dispatchOrder: (body: { company_id: string; order_id: string; operation_reference?: string; lines?: ReturnLine[] }) =>
-    call<{ status: string; delivery_note: string }>("POST", "dispatch_order", body).then((r) => r.data),
+    call<{ status: string; delivery_note: string; company_id?: string; order_id?: string;
+      operation_reference?: string; shipment_id?: string }>("POST", "dispatch_order", body).then(({ data }) => {
+      // A success response is not enough to discard a retry reference: it must
+      // acknowledge this persisted shipment. An uncertain reply keeps retries idempotent.
+      if (body.operation_reference && (data?.company_id !== body.company_id || data.order_id !== body.order_id ||
+          data.operation_reference !== body.operation_reference ||
+          typeof data.shipment_id !== "string" || !data.shipment_id.trim() ||
+          typeof data.delivery_note !== "string" || !data.delivery_note.trim())) {
+        throw new ApiError("server", 502, "Could not verify the shipment confirmation.");
+      }
+      return data;
+    }),
   confirmReturn: (body: { company_id: string; order_id: string }) =>
     call<{ status: string }>("POST", "confirm_return", body).then((r) => r.data),
   warehouses: (company_id: string) =>
@@ -985,7 +1367,7 @@ export const api = {
   createWarehouse: (body: { company_id: string; name: string }) =>
     call<Warehouse>("POST", "create_warehouse", body).then((r) => r.data),
   shelves: (company_id: string, warehouse_id: string) =>
-    call<{ locations: ShelfRow[] }>("GET", "list_company_locations", { company_id, warehouse_id }).then((r) => r.data),
+    call<{ warehouse_id: string; locations: ShelfRow[] }>("GET", "list_company_locations", { company_id, warehouse_id }, "no-store").then((r) => r.data),
   createShelf: (body: { company_id: string; warehouse_id: string; location_code: string; label?: string }) =>
     call<ShelfRow>("POST", "create_location", body).then((r) => r.data),
   updateShelf: (body: { company_id: string; location_id: string; label?: string; active?: number }) =>

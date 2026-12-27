@@ -105,7 +105,12 @@ jobs:
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             clear-cache
           python3 runtime/verify-receiving "$RUN_ID" 2>&1 | tee /tmp/verify-receiving.log
+          # The HTTPS race leaves one test membership inactive. Clean it up
+          # here even if an earlier failure skips the browser step.
+          runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+            execute smartstock.fixtures.reset_browser_memberships
       - name: Browser smoke against the real backend
+        id: real_browser
         timeout-minutes: 15
         working-directory: frontend
         env:
@@ -117,9 +122,6 @@ jobs:
           npm ci --no-audit --no-fund
           export PORT=$(../runtime/compose port gateway 443 | sed 's/.*://')
           export PASSWORD_FILE=../runtime/.local/tenant-fixtures/"$RUN_ID"/password
-          # The HTTPS race deactivates either the fixture owner or administrator.
-          ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
-            execute smartstock.fixtures.reset_browser_memberships
           ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             execute smartstock.fixtures.enable_browser_blind_count
           node e2e/real-smoke.mjs
@@ -134,11 +136,21 @@ jobs:
         # A browser failure still fails the job, but it must not hide whether restore works.
         if: ${{ !cancelled() && steps.fixtures.outcome == 'success' && steps.receiving.outcome == 'success' }}
         timeout-minutes: 10
+        env:
+          SMARTSTOCK_REQUIRE_RECEIVABLES: ${{ steps.real_browser.outcome == 'success' && '1' || '0' }}
+          SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT: ${{ steps.real_browser.outcome == 'success' && '1' || '0' }}
         run: runtime/verify-restore "$RUN_ID" 2>&1 | tee /tmp/verify-restore.log
       - name: Verify synthetic pilot PDF identifiers and amounts
         if: ${{ !cancelled() && steps.frappe-tests.outcome == 'success' }}
         run: |
-          command -v pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+          if ! command -v pdftotext >/dev/null; then
+            # poppler-utils is an Ubuntu package; unrelated runner repositories
+            # must not interrupt signature verification or stop this fixture check.
+            ubuntu_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            test -r /etc/apt/sources.list.d/ubuntu.sources
+            sudo apt-get "${ubuntu_sources[@]}" update
+            sudo apt-get "${ubuntu_sources[@]}" install -y poppler-utils
+          fi
           mkdir -p "$RUNNER_TEMP/smartstock-pilot-pdfs"
           runtime/compose cp backend:/tmp/smartstock-synthetic-pilot-pdfs/. "$RUNNER_TEMP/smartstock-pilot-pdfs/"
           python3 runtime/verify-pilot-pdfs "$RUNNER_TEMP/smartstock-pilot-pdfs"
@@ -148,6 +160,67 @@ jobs:
           name: synthetic-pilot-pdfs
           path: ${{ runner.temp }}/smartstock-pilot-pdfs/*.pdf
           if-no-files-found: ignore
+      - name: Prepare the disposable site for the complete synthetic seed
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        timeout-minutes: 8
+        run: |
+          site=fixture-perf-ci-a.smartstock.localhost
+          order_day=$(date -u +%F)
+          runtime/setup-tenant-fixtures perf-ci
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_fixture 1
+          runtime/compose exec -T backend bench --site "$site" set-config smartstock_perf_order_day "$order_day"
+          {
+            printf 'PILOT_SEED_SITE=%s\n' "$site"
+            printf 'PILOT_SEED_DAY=%s\n' "$order_day"
+            printf 'PILOT_SEED_DEADLINE=%s\n' "$(( $(date +%s) + 2400 ))"
+          } >> "$GITHUB_ENV"
+      - name: Load all 5,000 synthetic catalog products
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        run: |
+          budget=$(( PILOT_SEED_DEADLINE - $(date +%s) ))
+          python3 -m smartstock.pilot_seed_campaign --site "$PILOT_SEED_SITE" --order-day "$PILOT_SEED_DAY" \
+            --offset 0 --stop-offset 50 --seconds "$budget" --apply
+      - name: Post the 275 synthetic stock vouchers
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        run: |
+          budget=$(( PILOT_SEED_DEADLINE - $(date +%s) ))
+          python3 -m smartstock.pilot_seed_campaign --site "$PILOT_SEED_SITE" --order-day "$PILOT_SEED_DAY" \
+            --offset 50 --stop-offset 325 --seconds "$budget" --apply
+      - name: Load 100 orders and reconcile the exact complete seed
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        run: |
+          budget=$(( PILOT_SEED_DEADLINE - $(date +%s) ))
+          python3 -m smartstock.pilot_seed_campaign --site "$PILOT_SEED_SITE" --order-day "$PILOT_SEED_DAY" \
+            --offset 325 --seconds "$budget" --apply
+      - name: Exercise off-page stock searches after the complete native seed
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && contains(github.event.head_commit.message, '[pilot-complete-reads-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        timeout-minutes: 7
+        run: |
+          umask 077
+          site=fixture-perf-ci-a.smartstock.localhost
+          seed_file=$(mktemp "$RUNNER_TEMP/smartstock-operator-seed.XXXXXX")
+          trap 'rm -f -- "$seed_file"' EXIT
+          python3 -c 'import secrets; print(secrets.token_hex(32))' > "$seed_file"
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_operator_setup 1
+          runtime/compose exec -T backend bash -ec '
+            IFS= read -r SMARTSTOCK_PILOT_OPERATOR_SEED
+            export SMARTSTOCK_PILOT_OPERATOR_SEED
+            bench --site "$1" execute smartstock.pilot_fixture_operators.verify_seed
+          ' fixture-operator-seed "$site" < "$seed_file"
+          export PILOT_FIXTURE_SITE="$site"
+          export PILOT_FIXTURE_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          export PILOT_OPERATOR_SEED_FILE="$seed_file"
+          export PILOT_OPERATOR_STOCK_PROFILE=full
+          export PILOT_OPERATOR_RESULT="$RUNNER_TEMP/pilot-full-fixture-reads.json"
+          node frontend/e2e/pilot-operator-read-smoke.mjs
+          payload=$(python3 -c 'import json,sys; print(json.dumps({"order_day":sys.argv[1]}))' "$PILOT_SEED_DAY")
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_seed_campaign.verify_after_reads --kwargs "$payload"
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && contains(github.event.head_commit.message, '[pilot-complete-reads-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        with:
+          name: pilot-full-fixture-reads-smoke-only
+          path: ${{ runner.temp }}/pilot-full-fixture-reads.json
+          if-no-files-found: error
       - name: Run and replay a full-width batch on a dedicated fixture
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-width-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') }}
         timeout-minutes: 18
@@ -173,11 +246,34 @@ jobs:
             set-config -p smartstock_perf_fixture 1
           runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
             execute smartstock.pilot_native_fixture_check.verify
+      - name: Verify assigned employee preview on an Arabic phone viewport
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-assigned-mobile-ci]') && !contains(github.event.head_commit.message, '[pilot-sale-ci]') && !contains(github.event.head_commit.message, '[pilot-overlap-prep-ci]') }}
+        timeout-minutes: 4
+        env:
+          PILOT_ASSIGNED_REFERENCE_HANDOFF: ${{ contains(github.event.head_commit.message, '[pilot-assigned-reference-ci]') }}
+          PILOT_ASSIGNED_SUPERVISOR_UI: ${{ contains(github.event.head_commit.message, '[pilot-assigned-supervisor-ui-ci]') }}
+          PILOT_ASSIGNED_RETURN_CHECK: ${{ contains(github.event.head_commit.message, '[pilot-assigned-return-ci]') }}
+        run: |
+          site=fixture-perf-ci-a.smartstock.localhost
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_assigned_pick_preview 1
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.assigned_pick_mobile_fixture.prepare
+          export PILOT_FIXTURE_SITE="$site"
+          export PILOT_FIXTURE_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          export PILOT_FIXTURE_PASSWORD_FILE="runtime/.local/tenant-fixtures/perf-ci/password"
+          node frontend/e2e/assigned-pick-mobile-smoke.mjs
+      - name: Prepare independent native orders for a later write overlap probe
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-overlap-prep-ci]') && !contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
+        timeout-minutes: 5
+        run: |
+          site=fixture-perf-ci-a.smartstock.localhost
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_overlap_prep 1
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_write_overlap_fixture.prepare
       - name: Verify the synthetic pilot operator roster on the disposable fixture
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-operators-ci]') }}
         timeout-minutes: 7
         env:
           OPERATOR_READ_SMOKE: ${{ contains(github.event.head_commit.message, '[pilot-operator-reads-ci]') }}
+          OPERATOR_WRITE_SMOKE: ${{ contains(github.event.head_commit.message, '[pilot-overlap-smoke-ci]') && contains(github.event.head_commit.message, '[pilot-overlap-prep-ci]') && !contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
         run: |
           site=fixture-perf-ci-a.smartstock.localhost
           runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_operator_setup 1
@@ -197,6 +293,20 @@ jobs:
             export PILOT_OPERATOR_RESULT="$RUNNER_TEMP/pilot-operator-read-smoke.json"
             node frontend/e2e/pilot-operator-read-smoke.mjs
           fi
+          if [[ "$OPERATOR_WRITE_SMOKE" == true ]]; then
+            export PILOT_FIXTURE_SITE="$site"
+            export PILOT_FIXTURE_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+            export PILOT_OPERATOR_SEED_FILE="$seed_file"
+            export PILOT_OVERLAP_RESULT="$RUNNER_TEMP/pilot-write-overlap-smoke.json"
+            node frontend/e2e/pilot-write-overlap-smoke.mjs
+            runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_write_overlap_fixture.verify
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-overlap-smoke-ci]') }}
+        with:
+          name: pilot-write-overlap-smoke-only
+          path: ${{ runner.temp }}/pilot-write-overlap-smoke.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-operators-ci]') && contains(github.event.head_commit.message, '[pilot-operator-reads-ci]') }}
         with:
@@ -226,6 +336,171 @@ jobs:
           name: pilot-read-timing-smoke-only
           path: ${{ runner.temp }}/pilot-read-smoke.json
           if-no-files-found: error
+      - name: Race two authorized put-away requests on a dedicated synthetic site
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[putaway-race-ci]') }}
+        timeout-minutes: 10
+        run: |
+          runtime/setup-tenant-fixtures putaway-race-ci
+          runtime/compose exec -T backend bench --site fixture-putaway-race-ci-a.smartstock.localhost \
+            execute smartstock.putaway_concurrency_fixture.verify | tee /tmp/verify-putaway-race.log
+      - name: Restore and verify the winning synthetic put-away operation
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[putaway-race-ci]') && contains(github.event.head_commit.message, '[putaway-race-restore-ci]') }}
+        timeout-minutes: 10
+        run: |
+          runtime/verify-restore putaway-race-ci 2>&1 | tee /tmp/verify-putaway-race-restore.log
+          echo "PASS exact winning native put-away transfer matched after isolated restore" | tee -a /tmp/verify-putaway-race-restore.log
+      - name: Verify one synthetic receipt can be split across two authorized shelves
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[putaway-race-ci]') && contains(github.event.head_commit.message, '[putaway-race-restore-ci]') && contains(github.event.head_commit.message, '[putaway-split-ci]') }}
+        timeout-minutes: 5
+        run: |
+          runtime/compose exec -T backend bench --site fixture-putaway-race-ci-a.smartstock.localhost \
+            execute smartstock.putaway_concurrency_fixture.verify_split | tee /tmp/verify-putaway-split.log
+      - name: Verify read-only put-away over HTTPS on a dedicated fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[putaway-preview-http-ci]') }}
+        timeout-minutes: 8
+        env:
+          PUTAWAY_PANEL_REQUESTED: ${{ contains(github.event.head_commit.message, '[putaway-preview-panel-ci]') }}
+        run: |
+          if [ "$PUTAWAY_PANEL_REQUESTED" = true ]; then
+            export PUTAWAY_FIXTURE_PANEL_OUT="$RUNNER_TEMP/putaway-fixture-panel"
+            (cd frontend && npx --no-install vue-tsc --noEmit -p tsconfig.putaway-fixture-panel.json)
+            (cd frontend && npx --no-install vite build --config vite.putaway-fixture-panel.config.ts)
+          fi
+          run=putaway-preview-ci
+          export PUTAWAY_FIXTURE_SITE="fixture-${run}-a.smartstock.localhost"
+          export PUTAWAY_FIXTURE_PASSWORD_FILE="$PWD/runtime/.local/tenant-fixtures/$run/password"
+          runtime/setup-tenant-fixtures "$run"
+          export PUTAWAY_FIXTURE_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p smartstock_putaway_fixture_read_api 0
+          PUTAWAY_PREVIEW_MODE=off node frontend/e2e/putaway-fixture-read-probe.mjs
+          before="$RUNNER_TEMP/putaway-preview-before.json"
+          after="$RUNNER_TEMP/putaway-preview-after.json"
+          settings="$RUNNER_TEMP/putaway-preview-settings.json"
+          trap 'runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p smartstock_putaway_fixture_read_api 0; rm -f "$settings"' EXIT
+          umask 077
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.prepare_operator_preview > "$settings"
+          for name in smartstock_incoming_hold_rehearsal smartstock_putaway_preview_sources; do
+            value=$(python3 -c 'import json,pathlib,sys; print(json.dumps(json.loads(pathlib.Path(sys.argv[1]).read_text().strip().splitlines()[-1])[sys.argv[2]]))' "$settings" "$name")
+            runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$name" "$value"
+          done
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p smartstock_putaway_fixture_read_api 1
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.verify_operator_preview_ready
+          # This isolated CI stack has already served the default-off request. Load
+          # the new site settings in fresh HTTP workers before asserting access.
+          runtime/compose restart backend
+          curl --fail --silent --show-error --insecure --max-time 5 --retry 12 --retry-all-errors --retry-delay 2 \
+            --resolve "$PUTAWAY_FIXTURE_SITE:$PUTAWAY_FIXTURE_PORT:127.0.0.1" \
+            "https://$PUTAWAY_FIXTURE_SITE:$PUTAWAY_FIXTURE_PORT/smartstock" >/dev/null
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.operator_preview_snapshot > "$before"
+          PUTAWAY_PREVIEW_MODE=on node frontend/e2e/putaway-fixture-read-probe.mjs
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_putaway_fixture.operator_preview_snapshot > "$after"
+          cmp "$before" "$after"
+          echo "PASS read-only put-away left native stock, receipts, bills and registered transfer unchanged"
+      - name: Verify tracked receiving counts through synthetic authenticated HTTPS
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[tracked-counts-https-ci]') }}
+        timeout-minutes: 8
+        env:
+          TRACKED_COUNTS_PANEL_REQUESTED: ${{ contains(github.event.head_commit.message, '[tracked-counts-panel-ci]') }}
+        run: |
+          if [ "$TRACKED_COUNTS_PANEL_REQUESTED" = true ]; then
+            export PUTAWAY_FIXTURE_PANEL_OUT="$RUNNER_TEMP/putaway-fixture-panel"
+            (cd frontend && npx --no-install vue-tsc --noEmit -p tsconfig.putaway-fixture-panel.json)
+            (cd frontend && npx --no-install vite build --config vite.putaway-fixture-panel.config.ts)
+          fi
+          run=putaway-preview-ci
+          export PUTAWAY_FIXTURE_SITE="fixture-${run}-a.smartstock.localhost"
+          export PUTAWAY_FIXTURE_PASSWORD_FILE="$PWD/runtime/.local/tenant-fixtures/$run/password"
+          runtime/setup-tenant-fixtures "$run"
+          export PUTAWAY_FIXTURE_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          flag=smartstock_tracked_receiving_fixture_read_api
+          profile=smartstock_tracked_receiving_fixture_counts
+          settings="$RUNNER_TEMP/tracked-counts-settings.json"
+          before="$RUNNER_TEMP/tracked-counts-before.json"
+          after="$RUNNER_TEMP/tracked-counts-after.json"
+          trap 'runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$flag" 0; rm -f "$settings"' EXIT
+          umask 077
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$flag" 0
+          PUTAWAY_PREVIEW_MODE=tracked-off node frontend/e2e/putaway-fixture-read-probe.mjs
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_tracked_fixture.prepare_tracked_counts_https > "$settings"
+          value=$(python3 -c 'import json,pathlib,sys; print(json.dumps(json.loads(pathlib.Path(sys.argv[1]).read_text().strip().splitlines()[-1])[sys.argv[2]]))' "$settings" "$profile")
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$profile" "$value"
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" set-config -p "$flag" 1
+          runtime/compose restart backend
+          curl --fail --silent --show-error --insecure --max-time 5 --retry 12 --retry-all-errors --retry-delay 2 \
+            --resolve "$PUTAWAY_FIXTURE_SITE:$PUTAWAY_FIXTURE_PORT:127.0.0.1" \
+            "https://$PUTAWAY_FIXTURE_SITE:$PUTAWAY_FIXTURE_PORT/smartstock" >/dev/null
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_tracked_fixture.tracked_counts_https_snapshot > "$before"
+          PUTAWAY_PREVIEW_MODE=tracked-on node frontend/e2e/putaway-fixture-read-probe.mjs
+          runtime/compose exec -T backend bench --site "$PUTAWAY_FIXTURE_SITE" execute smartstock.restore_tracked_fixture.tracked_counts_https_snapshot > "$after"
+          cmp "$before" "$after"
+          echo "PASS tracked receiving HTTPS left native receipts, invoices, serial cards and stock ledger unchanged"
+      - name: Check read-only partial supplier bills in native Catalog
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-catalog-ci]') }}
+        timeout-minutes: 8
+        run: |
+          site=fixture-partial-bill-ui-ci-a.smartstock.localhost
+          runtime/setup-tenant-fixtures partial-bill-ui-ci
+          order=$(runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.prepare_partial_bill_catalog_browser | tail -1 | tr -d '"\r')
+          export PARTIAL_CATALOG_ORDER="$order"
+          export PARTIAL_CATALOG_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          export PARTIAL_CATALOG_PASSWORD_FILE=runtime/.local/tenant-fixtures/partial-bill-ui-ci/password
+          node frontend/e2e/partial-bill-catalog-smoke.mjs
+          args=$(python3 -c 'import json,sys; print(json.dumps({"order_id":sys.argv[1]}))' "$order")
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.verify_partial_bill_catalog_browser --kwargs "$args"
+      - name: Check native partial bill preview and unchanged fixture state in Catalog
+        id: partial_bill_native_preview
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') }}
+        timeout-minutes: 8
+        run: |
+          site=fixture-partial-bill-preview-ci-a.smartstock.localhost
+          runtime/setup-tenant-fixtures partial-bill-preview-ci
+          order=$(runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.prepare_partial_bill_native_preview_browser | tail -1 | tr -d '"\r')
+          export PARTIAL_CATALOG_ORDER="$order"
+          export PARTIAL_CATALOG_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          export PARTIAL_CATALOG_PASSWORD_FILE=runtime/.local/tenant-fixtures/partial-bill-preview-ci/password
+          PARTIAL_CATALOG_CASE=native-preview node frontend/e2e/partial-bill-catalog-smoke.mjs
+          args=$(python3 -c 'import json,sys; print(json.dumps({"order_id":sys.argv[1]}))' "$order")
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.verify_partial_bill_native_preview_browser --kwargs "$args"
+          printf 'order=%s\n' "$order" >> "$GITHUB_OUTPUT"
+      - name: Verify competing reviewed partial supplier bills on the disposable site
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') && contains(github.event.head_commit.message, '[partial-bill-race-ci]') }}
+        timeout-minutes: 5
+        env:
+          RACE_ORDER: ${{ steps.partial_bill_native_preview.outputs.order }}
+        run: |
+          args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1]))}))' "$RACE_ORDER")
+          runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
+            execute smartstock.fixtures.verify_partial_bill_concurrent_confirmation --kwargs "$args"
+      - name: Verify simultaneous exact supplier bill retry on the disposable site
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') && contains(github.event.head_commit.message, '[partial-bill-race-ci]') && contains(github.event.head_commit.message, '[partial-bill-replay-ci]') }}
+        timeout-minutes: 5
+        env:
+          RACE_ORDER: ${{ steps.partial_bill_native_preview.outputs.order }}
+        run: |
+          args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1]))}))' "$RACE_ORDER")
+          runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
+            execute smartstock.fixtures.verify_partial_bill_same_reference_concurrent_retry --kwargs "$args"
+      - name: Verify distinct original rates in a combined partial bill preview
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') && contains(github.event.head_commit.message, '[partial-bill-multi-rate-ci]') && !contains(github.event.head_commit.message, '[partial-bill-race-ci]') }}
+        timeout-minutes: 5
+        env:
+          FIXTURE_ORDER: ${{ steps.partial_bill_native_preview.outputs.order }}
+        run: |
+          args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1]))}))' "$FIXTURE_ORDER")
+          runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
+            execute smartstock.fixtures.verify_native_partial_preview_distinct_lot_rates --kwargs "$args"
+      - name: Check differently priced receipt lines in the native Catalog browser
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') && contains(github.event.head_commit.message, '[partial-bill-multi-rate-ci]') && contains(github.event.head_commit.message, '[partial-bill-multi-browser-ci]') && !contains(github.event.head_commit.message, '[partial-bill-race-ci]') }}
+        timeout-minutes: 5
+        env:
+          PARTIAL_CATALOG_ORDER: ${{ steps.partial_bill_native_preview.outputs.order }}
+        run: |
+          export PARTIAL_CATALOG_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          export PARTIAL_CATALOG_PASSWORD_FILE=runtime/.local/tenant-fixtures/partial-bill-preview-ci/password
+          PARTIAL_CATALOG_CASE=multi-rate-preview node frontend/e2e/partial-bill-catalog-smoke.mjs
+          args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1]))}))' "$PARTIAL_CATALOG_ORDER")
+          runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
+            execute smartstock.fixtures.verify_native_partial_preview_distinct_lot_rates_after_browser --kwargs "$args"
       - name: Collect logs on failure
         if: failure()
         run: |
@@ -240,6 +515,9 @@ jobs:
             /tmp/frappe-tests.log
             /tmp/verify-receiving.log
             /tmp/verify-restore.log
+            /tmp/verify-putaway-race.log
+            /tmp/verify-putaway-race-restore.log
+            /tmp/verify-putaway-split.log
             /tmp/compose-ps.log
             /tmp/compose-logs.log
           if-no-files-found: ignore

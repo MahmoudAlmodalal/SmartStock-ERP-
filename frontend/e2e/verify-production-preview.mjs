@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = process.argv[2] || fileURLToPath(new URL("../../smartstock/public/frontend/", import.meta.url));
-const markers = ["putaway-demo", "DEMO-SSD-1", "DEMO-CABLE-2", "sample-operator"];
+const markers = ["putaway-demo", "DEMO-SSD-1", "DEMO-CABLE-2", "sample-operator", "tracked-demo-unidentified", "Tracked receiving preview"];
 for (const entry of ["index.html", "app.js", "app.css"]) {
   assert(statSync(join(root, entry)).isFile(), `Missing required frontend asset: ${entry}`);
 }

@@ -99,14 +99,18 @@ it("requires a fresh directory before editing again and reloads without repeatin
   }
 });
 
-it("does not expose blank company settings when the first read fails", async () => {
+it.each([
+  ["server", 503, true],
+  ["unknown", 503, true],
+  ["permission_denied", 403, false],
+] as const)("keeps company settings hidden on %s (%s), retryable: %s", async (code, status, retryable) => {
   vi.spyOn(api, "members").mockResolvedValue({
     members: [{ user: "admin", name: "Admin", role: "Administrator", active: true, enabled: true, can_receive: false }], total: 1,
   });
   vi.spyOn(api, "invitations").mockResolvedValue({ invitations: [] });
   const profile = { company_id: "A", name: "Fixture", legal_name: "Recorded company", contact_email: "shop@example.invalid",
     address: "", notify_dispatch: true, max_line_quantity: 42, profile_revision: "b".repeat(64) };
-  const read = vi.spyOn(api, "profile").mockRejectedValueOnce(new ApiError("server", 503, "Temporary read failure")).mockResolvedValueOnce(profile);
+  const read = vi.spyOn(api, "profile").mockRejectedValueOnce(new ApiError(code, status, "Could not read settings")).mockResolvedValueOnce(profile);
   const save = vi.spyOn(api, "saveProfile");
   const root = document.createElement("div");
   const app = createApp(Members, { companyId: "A", selfLogin: "admin", canManageOwners: false, canEditProfile: true });
@@ -115,7 +119,14 @@ it("does not expose blank company settings when the first read fails", async () 
     await flush();
     expect(root.querySelector('[data-test="profile"]')).toBeNull();
     expect(root.querySelector('[data-test="member"]')).not.toBeNull();
-    root.querySelector<HTMLButtonElement>('[data-test="profile-read-retry"]')!.click();
+    const retry = root.querySelector<HTMLButtonElement>('[data-test="profile-read-retry"]');
+    expect(!!retry).toBe(retryable);
+    if (!retryable) {
+      expect(read.mock.calls).toEqual([["A"]]);
+      expect(save).not.toHaveBeenCalled();
+      return;
+    }
+    retry!.click();
     await flush();
     expect(read.mock.calls).toEqual([["A"], ["A"]]);
     expect(save).not.toHaveBeenCalled();
@@ -129,7 +140,12 @@ it("does not expose blank company settings when the first read fails", async () 
   }
 });
 
-it.each([true, false])("checks saved settings by reading when the save reply was lost (match %s)", async matches => {
+it.each([
+  ["network", 0, true],
+  ["network", 0, false],
+  ["unknown", 503, true],
+  ["unknown", 503, false],
+] as const)("checks saved settings by reading after %s (%s), match %s", async (code, status, matches) => {
   vi.spyOn(api, "members").mockResolvedValue({
     members: [{ user: "admin", name: "Admin", role: "Administrator", active: true, enabled: true, can_receive: false }], total: 1,
   });
@@ -139,7 +155,7 @@ it.each([true, false])("checks saved settings by reading when the save reply was
   const read = vi.spyOn(api, "profile").mockResolvedValueOnce(profile)
     .mockRejectedValueOnce(new ApiError("server", 503, "Read temporarily unavailable"))
     .mockResolvedValueOnce(matches ? { ...profile, legal_name: "After", profile_revision: "c".repeat(64) } : profile);
-  const save = vi.spyOn(api, "saveProfile").mockRejectedValueOnce(new ApiError("network", 0, "Reply lost"));
+  const save = vi.spyOn(api, "saveProfile").mockRejectedValueOnce(new ApiError(code, status, "Reply unavailable"));
   const root = document.createElement("div");
   const app = createApp(Members, { companyId: "A", selfLogin: "admin", canManageOwners: false, canEditProfile: true });
   try {

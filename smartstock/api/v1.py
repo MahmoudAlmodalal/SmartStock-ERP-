@@ -495,6 +495,16 @@ def dispatch_order():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
+def dispatch_result(company_id: str, order_id: str, operation_reference: str):
+    return _guard(lambda: picking.dispatch_result(company_id, order_id, operation_reference))
+
+
+@frappe.whitelist(methods=["GET"])
+def order_fulfillment_rehearsal(company_id: str, order_id: str):
+    return _guard(lambda: picking.order_fulfillment_rehearsal(company_id, order_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
 def shipment_options(company_id: str, order_id: str):
     return _guard(lambda: picking.shipment_options(company_id, order_id))
 
@@ -678,6 +688,34 @@ def operations_summary(company_id: str, period_start: str | None = None, period_
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
+def customer_receivables_rehearsal_options(company_id: str, search: str = ""):
+    return _guard(lambda: operations_report._receivables_rehearsal_customer_options(company_id, search))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def customer_receivables_rehearsal(company_id: str, customer_id: str, as_of: str):
+    return _guard(lambda: operations_report._customer_receivables_preview(
+        company_id, customer_id, as_of, rehearsal_only=True,
+    ))
+
+
+@frappe.whitelist(methods=["GET"])
+def supplier_payables_rehearsal_options(company_id: str, search: str = ""):
+    return _guard(lambda: operations_report._supplier_payables_rehearsal_options(company_id, search))
+
+
+@frappe.whitelist(methods=["GET"])
+def supplier_payables_rehearsal(company_id: str, supplier_id: str, as_of: str, credit_view: str = "0"):
+    return _guard(lambda: operations_report.supplier_payables_rehearsal_snapshot(company_id, supplier_id, as_of, credit_view))
+
+
+@frappe.whitelist(methods=["GET"])
+def order_profitability_rehearsal(company_id: str, order_id: str):
+    # Native claims are resolved by the approved fixture profile, never passed by the client.
+    return _guard(lambda: operations_report._order_profitability_rehearsal_snapshot(company_id, order_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
 def list_sales(company_id: str, search=None):
     return _guard(lambda: quotes.list_sales(company_id, search))
 
@@ -689,7 +727,7 @@ def get_sales_price_list(company_id: str, price_list_id: str):
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def get_sales_quote(company_id: str, quote_id: str):
-    return _guard(lambda: quotes.get_quote(company_id, quote_id))
+    return _guard(lambda: quotes.get_quote(company_id, quote_id, include_company=True))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -936,9 +974,47 @@ def review_supplier_price_proposal(company_id: str, proposal_id: str):
     return _guard(lambda: supplier_price_review(company_id, proposal_id))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def review_partial_supplier_bills(company_id: str, order_id: str):
+    from smartstock.supplier_partial_bills import review_partial_bill_fixture
+
+    return _guard(lambda: review_partial_bill_fixture(company_id, order_id, browser_read=True))
+
+
+@frappe.whitelist(methods=["POST"])
+def preview_partial_supplier_bill():
+    from smartstock.supplier_partial_bills import preview_partial_bill_for_browser_fixture
+
+    return _guard(lambda: preview_partial_bill_for_browser_fixture(_body()))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_payment():
     return _guard(lambda: suppliers.record_supplier_payment(_body()))
+
+
+@frappe.whitelist(methods=["GET"])
+def putaway_fixture_source_choices(company_id: str, warehouse_id: str, product_id: str, location_id: str):
+    from smartstock.putaway_preview import list_putaway_operator_fixture_sources
+
+    return _guard(lambda: list_putaway_operator_fixture_sources(company_id, warehouse_id, product_id, location_id))
+
+
+@frappe.whitelist(methods=["GET"])
+def putaway_fixture_quantity_preview(company_id: str, warehouse_id: str, product_id: str, location_id: str,
+                                    source_key: str, review_key: str):
+    from smartstock.putaway_preview import putaway_operator_fixture_preview
+
+    return _guard(lambda: putaway_operator_fixture_preview(
+        company_id, warehouse_id, product_id, location_id, source_key=source_key, review_key=review_key,
+    ))
+
+
+@frappe.whitelist(methods=["GET"])
+def tracked_receiving_counts_fixture(company_id: str, warehouse_id: str, review_key: str):
+    from smartstock.putaway_preview import tracked_receiving_operator_fixture_counts
+
+    return _guard(lambda: tracked_receiving_operator_fixture_counts(company_id, warehouse_id, review_key=review_key))
 
 
 @frappe.whitelist(methods=["GET"])

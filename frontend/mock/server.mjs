@@ -343,7 +343,8 @@ createServer(async (req, res) => {
         const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === id);
         if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");
         if (m[1] === "print_sales_quote") return send(res, 200, {
-          message: { pdf_base64: Buffer.from("%PDF-1.4\nSynthetic test quote\n%%EOF").toString("base64") },
+          message: { company_id: companyId, quote_id: quote.quote_id, locale: q.get("locale"),
+            pdf_base64: Buffer.from("%PDF-1.4\nSynthetic test quote\n%%EOF").toString("base64") },
         });
         return send(res, 200, { message: quote });
       }
@@ -371,7 +372,7 @@ createServer(async (req, res) => {
         const earlier = operation && state.quoteAttempts.get(operation);
         if (earlier) {
           if (earlier.fingerprint !== fingerprint) return fail(res, 409, "idempotency_conflict", "Quote reference already used.");
-          return send(res, 200, { message: earlier.quote });
+          return send(res, 200, { message: { ...earlier.quote, operation_ref: body.operation_ref } });
         }
         const currency = body.currency || baseCurrency;
         const rate = currency === baseCurrency ? 1 : ({USD:3.6,EUR:4,ILS:1})[currency];
@@ -380,7 +381,7 @@ createServer(async (req, res) => {
         const quote = { quote_id: randomUUID(), company_id: companyId, customer_id: body.customer_id, price_list_id: body.price_list_id, valid_until: body.valid_until, currency, base_currency: baseCurrency, locked_rate: String(rate), order_id: null, lines, total: lines.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0).toFixed(2) };
         sales.quotes.unshift(quote);
         if (operation) state.quoteAttempts.set(operation, { fingerprint, quote });
-        return send(res, 200, { message: quote });
+        return send(res, 200, { message: operation ? { ...quote, operation_ref: body.operation_ref } : quote });
       }
       const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === body.quote_id);
       if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");
@@ -474,7 +475,8 @@ createServer(async (req, res) => {
       const orders = state.orders.filter(o => (!o.company_id || o.company_id === companyId) && (!id || o.order_id === id.toLowerCase()) && (!ref || o.display_code?.toLowerCase() === ref || o.external_order_id.toLowerCase() === ref) && (!status || o.status === status) &&
         (!stage || (stage === "waiting" ? waiting.includes(o.status) : o.status === stage)) &&
         [o.display_code,o.order_id,o.status,o.sales_invoice,o.delivery_note,o.external_order_id,o.seller_account,o.marketplace,...o.lines.map(l => l.seller_sku)].some(v => String(v).toLowerCase().includes(term)));
-      return send(res, 200, { message: { orders: orders.slice(offset, offset + page_size).map(o => ({
+      const scope = stage === "waiting" ? { company_id: companyId, stage } : {};
+      return send(res, 200, { message: { ...scope, orders: orders.slice(offset, offset + page_size).map(o => ({
         ...o, ...paymentView(o), customer_phone: o.customer_phone || state.sales.customers.find(c => c.customer_id === o.customer_id)?.phone,
         ready_for_pickup: o.status === "picked" && o.build?.status === "completed" && !o.marketplace_hold,
         sale: {currency: o.currency || baseCurrency, total: (o.lines.reduce((sum, l) =>
@@ -815,7 +817,8 @@ createServer(async (req, res) => {
       if (earlier) {
         if (earlier !== fingerprint) return fail(res, 409, "idempotency_conflict", "This receipt reference was already used for a different receipt.");
         const receipt = state.supplierReceiptHistory.get(so2.order_id)?.find(row => row.reference === body.reference);
-        return send(res, 200, { message: { ...so2, receipt_stock_entry: receipt?.stock_entry } });
+        return send(res, 200, { message: { ...so2, receipt_stock_entry: receipt?.stock_entry,
+          receipt_company_id: body.company_id, receipt_reference: receipt?.reference } });
       }
       if (so2.status === "received" && body.reference) return fail(res, 409, "receipt_exceeds_order", "More than the open quantity of the order.");
       if (so2.status === "draft" || so2.status === "partial") {
@@ -841,7 +844,8 @@ createServer(async (req, res) => {
         state.supplierReceiptHistory.set(so2.order_id, history);
 
         if (body.reference) state.supplierReceipts.set(key, fingerprint);
-        return send(res, 200, { message: { ...so2, receipt_stock_entry: so2.stock_entry } });
+        return send(res, 200, { message: { ...so2, receipt_stock_entry: so2.stock_entry,
+          receipt_company_id: body.company_id, receipt_reference: history.at(-1)?.reference } });
       }
       return send(res, 200, { message: so2 });
     }
@@ -1039,8 +1043,12 @@ createServer(async (req, res) => {
     case "print_build_pick_list": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      if (!state.orders.some((x) => x.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
-      return send(res, 200, { message: { document: "build_pick_list", html: printPage(q, { de: "Kommissionierliste Montage", en: "Parts list", ar: "قائمة القطع" }, "A-01 RAM-001 2") } });
+      const order = state.orders.find((x) => x.work_order === q.get("work_order"));
+      if (!order) return fail(res, 404, "work_order_not_found", "Not found.");
+      return send(res, 200, { message: { document: "build_pick_list",
+        html: printPage(q, { de: "Kommissionierliste Montage", en: "Parts list", ar: "قائمة القطع" }, "A-01 RAM-001 2"),
+        scope: { company_id: companyId, work_order: order.work_order, locale: q.get("locale") ?? "de" },
+      } });
     }
     case "stock_report_csv": {
       if (company(companyId) !== true) return;
@@ -1068,9 +1076,11 @@ createServer(async (req, res) => {
         return send(res, 200, { message: { ...done, replayed: true } });
       }
       const system = state.stock.get(sk) ?? 0;
-      const row = { count_id: randomUUID(), location_id: body.location_id, product_id: body.product_id, system_quantity: system, counted_quantity: body.counted_quantity, difference: body.counted_quantity - system, stock_entry: body.counted_quantity === system ? null : "MOCK-STE-" + (state.counts.size + 1), replayed: false };
+      const row = { count_id: randomUUID(), company_id: body.company_id, operation_reference: body.operation_reference,
+        location_id: body.location_id, product_id: body.product_id, system_quantity: system, counted_quantity: body.counted_quantity,
+        difference: body.counted_quantity - system, stock_entry: body.counted_quantity === system ? null : "MOCK-STE-" + (state.counts.size + 1), replayed: false };
       state.stock.set(sk, body.counted_quantity);
-      state.counts.set(countKey, { ...row, company_id: body.company_id });
+      state.counts.set(countKey, row);
       return send(res, 200, { message: row });
     }
     case "list_counts": {
@@ -1078,7 +1088,7 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Stock counts are not allowed.");
       const counts = [...(state.counts ?? new Map()).values()].reverse()
         .filter((r) => r.company_id === companyId && (!q.get("location_id") || q.get("location_id") === r.location_id))
-        .map(({ company_id: _companyId, ...r }) => {
+        .map(({ company_id: _companyId, operation_reference: _reference, ...r }) => {
           const shelf = [...LOCATIONS, ...state.newLocs].find((l) => l.id === r.location_id);
           const product = PRODUCTS[r.product_id] ?? state.catalog.find((p) => p.product_id === r.product_id);
           return { ...r, location_code: shelf?.code ?? null, warehouse_name: WAREHOUSES[shelf?.wh]?.name ?? null, sku: product?.sku ?? null };
@@ -1107,15 +1117,15 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       if (!["Owner", "Administrator"].includes(u.role)) return fail(res, 403, "permission_denied", "Reporting access is required.");
       if (m[1] === "operations_audit") {
-        return send(res, 200, { message: { rows: [], page: 1, page_size: 25, total: 0 } });
+        return send(res, 200, { message: { company_id: companyId, rows: [], page: Number(q.get("page") ?? 1), page_size: 25, total: 0 } });
       }
       if (m[1] === "stock_ageing_csv") {
-        return send(res, 200, { message: { filename: `stock-ageing-${q.get("as_of")}.csv`, csv: "sku,warehouse,shelf,quantity,average_age_days\n" } });
+        return send(res, 200, { message: { company_id: companyId, as_of: q.get("as_of"), filename: `stock-ageing-${q.get("as_of")}.csv`, csv: "sku,warehouse,shelf,quantity,average_age_days\n" } });
       }
       const business_date = new Date().toISOString().slice(0, 10);
       const period_start = q.get("period_start") ?? business_date.slice(0, 8) + "01";
       const period_end = q.get("period_end") ?? business_date;
-      return send(res, 200, { message: { business_date, period_start, period_end, sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: baseCurrency } } });
+      return send(res, 200, { message: { company_id: companyId, business_date, period_start, period_end, sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: baseCurrency } } });
     }
     case "manufacturing_boms":
     case "manufacturing_overview":
@@ -1125,23 +1135,32 @@ createServer(async (req, res) => {
       if (m[1] === "manufacturing_boms") return send(res, 200, { message: { boms: [{ name: "BOM-MOCK-001", item_name: "Fixture device" }] } });
       const schedule = state.production ??= [];
       if (m[1] === "schedule_build") {
-        const earlier = schedule.find((item) => item.reference === body.operation_reference);
-        if (earlier) return send(res, 200, { message: { status: "released", work_order: earlier.work_order, shortages: [] } });
+        const acknowledgement = { company_id: companyId, operation_reference: body.operation_reference,
+          bom: body.bom, quantity: body.quantity, planned_start: body.planned_start };
+        const earlier = schedule.find((item) => item.reference === body.operation_reference && item.company_id === companyId);
+        if (earlier) {
+          if (earlier.bom !== body.bom || Number(earlier.quantity) !== body.quantity || earlier.planned_start !== body.planned_start) {
+            return fail(res, 409, "idempotency_conflict", "Another scheduled build uses this reference.");
+          }
+          return send(res, 200, { message: { ...acknowledgement, status: "released", work_order: earlier.work_order, shortages: [] } });
+        }
         const build = {
-          reference: body.operation_reference, work_order: "WO-MOCK-" + (schedule.length + 1), sku: "DEV-MOCK",
+          reference: body.operation_reference, company_id: companyId, bom: body.bom, work_order: "WO-MOCK-" + (schedule.length + 1), sku: "DEV-MOCK",
           status: "Not Started", quantity: String(body.quantity), produced_quantity: "0",
           planned_start: body.planned_start, planned_end: null, planned_material: "20", actual_material: null,
           planned_labor: "10", actual_labor: "0", additional_cost: "0",
           operations: [{ job_card: "JOB-MOCK-1", operation: "Fixture build", workstation: "Fixture station", from_time: body.planned_start, to_time: body.planned_start }],
         };
         schedule.push(build);
-        return send(res, 200, { message: { status: "released", work_order: build.work_order, shortages: [] } });
+        return send(res, 200, { message: { ...acknowledgement, status: "released", work_order: build.work_order, shortages: [] } });
       }
       const start = q.get("period_start"), end = q.get("period_end");
-      const work_orders = schedule.filter((build) => start <= build.planned_start.slice(0, 10) && build.planned_start.slice(0, 10) <= end);
+      const work_orders = schedule.filter((build) => build.company_id === companyId &&
+        start <= build.planned_start.slice(0, 10) && build.planned_start.slice(0, 10) <= end);
       const capacity = work_orders.length ? [{ workstation: "Fixture station", date: work_orders[0].planned_start.slice(0, 10),
                                                scheduled_minutes: "30", capacity_minutes: "480" }] : [];
-      return send(res, 200, { message: { currency: baseCurrency, work_orders, capacity } });
+      return send(res, 200, { message: { company_id: companyId, period_start: start, period_end: end,
+                                        currency: baseCurrency, work_orders, capacity } });
     }
     case "list_accounting_batches":
     case "create_accounting_batch":
@@ -1229,7 +1248,9 @@ createServer(async (req, res) => {
         return send(res, 200, { message: inv() });
       }
       if (m[1] === "return_history") return send(res, 200, { message: { returns: [...returns].reverse() } });
-      if (m[1] === "returnable_items") return send(res, 200, { message: { lines: returnable } });
+      if (m[1] === "returnable_items") return send(res, 200, { message: {
+        company_id: companyId, order_id: order.order_id, shipment_id: o.shipment_id ?? null, lines: returnable,
+      } });
       if (m[1] === "return_shipment") {
         const earlier = returns.find(entry => entry.reference === body.operation_reference);
         const receipt = entry => ({ order_id: order.order_id, delivery_note: o.delivery_note, delivery_return: entry?.delivery_return,
@@ -1263,12 +1284,18 @@ createServer(async (req, res) => {
         current.credit_note = o.sales_invoice ? "ACC-SINV-MOCK-CR-" + returns.length : null;
         o.status = returnable.length ? "partially_returned" : "returned";
         o.credit_note = current.credit_note;
-        return send(res, 200, { message: { status: o.status, credit_note: o.credit_note } });
+        return send(res, 200, { message: {
+          status: o.status, order_id: order.order_id, return_id: current.return_id,
+          delivery_return: current.delivery_return, disposition: current.disposition, credit_note: o.credit_note,
+        } });
       }
       if (!o.sales_invoice) return fail(res, 404, "invoice_not_found", "No invoice.");
       if (m[1] === "print_invoice") {
         const title = order.custom ? `${o.sales_invoice} ${invoiceLines[0].item_code} ${inv().total} ${order.currency}` : o.sales_invoice;
-        return send(res, 200, { message: { document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, title + printBalance(q, inv())) } });
+        return send(res, 200, { message: { document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, title + printBalance(q, inv())),
+        scope: { company_id: companyId, order_id: order.order_id, shipment_id: shipmentId ?? null,
+          invoice: o.sales_invoice, locale: q.get("locale") ?? "de" },
+      } });
       }
       return send(res, 200, { message: inv() });
     }
@@ -1278,26 +1305,55 @@ createServer(async (req, res) => {
       const o = state.orders.find((x) => x.order_id === q.get("order_id"));
       if (!o) return fail(res, 404, "order_not_found", "Not found.");
       if (!["confirmed", "picking", "picked"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
-      const mk = (qty) => ({
+      const mk = (qty, suffix) => ({
         sku: "RAM-001", name: "RAM module", location_code: "A-01", location_id: "loc-1", quantity: qty,
-        requires_serials: o.external_order_id === "400-4",
+        reservation_id: o.order_id + ":" + suffix, requires_serials: o.external_order_id === "400-4",
       });
-      const left = o.lines.reduce((n, l) => n + l.quantity, 0) - (o.collected ?? 0);
-      return send(res, 200, { message: { order_id: o.order_id, status: o.status, lines: o.status === "picked" ? [mk(o.collected)] : [mk(left)], ...(o.status === "picking" ? { picked: [mk(o.collected)] } : {}) } });
+      const collected = o.collected ?? 0;
+      const left = o.lines.reduce((n, l) => n + l.quantity, 0) - collected;
+      const previous = mk(collected, "staged");
+      return send(res, 200, { message: { company_id: companyId, order_id: o.order_id, status: o.status,
+        lines: o.status === "picked" ? [previous] : [mk(left, collected)], ...(o.status === "picking" ? { picked: [previous] } : {}) } });
     }
     case "print_pick_list":
     case "print_delivery_note": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       const order = state.orders.find(x => x.company_id === companyId && x.order_id === q.get("order_id"));
-      return send(res, 200, { message: { document: m[1], html: m[1] === "print_pick_list" ? printPage(q, { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" }, "A-01 RAM-001") : printPage(q, { de: "Lieferschein", en: "Delivery note", ar: "إشعار التسليم" }, "RAM-001" + printBalance(q, paymentView(order), true)) } });
+      if (!order) return fail(res, 404, "order_not_found", "Not found.");
+      if (m[1] === "print_pick_list") return send(res, 200, { message: {
+        document: "pick_list", html: printPage(q, { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" }, "A-01 RAM-001"),
+        scope: { company_id: companyId, order_id: order.order_id, locale: q.get("locale") ?? "de" },
+      } });
+      const shipment_id = q.get("shipment_id");
+      const source = shipment_id ? order.shipments?.find(row => row.shipment_id === shipment_id) : order;
+      if (!source?.delivery_note) return fail(res, 404, "shipment_not_found", "Delivery note unavailable.");
+      return send(res, 200, { message: {
+        document: "delivery_note", html: printPage(q, { de: "Lieferschein", en: "Delivery note", ar: "إشعار التسليم" }, "RAM-001" + printBalance(q, paymentView(order), true)),
+        scope: { company_id: companyId, order_id: order.order_id, shipment_id,
+          delivery_note: source.delivery_note, locale: q.get("locale") ?? "de" },
+      } });
+    }
+    case "dispatch_result": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      const order = state.orders.find((x) => x.order_id === q.get("order_id"));
+      if (!order) return fail(res, 404, "order_not_found", "Not found.");
+      const reference = q.get("operation_reference");
+      const scope = { company_id: companyId, order_id: order.order_id, operation_reference: reference };
+      const prior = order.shipments?.find(shipment => shipment.reference === reference);
+      return send(res, 200, { message: prior?.delivery_note
+        ? { ...scope, status: "recorded", shipment_id: prior.shipment_id, delivery_note: prior.delivery_note }
+        : { ...scope, status: "unconfirmed" } });
     }
     case "shipment_options": {
       if (company(companyId) !== true) return;
       const order = state.orders.find((x) => x.order_id === q.get("order_id"));
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       if (!order || !["picked", "partially_dispatched"].includes(order.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
-      return send(res, 200, { message: { lines: shipmentLines(order) } });
+      return send(res, 200, { message: {
+        company_id: companyId, order_id: order.order_id, lines: shipmentLines(order),
+      } });
     }
     case "carrier_label":
     case "quote_carrier_label":
@@ -1329,6 +1385,10 @@ createServer(async (req, res) => {
       const [from, to] = { confirm_pick: ["confirmed", "picked"], dispatch_order: ["picked", "dispatched"], confirm_return: ["return_pending", "cancelled"] }[m[1]];
       if (m[1] === "confirm_pick" && ["confirmed", "picking"].includes(o.status)) {
         const total = o.lines.reduce((n, l) => n + l.quantity, 0);
+        const expected = o.order_id + ":" + (o.collected ?? 0);
+        if (Array.isArray(body.picked) && body.picked.some(line => line.reservation_id !== undefined && line.reservation_id !== expected)) {
+          return fail(res, 409, "pick_reservation_changed", "The pick reservation changed.");
+        }
         const take = Array.isArray(body.picked) ? body.picked.reduce((n, p) => n + Number(p.quantity), 0) : total - (o.collected ?? 0);
         if (take < 1 || take > total - (o.collected ?? 0)) return fail(res, 400, "validation_error", "Invalid request.", { picked: "Use a whole quantity." });
         o.collected = (o.collected ?? 0) + take;
@@ -1338,8 +1398,10 @@ createServer(async (req, res) => {
         return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
       }
       if (m[1] === "dispatch_order" && body.operation_reference) {
+        const reply = shipment => send(res, 200, { message: { ...shipment, company_id: body.company_id,
+          order_id: o.order_id, operation_reference: shipment.reference, status: o.status } });
         const prior = o.shipments?.find((s) => s.reference === body.operation_reference);
-        if (prior) return send(res, 200, { message: { ...prior, status: o.status } });
+        if (prior) return reply(prior);
         if (!["picked", "partially_dispatched"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
         const remaining = shipmentLines(o);
         const byItem = new Map(remaining.map((line) => [line.item_code, line.quantity]));
@@ -1354,7 +1416,7 @@ createServer(async (req, res) => {
         };
         shipments.push(shipment);
         o.status = shipmentLines(o).length ? "partially_dispatched" : "dispatched";
-        return send(res, 200, { message: { ...shipment, status: o.status } });
+        return reply(shipment);
       }
       if (o.status === to) return send(res, 200, { message: { order_id: o.order_id, status: to, delivery_note: o.delivery_note } });
       if (o.status !== from) return fail(res, 409, "order_state", "Not allowed in this state.");
@@ -1630,7 +1692,7 @@ createServer(async (req, res) => {
     case "backlog_history":
       if(company(companyId)!==true) return;
       if(!["Owner","Administrator"].includes(u.role)) return fail(res,403,"permission_denied","Denied");
-      return send(res,200,{message:{days:[]}});
+      return send(res,200,{message:{company_id:companyId,days:[]}});
     case "workspace_preference":
     case "save_workspace": {
       if(company(companyId)!==true) return;

@@ -31,6 +31,77 @@ Configure `smartstock_supplier_payables` by SmartStock company ID. For each prof
 
 Record the bill after the order is fully received. Its lines use the recorded receipt valuation, and the submitted total must match the amount on the supplier's bill. A posted bill enables recording an already-made payment with a unique bank reference for part or all of the outstanding amount. The order shows posted allocations and the remaining balance. A goods return creates a linked ERPNext purchase return invoice. Reconcile any supplier refund or unapplied credit in ERPNext. Existing reference-only supplier invoices stay readable and need separate Finance review if they are to be migrated into the ledger.
 
+### Check a historical supplier balance in ERPNext
+
+Use a disposable site, one synthetic supplier, one company, and one currency. Match vouchers in ERPNext **Accounts Payable** and the Payment Ledger. This checklist does not describe a SmartStock payables screen or authorize a live payment.
+
+- At the first cutoff, compare two posted supplier invoices for 90 and 60. Use their due dates for ageing and leave future payments off.
+- On the later date, record one fixture payment of 30 against only the first invoice and a separate unallocated supplier advance of 15. Expect payable balances of 60 and 60. Keep the advance separate, without treating it as a payment against either bill.
+- Reopen the first cutoff. Expect the same balances of 90 and 60, with neither later transaction included. Match the company, party, currency, vouchers, and posting dates before recording a pass.
+
+[The dated native supplier fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50499500535) passed this example with synthetic documents. Repeat it on the exact candidate submitted for pilot review and record Finance acceptance separately.
+
+For the separate SmartStock read-only screen on the opted-in fixture, see [the supplier balance rehearsal](../pilot/supplier-invoice-reconciliation.md#rehearse-a-historical-supplier-balance-without-posting).
+
+## Exercise the historical receivables cutoff
+
+Use only a disposable site and one synthetic customer, company and currency. This exercise checks ERPNext's own Accounts Receivable report and Payment Ledger, not a SmartStock receivables screen or a live accounting integration.
+
+| Checkpoint | Invoice A (231) | Invoice B (121) |
+| --- | ---: | ---: |
+| Day 1 after allocating 150 to A | 81 due | 121 due |
+| Day 2 after allocating 81 to A and 121 to B | 0 due | 0 due |
+| Reopen the day-1 report after the day-2 posting | 81 due | 121 due |
+
+In the native report, select the fixture company and customer, use the invoice due date as the ageing basis, and leave future payments off. Compare each invoice and allocation by its native voucher. The second report may omit already settled invoices. Reopen the day-1 report after the second payment without changing its date. Do not calculate that earlier balance from today's Sales Invoice outstanding field.
+
+Also record a separate day-2 advance of 25 without allocating it. It must appear as a separate unapplied receipt on day 2, not as a credit note, and must not appear on day 1 or change either invoice's outstanding balance. After both invoices settle, the advance remains unused.
+
+A separate non-stock credit of 110 can be tracked by its own voucher. In the fixture, offset it with one native refund of 110 and verify zero unused credit, 242 net applied receipts (352 less 110), no second refund against the exhausted credit, and no stock entry. The independent unapplied receipt of 25 is not part of these applied-receipt totals. This does not verify a SmartStock refund action or bank transfer.
+
+The disposable fixture test is `smartstock.test_invoice.TestInvoice.test_native_receivables_cutoff_survives_next_day_customer_payment`. Before operator acceptance, compare the operator-facing SmartStock report and any proposed export with the same dated test. Customer refund, tax, destination matching and Finance sign-off are separate checks.
+
+### Check the read-only SmartStock rehearsal panel
+
+Use the Finance panel only in an opted-in disposable company, with a user who has invoice permission. If it is not visible, check the fixture site, company and role. Do not enable it as a production workaround.
+
+1. Search by synthetic customer name, narrow the search if more matches are available, and select the exact customer. Use the ERPNext site date for the cutoff and select **Read receivables**.
+2. When refining the search, a customer who is still in the results remains selected. If the customer no longer matches, select a new one. Submitting a new search, changing the customer or changing the date clears the previous amounts. The filter does not silently run a new financial read; select **Read receivables** again.
+3. Record the invoice reference, due date, currency, billed amount, applied payments, applied credits and outstanding. Compare those exact amounts with ERPNext for the same company, customer, currency and cutoff. Where age groups are enabled, check current, 1–30, 31–60, 61–90 and over 90 days against the selected cutoff, not today's date. Unapplied receipts and unused credit notes have separate voucher references and must not be netted into an unrelated invoice.
+4. For the small browser fixture, expect 80 before the later payment, 45 today after applying 35, and 80 again at the original cutoff. When rehearsing the separate advance of 25 and unused credit of 20, today's invoice must still show 45; each separate amount must have its own voucher, and the earlier view must show neither. Record those cases as verified only if they ran on the exact candidate.
+5. If the panel says entries need review, use ERPNext **Accounts Receivable** for that same company, customer and date; SmartStock does not show partial amounts. If the panel is unavailable, check the fixture and permissions rather than enabling it elsewhere.
+6. Record the candidate, site cutoff, fixture voucher IDs and reviewer decision. The panel reads posted evidence; it does not post, allocate, refund or export. Synthetic verification does not substitute for Finance acceptance, sign-off, or a production rollout.
+
+## Reconcile the disposable profitability fixture
+
+Use a disposable ERPNext site, one synthetic customer, one synthetic carrier and a single company currency. Do not post these examples in a pilot or production company. A fixture passing does not authorize customer writes, a live accounting export, or a commercial rollout.
+
+1. Compare the posted Delivery Notes and eligible physical return by exact company, order, shipment, voucher and unit quantities. Match the returned unit to its original delivery detail, then check the posted quarantine receipt and both sides of the approved restock transfer. Do not use a price-only credit or scrap as approved-restock evidence. Read Stock Ledger entries and the general ledger separately. The reference example ships three units at EUR 60 and returns one, leaving EUR 120 in net cost of goods sold.
+2. Match the two customer invoices and linked non-stock credit to the appropriate dispatches and accounting entries. The reference example leaves EUR 220 net revenue after credits and billed freight, plus EUR 22 tax. Sales tax is excluded from margin. Verify gross profit EUR 100 (45.45%). A price-only credit is not evidence of a physical return.
+
+   Keep the smaller [native goods-only verification](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50557290226) separate: it matches two split invoices and their credit against posted revenue, tax and receivable and expects EUR 20 net goods and EUR 2 excluded tax. No billed freight is included. The verification withheld the entire total when the test omitted the credit GL from the read.
+   For the [retained billed-freight verification](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50560862475), compare goods and buyer freight in their own income accounts. The private fixture yields EUR 40 net, comprising EUR 20 goods and EUR 20 retained freight, excluding EUR 4 sales tax. A correct combined amount does not excuse freight posted to the goods account. This does not verify an operational customer freight refund or a carrier invoice mapping.
+   In the [same-order gross-profit check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50562368119), EUR 40 of independently verified revenue and EUR 20 of net goods cost yielded EUR 20 gross (50%), without assuming any carrier cost. Missing either native amount withheld gross profit.
+3. Confirm the actual carrier bills of EUR 8 and EUR 6 outbound and EUR 2 return freight. Compare posted carrier expense to three exact invoice vouchers and their shipment links; a label quote is not a posted expense. The baseline is EUR 16 freight and EUR 84 contribution (38.18%). A [separate native check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50565157624) reconciles the carrier bill lines independently to expense and payable, and withholds all carrier costs if the reviewed credit is missing.
+4. Read the EUR 2 submitted carrier debit note and exact original return-freight bill and bill line. In the reference case the linked note reduces freight to EUR 14 and raises contribution to EUR 86 (39.09%). Leave the unrelated credit out; supplier settlement is not a credit or a shipment cost. Verify stock, net revenue and goods cost are unchanged by this non-stock credit.
+   In the [registered same-order contribution fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50566456752), the separately verified EUR 20 gross and EUR 14 carrier expense leave EUR 6 contribution (15% of EUR 40 net revenue). When the test omitted the approved carrier debit note's expense GL from the read, contribution was withheld but the verified EUR 20 gross remained. This is private fixture evidence, not a production margin screen or operational carrier mapping.
+5. If the exact posted cost is missing, do not report it as zero. Compare the exact proposal against both native ledgers, document any unverified adjustments and obtain an independent Finance decision. The [synthetic evidence](../pilot/acceptance-evidence.md#order-profitability-disposable-delivery-and-carrier-evidence) does not verify any production carrier linkage or permission to expose these numbers.
+
+### Review the approved order in Finance
+
+This screen is a read-only rehearsal, not a production margin report. Use the authorized Finance account in the disposable test company with the reviewed synthetic order already mapped on the server. Do not copy settings, real customer IDs, invoice IDs, account information or carrier references from a live company into the rehearsal.
+
+1. On an unconfigured disposable site, open **Finance**. Confirm there is no order profitability panel and the reviewer cannot read a profitability result. A normal Finance login does not by itself enable this rehearsal. The [native HTTPS default-off check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50573035869) confirmed this in a signed-in Finance session: no panel, no response data, and no caching.
+2. When the test administrator has set up the reviewed synthetic order, read it from the Finance panel. The panel should not show a result until requested. The browser asks only for the approved public order and company, not ledger or account identifiers.
+3. On the 375-pixel Arabic phone layout, ensure the numbers remain readable and the page fits horizontally. In the complete synthetic case, check EUR 40 net revenue, EUR 20 gross profit, EUR 14 carrier expense, EUR 6 profit after freight and 15% margin after freight.
+4. Use the approved missing-evidence case for the carrier credit. The verified gross result should remain visible but the carrier cost and contribution must say they are not verified. Do not interpret unverified amounts as zero. Switching company or losing the rehearsal permission must clear the prior view.
+5. In separate signed-in sessions on the disposable site, confirm a Viewer does not receive the approved order reference or amounts, and the authorized reviewer cannot use the preview for another order. Verify the role assigned to each test account; the account name alone does not establish its permissions. [Verified native permission check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50577700863).
+6. Leave the tab and return. The figures should be gone until you request a fresh read. The [native browser check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50579047734) simulated a page exit and verified that no request went out until that deliberate read.
+7. Before backing up the disposable source and after restoring the target, confirm that both `smartstock_order_cost_scope_rehearsal` and `smartstock_order_profitability_rehearsal` are absent. The [verified restore check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50580192821) stops if either setting is present and does not print the setting values. Do not re-enable the rehearsal to verify a restore.
+8. Record the exact build and test result. Keep the test profile off on live and restored sites, and leave the pilot or paid-release decision with the named reviewers.
+
+The [approved-order native Browser run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50574224843) verified the narrow screen with one authenticated, deliberate read: EUR 40 revenue, EUR 20 gross profit, EUR 14 carrier cost and EUR 6 contribution (15%). The same run verified that disabling the fixture removed the panel before backup, and passed 340 native browser checks and both restores. The Arabic mobile presentation was verified separately in the [mock-browser run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50571807335). This is engineering evidence only; no live carrier mapping, customer records or permission to activate the preview in production was verified.
+
 ## Partial customer returns
 
 After the shipment invoice is posted, select the returned items and whole quantities in Orders. This option applies to individually shipped items in their stock units. Receive each installment into quarantine and finish its inspection before receiving the next installment. Approve restocking to an active shelf or scrap the goods. Each approved installment posts a linked sales credit note for its own quantities. DATEV and the operations report include every posted credit note. The order remains partially returned while quantities are still outstanding.

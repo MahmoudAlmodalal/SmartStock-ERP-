@@ -28,7 +28,17 @@ def _equal_quantity(raw, expected):
     return value.is_finite() and value == expected
 
 
-def verified_putaway_movement(route: PutAwayRoute, voucher: str, quantity: int) -> PutAwayMovement:
+def _voucher_rows(doctype, filters, fields, for_update):
+    if for_update:
+        # Match the operation-register locking read. A consistent read could
+        # miss a voucher that another transaction committed while we waited.
+        return frappe.qb.get_query(
+            doctype, filters=filters, fields=fields, for_update=True, ignore_permissions=True, order_by="name",
+        ).run(as_dict=True)
+    return frappe.get_all(doctype, filters, fields)
+
+
+def verified_putaway_movement(route: PutAwayRoute, voucher: str, quantity: int, *, for_update=False) -> PutAwayMovement:
     """Read an exact voucher from a verified route and saved company operation.
 
     The operation register must supply the voucher reference. This check does not
@@ -43,13 +53,14 @@ def verified_putaway_movement(route: PutAwayRoute, voucher: str, quantity: int) 
     entry = frappe.db.get_value(
         "Stock Entry", {"name": voucher, "company": company},
         ["name", "docstatus", "stock_entry_type", "purpose"], as_dict=True,
+        **({"for_update": True} if for_update else {}),
     )
     if (not entry or entry.name != voucher or entry.docstatus != 1 or entry.stock_entry_type != "Material Transfer"
         or entry.purpose != "Material Transfer"):
         raise _unverified()
-    lines = frappe.get_all(
+    lines = _voucher_rows(
         "Stock Entry Detail", {"parent": voucher, "parenttype": "Stock Entry", "parentfield": "items"},
-        ["name", "item_code", "s_warehouse", "t_warehouse", "qty", "transfer_qty", "conversion_factor"],
+        ["name", "item_code", "s_warehouse", "t_warehouse", "qty", "transfer_qty", "conversion_factor"], for_update,
     )
     if len(lines) != 1:
         raise _unverified()
@@ -60,9 +71,9 @@ def verified_putaway_movement(route: PutAwayRoute, voucher: str, quantity: int) 
         raise _unverified()
 
     destination = {route.incoming_hold: -quantity, route.shelf: quantity}
-    movements = frappe.get_all(
+    movements = _voucher_rows(
         "Stock Ledger Entry", {"voucher_no": voucher, "voucher_type": "Stock Entry", "is_cancelled": 0},
-        ["company", "voucher_detail_no", "item_code", "warehouse", "actual_qty"],
+        ["company", "voucher_detail_no", "item_code", "warehouse", "actual_qty"], for_update,
     )
     for movement in movements:
         units = destination.pop(movement.warehouse, None)

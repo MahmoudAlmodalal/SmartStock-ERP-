@@ -29,7 +29,8 @@ class TestSupplierReceiptSnapshot(unittest.TestCase):
             patch.object(suppliers.frappe, "get_doc", side_effect=AssertionError("replay wrote a document"), create=True),
         ):
             self.assertEqual(suppliers.receive_supplier_order(body),
-                             {**fresh, "receipt_stock_entry": "saved-entry"})
+                             {**fresh, "receipt_stock_entry": "saved-entry",
+                              "receipt_company_id": COMPANY_A, "receipt_reference": "same-reference"})
         result.assert_called_once_with(self.order, for_update=True)
 
     def test_a_malformed_retry_does_not_acknowledge_or_post_a_delivery(self):

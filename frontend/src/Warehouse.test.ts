@@ -49,6 +49,7 @@ describe("warehouse shelf search", () => {
   afterEach(() => {
     app?.unmount();
     app = undefined;
+    root.remove();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -213,6 +214,66 @@ describe("warehouse shelf search", () => {
     await finish();
     expect(fetch.mock.calls).toEqual([["company", undefined, 1, "WH-A"], ["company", undefined, 1, "WH-A"]]);
     expect(shownShelf()).toBe("A-01");
+  });
+
+  it("does not show invalid stock as zero and refreshes the exact search on retry", async () => {
+    const empty = shelf("BAD-TOTAL");
+    empty.totals.on_hand = "";
+    const badItem = shelf("BAD-ITEM");
+    badItem.shelves[0]!.items = [{ product_id: null, sku: "RAM", name: "Memory", unit_code: "pcs",
+      quantity: "1", reserved_quantity: "wrong", available_quantity: "-1" }];
+    const good = shelf("ZERO");
+    good.shelves[0]!.items = [{ product_id: null, sku: "RAM", name: "Memory", unit_code: "pcs",
+      quantity: "0", reserved_quantity: "1.5", available_quantity: "-1.5" }];
+    const fetch = vi.spyOn(api, "shelfContents").mockResolvedValueOnce(shelf("FIRST"))
+      .mockResolvedValueOnce(empty).mockResolvedValueOnce(badItem).mockResolvedValueOnce(good);
+    mount("WH-A");
+    await finish();
+    search(" RAM ");
+    await vi.advanceTimersByTimeAsync(250);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(root.querySelector('[role="alert"]')).not.toBeNull();
+      expect(root.querySelector('[data-test="warehouse-total-on-hand"]')).toBeNull();
+      expect(shownShelf()).toBeUndefined();
+      root.querySelector<HTMLButtonElement>('[data-test="warehouse-retry"]')!.click();
+      await finish();
+    }
+    expect(fetch.mock.calls.slice(1)).toEqual(Array.from({ length: 3 }, () => ["company", "RAM", 1, "WH-A"]));
+    expect(shownShelf()).toBe("ZERO");
+    expect(root.querySelector('[data-test="warehouse-total-on-hand"]')?.textContent).toBe("0");
+    expect(root.querySelector('[data-test="warehouse-item"]')).not.toBeNull();
+  });
+
+  it("pages from below the results and focuses the new heading without taking focus from an active search", async () => {
+    const second = pending();
+    const first = pending();
+    const read = vi.spyOn(api, "shelfContents").mockResolvedValueOnce({ ...shelf("FIRST"), total: 3, page_size: 2 })
+      .mockReturnValueOnce(second.promise).mockReturnValueOnce(first.promise);
+
+    mount("WH-A");
+    document.body.append(root);
+    await finish();
+    expect(root.querySelector('[data-test="warehouse-page-top"]')).not.toBeNull();
+    const bottomNext = root.querySelectorAll<HTMLButtonElement>('[data-test="warehouse-page-bottom"] button')[1]!;
+    bottomNext.focus();
+    bottomNext.click();
+    second.resolve({ ...shelf("SECOND"), total: 3, page: 2, page_size: 2 });
+    await finish();
+    await finish();
+    expect(shownShelf()).toBe("SECOND");
+    expect(read).toHaveBeenLastCalledWith("company", undefined, 2, "WH-A");
+    expect(document.activeElement).toBe(root.querySelector('[data-test="warehouse-results-heading"]'));
+
+    const bottomPrev = root.querySelector<HTMLButtonElement>('[data-test="warehouse-page-bottom"] button')!;
+    bottomPrev.focus();
+    bottomPrev.click();
+    const input = root.querySelector<HTMLInputElement>('[data-test="warehouse-search"]')!;
+    input.focus();
+    first.resolve({ ...shelf("FIRST-AGAIN"), total: 3, page_size: 2 });
+    await finish();
+    await finish();
+    expect(shownShelf()).toBe("FIRST-AGAIN");
+    expect(document.activeElement).toBe(input);
   });
 
   it("refreshes the current search and mounted warehouse page once", async () => {

@@ -5,6 +5,8 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from smartstock import shipments
+from smartstock.access import get_context
 from smartstock.fixture_data import (
     ADMINISTRATOR,
     BOTH_RECEIVER,
@@ -21,15 +23,21 @@ from smartstock.fixture_data import (
 )
 from smartstock.orders import cancel_order, confirm_order, import_orders, list_orders
 from smartstock.picking import (
+    FULFILLMENT_REHEARSAL_PROFILE,
     STAGING_NAME,
+    _fulfillment_rehearsal_enabled,
+    _order_line_quantity_evidence,
     confirm_pick,
     confirm_return,
     dispatch_order,
     get_pick_list,
+    order_fulfillment_rehearsal,
     print_delivery_note,
     print_pick_list,
+    shipment_options,
 )
 from smartstock.stock_reads import list_balances
+from smartstock.test_invitations import acting_as
 from smartstock.test_orders import ADDRESS_HEADER, balance, code, put_stock, run
 from smartstock.test_receiving import signed_in_as
 
@@ -57,7 +65,9 @@ class TestPicking(IntegrationTestCase):
         with signed_in_as(ADMINISTRATOR):
             (order,) = reserved_orders("P-1\ti1\t2026-12-01\tRAM-001\t1")
             self.assertEqual(balance(), ("5", "1", "4"))
-            lines = get_pick_list(COMPANY_A, order)["lines"]
+            selection = get_pick_list(COMPANY_A, order)
+            self.assertEqual((selection["company_id"], selection["order_id"]), (COMPANY_A, order))
+            lines = selection["lines"]
             self.assertEqual([(l["sku"], l["location_code"], l["quantity"]) for l in lines], [("RAM-001", "A-01", 1)])
             before = frappe.db.count("Stock Entry")
             result = confirm_pick({"company_id": COMPANY_A, "order_id": order})
@@ -92,6 +102,14 @@ class TestPicking(IntegrationTestCase):
             (remaining,) = get_pick_list(COMPANY_A, order)["lines"]
             self.assertEqual(remaining["quantity"], 1)
             self.assertNotEqual(remaining["reservation_id"], first["reservation_id"])
+            # The operator who did not receive the first acknowledgement can
+            # still have this earlier reservation in another tab. Replaying just
+            # that old line must not select the remaining same-SKU/shelf line.
+            entries = frappe.db.count("Stock Entry")
+            self.assertEqual(code(self, lambda: confirm_pick({**base, "picked": [draft[0]]})), "pick_reservation_changed")
+            self.assertEqual(frappe.db.count("Stock Entry"), entries)
+            self.assertEqual(staging_bin(), (4, 4))
+            self.assertEqual(get_pick_list(COMPANY_A, order)["lines"], [remaining])
             self.assertEqual(confirm_pick({**base, "picked": [{**{key: remaining[key] for key in keys}, "quantity": 1}]})["status"], "picked")
             self.assertEqual(staging_bin(), (5, 5))
 
@@ -335,7 +353,9 @@ class TestPicking(IntegrationTestCase):
             confirm_pick(ref)
             counts = lambda: (frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note"), frappe.db.count("Stock Reservation Entry"), balance(), staging_bin())
             before = counts()
-            internal = print_pick_list(COMPANY_A, order)["html"]
+            pick_document = print_pick_list(COMPANY_A, order)
+            self.assertEqual(pick_document["scope"], {"company_id": COMPANY_A, "order_id": order, "locale": "de"})
+            internal = pick_document["html"]
             self.assertIn("Kommissionierliste", internal)
             self.assertIn("A-01", internal)
             self.assertEqual(counts(), before)
@@ -371,6 +391,176 @@ class TestPicking(IntegrationTestCase):
             self.assertIn("Hauptstr. 1", letter)
             self.assertIn("10115 Berlin", letter)
             self.assertNotIn("A-01", letter)
+
+    def test_shipping_refuses_inconsistent_staging_before_aggregating_or_posting(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("STAGE-CHECK\ti1\t2026-12-01\tRAM-001\t3")
+            scope = {"company_id": COMPANY_A, "order_id": order}
+            self.assertEqual(confirm_pick(scope)["status"], "picked")
+            item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+            request = {**scope, "operation_reference": "a31eead9-a89d-4f43-9d70-ed588794b9ed",
+                       "lines": [{"item_code": item, "quantity": 1}]}
+            staged = frappe._dict(item_code=item, voucher_detail_no="original-line", reserved_qty=3, delivered_qty=0)
+            inconsistent = frappe._dict(item_code=item, voucher_detail_no="original-line", reserved_qty=1, delivered_qty=2)
+            before = (staging_bin(), balance(), frappe.db.count("Delivery Note"), frappe.db.count("Stock Entry"))
+            with patch.object(shipments, "open_reservations", return_value=[staged, inconsistent]):
+                self.assertEqual(code(self, lambda: shipment_options(COMPANY_A, order)), "reservation_failed")
+                self.assertEqual(code(self, lambda: dispatch_order(request)), "reservation_failed")
+            self.assertEqual((staging_bin(), balance(), frappe.db.count("Delivery Note"), frappe.db.count("Stock Entry")), before)
+            self.assertEqual(shipment_options(COMPANY_A, order)["lines"][0]["quantity"], 3)
+
+    def test_open_staging_quantities_validate_each_row_before_summing(self):
+        row = lambda reserved=3, delivered=0, detail="line": frappe._dict(
+            reserved_qty=reserved, delivered_qty=delivered, voucher_detail_no=detail)
+        self.assertEqual(dict(shipments.pending([row(3, 1), row(2, None), row(1, 1, "closed")], "voucher_detail_no")),
+                         {"line": 4})
+        self.assertEqual(dict(shipments.pending([row(3, 3)], "voucher_detail_no")), {})
+        for invalid in (row(1, 2), row(1, -1), row("NaN", 0), row(3, "Infinity"), row("bad", 0), row(3, 1, None)):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(code(self, lambda: shipments.pending([row(), invalid], "voucher_detail_no")),
+                                 "reservation_failed")
+
+    def test_fulfillment_line_evidence_keeps_same_sku_lines_and_open_quantities_distinct(self):
+        item = "SYNTH-ITEM"
+        order = [frappe._dict(name="line-a", item_code=item, stock_qty=5, conversion_factor=1),
+                 frappe._dict(name="line-b", item_code=item, stock_qty=1, conversion_factor=1)]
+        shelf = [frappe._dict(name="shelf-a", voucher_detail_no="line-a", item_code=item,
+                              reserved_qty=1, delivered_qty=0),
+                 frappe._dict(name="shelf-b", voucher_detail_no="line-b", item_code=item,
+                              reserved_qty=1, delivered_qty=0)]
+        staged = [frappe._dict(name="stage-a", voucher_detail_no="line-a", item_code=item,
+                               reserved_qty=3, delivered_qty=2)]
+        shipped = [frappe._dict(name="out-a", parent="DN-1", so_detail="line-a", item_code=item,
+                                stock_qty=2, conversion_factor=1)]
+        self.assertEqual(shipments.line_quantity_evidence(order, shelf, staged, shipped, ["DN-1"]), {
+            "line-a": {"item_code": item, "ordered": 5, "shelf_reserved": 1,
+                       "staged": 1, "shipped": 2, "unclassified": 1},
+            "line-b": {"item_code": item, "ordered": 1, "shelf_reserved": 1,
+                       "staged": 0, "shipped": 0, "unclassified": 0},
+        })
+        for bad_shelf, bad_outbound, notes in [
+            (shelf + [staged[0]], shipped, ["DN-1"]),
+            (shelf, shipped * 2, ["DN-1"]),
+            (shelf, shipped, ["OTHER-NOTE"]),
+            (shelf, shipped, ["DN-1", "DN-1"]),
+            (shelf, [frappe._dict(shipped[0], so_detail="line-b")], ["DN-1"]),
+            (shelf, [frappe._dict(shipped[0], stock_qty=4)], ["DN-1"]),
+        ]:
+            with self.subTest(notes=notes, outbound=bad_outbound):
+                self.assertEqual(code(self, lambda: shipments.line_quantity_evidence(
+                    order, bad_shelf, staged, bad_outbound, notes)), "order_state")
+
+    def test_ss08_current_shortage_and_partial_handoff_boundaries(self):
+        """Characterize the current policy, not the future 5/4/3/2 acceptance."""
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(4)
+            run("SS08-SHORT\ti1\t2026-12-01\tRAM-001\t5")
+            ids = lambda: {row["external_order_id"]: row["order_id"] for row in list_orders(COMPANY_A)["orders"]}
+            scope = {"company_id": COMPANY_A, "order_id": ids()["SS08-SHORT"]}
+            counts = lambda: tuple(frappe.db.count(dt) for dt in
+                                   ("Sales Order", "Stock Reservation Entry", "Stock Entry", "Delivery Note"))
+            before = counts()
+            short = confirm_order(scope)
+            self.assertEqual((short["status"], short["shortages"][0]["missing"]), ("shortage", 1))
+            self.assertEqual(counts(), before)
+            self.assertEqual(balance(), ("4", "0", "4"))
+            self.assertEqual(staging_bin(), (0, 0))
+
+            run("SS08-CONTROL\ti1\t2026-12-01\tRAM-001\t4")
+            control = {"company_id": COMPANY_A, "order_id": ids()["SS08-CONTROL"]}
+            self.assertEqual(confirm_order(control)["status"], "confirmed")
+            self.assertEqual(balance(), ("4", "4", "0"))
+            (reservation,) = get_pick_list(COMPANY_A, control["order_id"])["lines"]
+            pick = {key: reservation[key] for key in ("reservation_id", "location_id", "sku")}
+            self.assertEqual(confirm_pick({**control, "picked": [{**pick, "quantity": 3}]})["status"], "picking")
+            self.assertEqual(balance(), ("1", "1", "0"))
+            self.assertEqual(staging_bin(), (3, 3))
+            before_evidence = counts()
+            open_evidence = _order_line_quantity_evidence(COMPANY_A, control["order_id"])
+            self.assertEqual((open_evidence["company_id"], open_evidence["order_id"]), (COMPANY_A, control["order_id"]))
+            (open_line,) = open_evidence["lines"].values()
+            self.assertEqual(tuple(open_line[key] for key in ("ordered", "shelf_reserved", "staged", "shipped", "unclassified")),
+                             (4, 1, 3, 0, 0))
+            self.assertEqual(counts(), before_evidence)
+
+            item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+            handoff = {**control, "operation_reference": "badb9425-9ad9-42b3-8424-f305c3702473",
+                       "lines": [{"item_code": item, "quantity": 2}]}
+            before = counts()
+            self.assertEqual(code(self, lambda: dispatch_order(handoff)), "order_state")
+            self.assertEqual(counts(), before)
+            unchanged = get_pick_list(COMPANY_A, control["order_id"])
+            self.assertEqual([line["quantity"] for line in unchanged["lines"]], [1])
+            self.assertEqual([line["quantity"] for line in unchanged["picked"]], [3])
+            self.assertEqual(balance(), ("1", "1", "0"))
+            self.assertEqual(staging_bin(), (3, 3))
+
+            # The current path only allows the two-unit handoff once all four
+            # have been staged. It cannot cancel just the remaining two.
+            self.assertEqual(confirm_pick(control)["status"], "picked")
+            self.assertEqual(staging_bin(), (4, 4))
+            before_notes = frappe.db.count("Delivery Note")
+            posted = dispatch_order(handoff)
+            self.assertEqual(posted["status"], "partially_dispatched")
+            self.assertEqual(frappe.db.count("Delivery Note"), before_notes + 1)
+            note = frappe.get_doc("Delivery Note", posted["delivery_note"])
+            self.assertEqual(note.docstatus, 1)
+            self.assertEqual([(line.item_code, int(line.stock_qty)) for line in note.items], [(item, 2)])
+            self.assertEqual(staging_bin(), (2, 2))
+            before = counts()
+            self.assertEqual(dispatch_order(handoff)["delivery_note"], note.name)
+            self.assertEqual(code(self, lambda: cancel_order(control)), "order_state")
+            self.assertEqual(counts(), before)
+            self.assertEqual(staging_bin(), (2, 2))
+            self.assertEqual(frappe.db.get_value("Delivery Note", note.name, "docstatus"), 1)
+
+            native_order = frappe.get_doc("Sales Order", note.items[0].against_sales_order)
+            stage_rows = frappe.get_all("Stock Reservation Entry", {
+                "voucher_type": "Sales Order", "voucher_no": native_order.name,
+                "warehouse": note.items[0].warehouse, "docstatus": 1,
+            }, ["name", "voucher_detail_no", "item_code", "reserved_qty", "delivered_qty"])
+            observed = shipments.line_quantity_evidence(native_order.items, [], stage_rows, note.items, [note.name])
+            self.assertEqual(observed, {native_order.items[0].name: {
+                "item_code": item, "ordered": 4, "shelf_reserved": 0, "staged": 2, "shipped": 2, "unclassified": 0,
+            }})
+            self.assertEqual(_order_line_quantity_evidence(COMPANY_A, control["order_id"])["lines"], observed)
+            self.assertEqual(counts(), before)
+            with patch.dict(frappe.conf, {FULFILLMENT_REHEARSAL_PROFILE: {COMPANY_A: False}}):
+                self.assertEqual(code(self, lambda: order_fulfillment_rehearsal(COMPANY_A, control["order_id"])),
+                                 "order_state")
+            with patch.dict(frappe.conf, {FULFILLMENT_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                self.assertFalse(_fulfillment_rehearsal_enabled(COMPANY_A, "erp.smartstock.localhost"))
+                self.assertFalse(_fulfillment_rehearsal_enabled(COMPANY_A, "fixture-ci-b.smartstock.localhost"))
+                self.assertEqual(order_fulfillment_rehearsal(COMPANY_A, control["order_id"]), {
+                    "company_id": COMPANY_A, "order_id": control["order_id"], "lines": [
+                        {"line_number": 1, "sku": "RAM-001", "ordered": 4, "shelf_reserved": 0,
+                         "staged": 2, "shipped": 2, "unclassified": 0},
+                    ],
+                })
+                self.assertEqual(counts(), before)
+                # Keep the authorization check inside this test's transaction.
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, lambda: _order_line_quantity_evidence(COMPANY_A, control["order_id"])),
+                                     "permission_denied")
+                    self.assertEqual(code(self, lambda: order_fulfillment_rehearsal(COMPANY_A, control["order_id"])),
+                                     "permission_denied")
+
+    def test_fulfillment_rehearsal_context_requires_selected_company_fixture_and_manager(self):
+        capability = "order_fulfillment_rehearsal"
+        with signed_in_as(ADMINISTRATOR):
+            self.assertNotIn(capability, get_context(None))
+            with patch.dict(frappe.conf, {FULFILLMENT_REHEARSAL_PROFILE: {COMPANY_A: False}}):
+                self.assertNotIn(capability, get_context(COMPANY_A))
+            with patch.dict(frappe.conf, {FULFILLMENT_REHEARSAL_PROFILE: {"another-company": True}}):
+                self.assertNotIn(capability, get_context(COMPANY_A))
+            with patch.dict(frappe.conf, {FULFILLMENT_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                self.assertNotIn(capability, get_context(None))
+                self.assertIs(get_context(COMPANY_A)[capability], True)
+                with patch("smartstock.picking._fulfillment_rehearsal_enabled", wraps=_fulfillment_rehearsal_enabled) as allowed:
+                    with acting_as(VIEWER):
+                        self.assertNotIn(capability, get_context(COMPANY_A))
+                    allowed.assert_not_called()
 
     def test_a_short_pick_keeps_the_missing_piece_reserved_and_blocks_dispatch(self):
         with signed_in_as(ADMINISTRATOR):

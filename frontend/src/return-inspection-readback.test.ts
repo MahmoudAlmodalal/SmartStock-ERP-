@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ShipmentReturn } from "./api";
-import { readReturnInspection, restoreInspectionScope, returnInspectionKey } from "./return-inspection-readback";
+import { matchesReturnInspectionAcknowledgement, readReturnInspection, restoreInspectionScope, returnInspectionKey } from "./return-inspection-readback";
 
 const scope = { company_id: "fixture-company", order_id: "order-a", shipment_id: "shipment-b",
   delivery_return: "RETURN-2", return_id: "installment-2" };
@@ -43,7 +43,7 @@ describe("remember only the exact inspection history target in this browser tab"
     const key = returnInspectionKey(scope.company_id, "receiver-fixture");
     sessionStorage.setItem(key, JSON.stringify({ ...scope, disposition: "scrap", operation_reference: "never-replay" }));
     expect(restoreInspectionScope(sessionStorage, key, scope.company_id)).toEqual(scope);
-    expect(restoreInspectionScope(sessionStorage, key, "another-company")).toBeNull();
+    expect(() => restoreInspectionScope(sessionStorage, key, "another-company")).toThrow();
     expect(restoreInspectionScope(sessionStorage, returnInspectionKey(scope.company_id, "other-user"), scope.company_id)).toBeNull();
   });
 
@@ -51,7 +51,23 @@ describe("remember only the exact inspection history target in this browser tab"
     const key = returnInspectionKey(scope.company_id, "receiver-fixture");
     for (const change of [{ shipment_id: 5 }, { delivery_return: "" }, { return_id: undefined }]) {
       sessionStorage.setItem(key, JSON.stringify({ ...scope, ...change }));
-      expect(restoreInspectionScope(sessionStorage, key, scope.company_id)).toBeNull();
+      expect(() => restoreInspectionScope(sessionStorage, key, scope.company_id)).toThrow();
     }
   });
+});
+
+
+it("accepts an inspection acknowledgement only for the exact order, quarantine receipt, installment and disposition", () => {
+  const scope = { company_id: "company", order_id: "order", shipment_id: "shipment",
+    delivery_return: "RET-1", return_id: "partial-1" };
+  const recorded = { status: "partially_returned", order_id: "order", delivery_return: "RET-1",
+    return_id: "partial-1", disposition: "restock" as const, credit_note: "CR-1" };
+  expect(matchesReturnInspectionAcknowledgement(scope, "restock", recorded)).toBe(true);
+  for (const foreign of [
+    { ...recorded, status: "return_inspection" }, { ...recorded, order_id: "other-order" },
+    { ...recorded, delivery_return: "RET-OTHER" }, { ...recorded, return_id: "partial-other" },
+    { ...recorded, return_id: null }, { ...recorded, disposition: "scrap" as const }, undefined,
+  ]) expect(matchesReturnInspectionAcknowledgement(scope, "restock", foreign)).toBe(false);
+  expect(matchesReturnInspectionAcknowledgement({ ...scope, return_id: null }, "restock",
+    { ...recorded, status: "returned", return_id: null })).toBe(true);
 });

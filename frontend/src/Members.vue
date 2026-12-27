@@ -34,6 +34,10 @@ const profileReady = ref(false);
 const profileVersion = ref("");
 const profileConflict = ref(false);
 const profileReadIssue = ref<ApiError | null>(null);
+const canRetryProfileRead = computed(() => {
+  const issue = profileReadIssue.value;
+  return issue !== null && (issue.uncertain || issue.status >= 500);
+});
 let profileReadRevision = 0;
 const newOwner = ref("");
 const transferred = ref(false);
@@ -169,7 +173,7 @@ async function saveProfile() {
     } catch (failure) {
       if (revision !== profileReadRevision || !props.canEditProfile) return;
       if (failure instanceof ApiError && failure.code === "stale_company_profile") profileConflict.value = true;
-      else if (failure instanceof ApiError && failure.uncertain) profileSaveReadback.value = body;
+      else if (failure instanceof ApiError && (failure.uncertain || failure.status >= 500)) profileSaveReadback.value = body;
       else throw failure;
     }
   }, false);
@@ -327,9 +331,9 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
 
     <section v-if="loaded && members.length && canEditProfile && !profileReady" class="panel space-y-2" data-test="profile-read-gate">
       <h2 class="text-lg font-semibold">{{ t("profileTitle") }}</h2>
-      <p v-if="profileReadIssue" role="alert">{{ t(profileReadIssue.uncertain ? "profileReadRetryHint" : "errors." + profileReadIssue.code) }}</p>
+      <p v-if="profileReadIssue" role="alert">{{ t(canRetryProfileRead ? "profileReadRetryHint" : "errors." + profileReadIssue.code) }}</p>
       <p v-else role="status">{{ t("loading") }}</p>
-      <button v-if="profileReadIssue?.uncertain" type="button" :class="button" :disabled="busy"
+      <button v-if="canRetryProfileRead" type="button" :class="button" :disabled="busy"
         data-test="profile-read-retry" @click="loadProfile">{{ t("retry") }}</button>
     </section>
     <form v-if="loaded && members.length && canEditProfile && profileReady" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="profile" @submit.prevent="saveProfile">

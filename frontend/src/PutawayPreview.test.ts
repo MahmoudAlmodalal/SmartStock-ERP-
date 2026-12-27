@@ -4,7 +4,7 @@ import PutawayPreview from "./PutawayPreview.vue";
 import { applyLocale, type Locale } from "./i18n";
 
 const scope = { companyId: "company", warehouseId: "warehouse", locationId: "shelf", productId: "product", viewerKey: "viewer", receiptLineKey: "line", reviewKey: "v1" };
-const snapshot = { ...scope, heldQuantity: 4, receiptRemaining: 4, shelfAvailable: 2, sku: "SSD-01", shelfCode: "A-01" };
+const snapshot = { ...scope, heldQuantity: 4, receiptRemaining: 4, shelfAvailable: 2, sku: "SSD-01", shelfCode: "A-01", warehouseName: "North sample warehouse" };
 let app: App | undefined;
 let host: HTMLDivElement;
 function mount(code: Locale = "en") {
@@ -28,6 +28,8 @@ describe("read-only put-away preview", () => {
     expect(el("shelf")?.textContent).toBe("2");
     expect(el("after-held")?.textContent).toBe("2");
     expect(el("after-shelf")?.textContent).toBe("4");
+    expect(el("warehouse")?.textContent).toBe("North sample warehouse");
+    expect(el("shelf-code")?.textContent).toBe("A-01");
     expect(host.textContent).toContain("No stock is moved");
     expect(host.querySelector("button,form,a")).toBeNull();
   });
@@ -56,6 +58,10 @@ describe("read-only put-away preview", () => {
     await nextTick();
     expect(el("scope-unavailable")).not.toBeNull();
     expect(el("held")).toBeNull();
+    evidence.value = { ...snapshot, warehouseName: "" };
+    await nextTick();
+    expect(el("destination")).toBeNull();
+    expect(el("scope-unavailable")).not.toBeNull();
   });
 
   it("limits the proposal by the selected receipt as well as the total stock on the bench", async () => {
@@ -65,7 +71,7 @@ describe("read-only put-away preview", () => {
     expect(el("held")?.textContent).toBe("4");
     expect(el("movable")?.textContent).toBe("1");
     expect(el("projection")).toBeNull();
-    expect(el("quantity-unavailable")?.textContent).toContain("Units still movable from this receipt: 1");
+    expect(el("quantity-unavailable")?.textContent).toContain("Units still movable from this receipt line: 1");
     quantity.value = 1;
     await nextTick();
     expect(el("after-held")?.textContent).toBe("3");
@@ -84,7 +90,7 @@ describe("read-only put-away preview", () => {
     expect(el("projection")).toBeNull();
   });
 
-  it("explains why bench stock is not movable from a completed receipt", async () => {
+  it("explains why bench stock is not movable from a completed receipt line", async () => {
     const { evidence, quantity } = mount();
     evidence.value = { ...snapshot, receiptRemaining: 0 };
     quantity.value = null;
@@ -92,7 +98,7 @@ describe("read-only put-away preview", () => {
     expect(el("held")?.textContent).toBe("4");
     expect(el("receipt-remaining")?.textContent).toBe("0");
     expect(el("movable")?.textContent).toBe("0");
-    expect(el("receipt-complete")?.textContent).toContain("another receipt");
+    expect(el("receipt-complete")?.textContent).toContain("another receipt line");
     quantity.value = 1;
     await nextTick();
     expect(el("projection")).toBeNull();
@@ -103,6 +109,7 @@ describe("read-only put-away preview", () => {
     mount("ar");
     expect(document.documentElement.dir).toBe("rtl");
     expect(host.textContent).toContain("معاينة النقل إلى الرف");
+    expect(host.textContent).toContain("المتبقي في سطر الاستلام هذا");
     expect(el("sku")?.tagName).toBe("BDI");
   });
 });

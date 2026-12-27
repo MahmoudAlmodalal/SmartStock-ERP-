@@ -3,14 +3,21 @@ import { orderLabel } from "./displayCode";
 import { computed, onMounted, ref, watch } from "vue";
 import { ArrowUpRight, Boxes, Layers, PackageCheck, ShoppingBag, Truck, LockKeyhole, Wallet, Receipt, Clock } from "@lucide/vue";
 import { api, type OperationsSummary, type ShelfTotals, type ReorderRule, type Movement } from "./api";
-import { displayDate, t, numberFormat, dateFormat } from "./i18n";
+import { displayDate, t, numberFormat, movementQuantityFormat, movementTimeLabel, dateFormat } from "./i18n";
 import { icons, label } from "./navigation";
 import { formatRoute, type View } from "./route";
 
 const props = defineProps<{ companyId: string; role: string; views: View[]; selected: string;
-  movements: Movement[]; stockFailed: boolean; saving: boolean; saveFailed: boolean }>();
+  movements: Movement[]; movementBusy?: boolean; movementFailed: boolean; movementRefreshDisabled?: boolean;
+  saving: boolean; saveFailed: boolean }>();
 defineEmits<{ select: [value: string]; retry: [] }>();
 const has = (v: View) => props.views.includes(v);
+function movementShelfLink(movement: Movement) {
+  if (!has("warehouse") || !movement.warehouse_id || !movement.location_id ||
+      !movement.warehouse_name || !movement.location_code) return undefined;
+  return formatRoute({ companyId: props.companyId, view: "warehouse" }) +
+    "?" + new URLSearchParams({ warehouse: movement.warehouse_id, shelf: movement.location_id });
+}
 const tabs = computed(() => ["overview", "inventory", ...(has("orders") ? ["sales"] : []), ...(has("finance") ? ["finance"] : [])]);
 const job = computed(() => tabs.value.includes(props.selected) ? props.selected : "overview");
 const links = computed(() => {
@@ -49,8 +56,7 @@ const postings = computed<Record<string, OperationsSummary["sales"]>>(() => {
 const inventory = computed(() => ["overview","inventory"].includes(job.value));
 const financial = computed(() => has("reports") && job.value !== "inventory");
 const detail = ref("");
-const waiting = ref<Awaited<ReturnType<typeof api.orders>>>();
-const waitingPreviewSize = 5;
+const waiting = ref<Awaited<ReturnType<typeof api.waitingOrderPreview>>>();
 const previewFailed = ref(false);
 let previewVersion = 0;
 function destination(name: string): View {
@@ -63,7 +69,7 @@ async function loadWaitingPreview() {
   previewFailed.value = false;
   waiting.value = undefined;
   try {
-    const result = await api.orders(props.companyId, 1, "", "", "", "waiting", waitingPreviewSize);
+    const result = await api.waitingOrderPreview(props.companyId);
     if (version === previewVersion) waiting.value = result;
   } catch {
     if (version === previewVersion) previewFailed.value = true;
@@ -200,7 +206,7 @@ async function persist(shared=false) {
         </div>
         <p v-else-if="!waiting" role="status">{{ t("loading") }}</p>
         <p v-else-if="!waiting.total">{{ t("ordersEmpty") }}</p>
-        <a v-for="row in waiting?.orders.slice(0, waitingPreviewSize)" :key="row.order_id" class="dash-row"
+        <a v-for="row in waiting?.orders" :key="row.order_id" class="dash-row"
           :href="formatRoute({companyId,view:'orders'}) + '?record=' + encodeURIComponent(row.order_id)">
           <b class="code">{{ orderLabel(row) }}</b><bdi>{{ [row.seller_account, row.marketplace].filter(Boolean).join(" · ") }}</bdi>
         </a>
@@ -226,14 +232,32 @@ async function persist(shared=false) {
             <dd v-if="rows[0]?.base_currency">{{ t("quickTotal") }} · {{ num(rows[0].base_total!) }} {{ rows[0].base_currency }}</dd>
         </dl>
       </section>
-      <section v-if="inventory" class="panel">
-        <h3><Clock :size="19"/>{{ t("movements") }}</h3>
-        <button v-if="stockFailed" @click="$emit('retry')">{{ t("loadFailed") }} {{ t("retry") }}</button>
-        <p v-else-if="!movements.length" class="subtle">{{ t("noMovements") }}</p>
-        <div v-for="m in movements.slice(0,5)" :key="m.movement_id" class="dash-row">
-          <span>{{ m.actor }}</span><span class="subtle">{{ dateFormat.format(new Date(m.posted_at)) }}</span>
-          <b class="num">{{ num(m.quantity) }}</b>
+      <section v-if="inventory" class="panel" data-test="dashboard-movements">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3><Clock :size="19"/>{{ t("recentStockMovements") }}</h3>
+          <button type="button" class="action" :disabled="movementRefreshDisabled" :aria-disabled="movementBusy ? 'true' : undefined"
+            :data-test="movementFailed && !movementBusy ? 'dashboard-movement-retry' : 'dashboard-movement-refresh'"
+            @click="!movementBusy && !movementRefreshDisabled && $emit('retry')">{{ t(movementFailed && !movementBusy ? "retry" : "refreshLatestMovements") }}</button>
         </div>
+        <p v-if="movementBusy" role="status" class="subtle">{{ t("loading") }}</p>
+        <p v-else-if="movementFailed" role="alert" class="subtle">{{ t("loadFailed") }}</p>
+        <p v-else-if="!movements.length" class="subtle">{{ t("noStockMovements") }}</p>
+        <template v-else>
+          <div v-for="m in movements.slice(0,5)" :key="m.movement_id" class="dash-row flex-wrap" data-test="dashboard-movement">
+            <span class="min-w-0 break-words">
+              <bdi class="code">{{ m.sku || "–" }}</bdi>
+              <template v-if="m.warehouse_name || m.location_code">
+                ·
+                <a v-if="movementShelfLink(m)" :href="movementShelfLink(m)" class="underline"
+                  :aria-label="t('openMovementShelf', { warehouse: m.warehouse_name ?? '', shelf: m.location_code ?? '' })"
+                  data-test="dashboard-movement-shelf">{{ m.warehouse_name }} · <bdi>{{ m.location_code }}</bdi></a>
+                <span v-else class="subtle">{{ m.warehouse_name }}<template v-if="m.warehouse_name && m.location_code"> · </template><bdi v-if="m.location_code">{{ m.location_code }}</bdi></span>
+              </template>
+            </span>
+            <span class="subtle"><template v-if="m.actor">{{ m.actor }} · </template><bdi><time :datetime="m.posted_at">{{ movementTimeLabel(m.posted_at, m.posted_at_site) }}</time></bdi></span>
+            <b class="num"><bdi>{{ movementQuantityFormat.format(Number(m.quantity)) }} {{ m.unit }}</bdi></b>
+          </div>
+        </template>
       </section>
       <section v-if="inventory && rules?.length" class="panel">
         <h3>{{ t("reorderTitle") }}</h3>

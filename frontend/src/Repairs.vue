@@ -188,7 +188,7 @@ const sendInstallation = (attempt: RepairInstallationRequest) => run(async () =>
     installationConfirmed.value = result.installation_id;
     installationDraft.value = { issue: "", serial: "", evidence: "", checked: false };
   } catch (failure) {
-    if (failure instanceof ApiError && !failure.uncertain
+    if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
       && !["authentication_required", "permission_denied"].includes(failure.code)) {
       installationSettled.value = true;
       clearPendingInstallation(attempt);
@@ -493,7 +493,8 @@ function receive() {
       result = await api.receiveRepair({ ...body, operation_reference: reference });
       if (!result?.repair_id) throw new ApiError("server", 502, "Missing repair intake confirmation.");
     } catch (failure) {
-      if (!resumed && failure instanceof ApiError && !failure.uncertain
+      // Preserve the opaque intake reference when a gateway cannot confirm the result.
+      if (!resumed && failure instanceof ApiError && !failure.uncertain && failure.status < 500
         && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
         clearIntakeReference();
       }
@@ -525,7 +526,7 @@ function sendApproval(attempt: RepairApprovalRequest) {
       if (!result?.approval_id) throw new ApiError("server", 502, "Missing repair approval confirmation.");
       savedApproval.value = result.approval_id;
     } catch (failure) {
-      if (failure instanceof ApiError && !failure.uncertain
+      if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
         && !["authentication_required", "permission_denied"].includes(failure.code)) pendingApproval.value = null;
       throw failure;
     }
@@ -609,7 +610,8 @@ const sendActivity = (attempt: ActivityAttempt) => run(async () => {
       part.value = { location_id: "", quantity: "1" };
     }
   } catch (failure) {
-    if (failure instanceof ApiError && !failure.uncertain
+    // A structured gateway error may hide an activity already recorded for this repair.
+    if (failure instanceof ApiError && !failure.uncertain && failure.status < 500
       && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
       if (isLabor(attempt)) labor.value = { minutes: String(attempt.request.minutes), hourly_cost: attempt.request.hourly_cost };
       activitySettled.value = true;
@@ -685,7 +687,8 @@ const issueRepairInvoice = (request: RepairInvoiceRequest, retry: boolean) => ru
     posted = await api.issueRepairInvoice(request);
     if (!posted?.invoice) throw new ApiError("server", 502, "Missing repair invoice confirmation.");
   } catch (failure) {
-    if (!retry && failure instanceof ApiError && !failure.uncertain && failure.code !== "idempotency_conflict") {
+    if (!retry && failure instanceof ApiError && !failure.uncertain && failure.status < 500 &&
+        failure.code !== "idempotency_conflict") {
       pendingInvoice.value = null;
       clearInvoiceVisit(request.repair_id);
     }

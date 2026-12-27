@@ -111,13 +111,27 @@ Select the bill of materials and planned start in the site's time zone. Enter a 
 
 ## Manufacturing plan after a confirmed release
 
-On a disposable site, release one fixture work order and interrupt the first plan read after the release is confirmed. Record the work order reference shown by the application. Choose **Reload the plan** to read the same period and reopen that order; do not choose **Release work order** again. Verify that the same work order is visible and remains unstarted and unproduced. This is different from a missing release acknowledgement, which uses the original retry reference.
+If a work-order number appears but the plan does not load, keep the same company, sign-in and browser tab. Note that number. Choose **Reload the plan** to read the saved period and reopen that order. Do not choose **Release work order** again.
 
-The [isolated ERPNext browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49795118762) confirmed one release request and one returned work order after retrying the read.
+If you already refreshed the page in that tab, look for the same work-order number and then choose **Reload the plan**. Refreshing the page does not release anything. If you see **Retry this work order** instead of a confirmed number, the previous result is still uncertain in that tab. Use that button to reuse the original reference; do not start a new release or change the saved request.
+
+During a disposable-site exercise, interrupt the first planning read after ERPNext confirms the release. Reload the same tab and verify that the reference and dates are unchanged, the new release button is unavailable, and no planning read is sent until you choose **Reload the plan**. Then verify that the same work order is visible and remains unstarted with zero units produced.
+
+The [isolated ERPNext browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50440907327) verified same-tab reload, one explicit planning read and no second release. It also checked that a failed read for a different period leaves the last verified period visible.
+
+## Review manufacturing station capacity
+
+Open **Reports** and apply the manufacturing dates you want to review. For each workstation and site day, SmartStock shows the scheduled minutes and the capacity recorded in ERPNext. A warning distinguishes a day that exceeds the recorded capacity from a day with scheduled work but no recorded capacity. A day at capacity is not over capacity.
+
+To find a work order, filter the displayed period by work-order number or SKU. The filter changes only the list below the workstation figures. Apply a new period if you need to search a different date range.
+
+Check the workstation hours, capacity and scheduled operations in ERPNext before deciding what to move. A warning does not change the schedule, reserve materials or release another work order. Do not treat the warning as proof that a specific operator is available.
+
+The [isolated ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50445451390) recorded 90 of 60 minutes, 30 of zero minutes, and 60 of 60 minutes on three stations. Only the first two produced warnings. The browser did not issue another work order.
 
 ## Recover an unconfirmed customer return receipt
 
-Use the same signed-in company and browser tab. If the receipt response is lost, keep the tab open and choose **Retry this return receipt**, even after refreshing the page. Do not start another return or change the serials, lots or quantities. The retry keeps the original reference and selection. Record the exact quarantine voucher shown under **Return received into quarantine** and compare it with the shipment's return history.
+Use the same signed-in company and browser tab. If the receipt response is lost or you see a temporary server error, keep the tab open and choose **Retry this return receipt**, even after refreshing the page. Do not start another return or change the serials, lots or quantities. The retry keeps the original reference and selection. Record the exact quarantine voucher shown under **Return received into quarantine** and compare it with the shipment's return history.
 
 In rehearsal, interrupt the receipt response on a disposable site, reload the tab, and check that inspection remains unavailable until the receipt is recovered. After retry, verify one quarantine receipt, the original tracked identifiers where applicable, and no restock, scrap or credit at this step. Receiving into quarantine does not approve an inspection. The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49810034789) recovered the original quarantine voucher after reload without posting another receipt. If the receipt remains unconfirmed or the tab is gone, have the lead reconcile the original shipment's return history before another receipt is attempted.
 
@@ -133,9 +147,39 @@ On the shipment's quote form, enter the measured weight in kilograms and the thr
 
 On the correct supplier order, open the preview for selected received lines. Choose the original receipt row and enter the number of units to review. For example, `١` previews one unit at the original receipt rate. An empty, zero, fractional, or over-remaining quantity cannot produce a selected-line preview. Check the SKU, quantity, original rate and subtotal shown. The preview does not post a supplier invoice, make a payment, or change inventory.
 
+## Check a recent stock movement from Home
+
+In **Home**, check **Recent stock movements** for the SKU, warehouse, shelf, unit and signed quantity. A plus means stock was added at that shelf; a minus means it was removed. The cards are a short list, not your full movement history. For older entries, use **Stock** and open the movement history.
+
+If the warehouse and shelf are shown as a link, use it to open that exact shelf in the current company. This reads the shelf as it is now, not its historical balance when the movement posted. Two warehouses can both have an A-01, so check the warehouse name as well as the code. While the list is loading, wait for the read to finish. An empty result means that no movements were returned for the current company and assigned warehouses. A failed read is not an empty result. Use **Refresh latest movements** to check for new entries, or **Retry** if the last read failed. Both reload only the movements you can see; the other Dashboard figures stay as they are.
+
+The [isolated ERPNext shelf exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50453669795) followed the assigned receiver's posted movement to the exact shelf without changing the receiver's permissions.
+
+## Recover a warehouse shelf read on a phone or keyboard
+
+Open **Warehouse**, choose the expected warehouse or linked shelf, and enter the scan or search text. If the read fails, the shelf quantities disappear. An unreadable or incomplete quantity is not zero stock. Select **Retry** to read the same search and page again. After the read succeeds, confirm the warehouse, shelf code and displayed quantity before picking or counting. If access is denied or the session expired, resolve access rather than trying to guess a quantity.
+
+If the result spans multiple pages, use **Previous** or **Next** above or below the list. After a page read, keyboard focus returns to **Shelf results** unless you moved to a different control meanwhile. If a page is no longer available, confirm the displayed shelves; the screen reads the last remaining page of the same search. This is a stock lookup only and does not post a movement. See the [ERPNext warehouse exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50584264791) for the exact synthetic checks; operator sign-off remains separate.
+
 ## Enter a direct stock count on an Arabic keyboard
 
 Only use the direct entry where company policy permits it. Select the exact SKU and shelf, then type the physically observed whole number from 0 to 1,000,000. `٤٩٩` means 499; an explicit `٠` means zero stock observed. A blank field, fraction, thousands separator, or above-limit number cannot be submitted. If a reply is interrupted, retry the existing count rather than creating another. The supervised blind-count and recount requirements do not change.
+
+## Check a pending split shipment without sending another dispatch
+
+If a split shipment was submitted but you did not receive a confirmation, or saw a temporary server error, reopen **Orders** in the same tab and choose **Check shipment status** on the pending notice. Compare the returned delivery note to the physical shipment. The check only reads the saved reference for that order; it does not send a dispatch or move stock. If the order list is temporarily unavailable, you can still check the saved shipment. Refresh the list separately before taking another order action.
+
+If the shipment is still unconfirmed or the check fails, keep the reference. That result does not establish that the first dispatch failed. Check again, or use **Retry shipment** to send the original reference and quantities. Do not discard the reference and start a new dispatch just because a response is missing.
+
+## Reopen return items for the correct shipment
+
+In **Orders**, open **Select items to return** on the shipment that delivered the goods. For an order sent in installments, compare the delivery note on the form with the original delivery note. The other shipment may contain the same SKU. If you switch shipments, enter the quantities or select the labels again on the new form; a selection does not carry across shipments.
+
+If items cannot be read and you have not pressed **Receive return into quarantine**, reopen **Select items to return** on that same shipment. A failed read does not mean zero returnable units. Leave the physical items on hold until you can match the delivery note, quantities and, where required, serials or lot labels. Reopening the selection is a read only; it does not create a receipt, credit or stock movement.
+
+If the shipment has not been invoiced and only part of it has come back, the current selected-item flow is not ready for this case. Keep the returned items segregated and use the [warehouse and Finance review gate](v1-entry-checklist.md#one-of-two-serialized-units-returned-before-billing). Do not record the whole shipment as returned or issue an invoice just to open the selector.
+
+If you already pressed **Receive return into quarantine** and did not get a response, follow [receipt recovery](#recover-an-unconfirmed-customer-return-receipt) instead. If quarantine receipt was acknowledged and the inspection reply was lost, use the [inspection status check](#unconfirmed-inspection-after-quarantine-receipt). Neither is a reason to create a second receipt. The [synthetic return evidence](acceptance-evidence.md#return-item-lookup-and-shipment-switch) covers the software checks, not live sign-off.
 
 ## Enter selected return quantities on an Arabic keyboard
 
@@ -183,6 +227,12 @@ Enter the quantity in whole units, using either Arabic keypad digits, such as **
 
 For a direct shelf receipt, enter a positive whole quantity with Arabic keypad digits such as **٣**, or **3**. Do not use a leading zero, a fraction or grouping separators. For a serialized item, enter one distinct label per unit. Check the shelf, SKU and quantity in **Review**. Unlike saving a Shared Receiving draft, **Confirm** posts the stock movement. If the reply is lost and a pending receipt appears, retry the saved reference rather than starting another receipt.
 
+## Recover a balance read while preparing a direct receipt
+
+**Receiving** waits for its own stock balances. It does not reuse a previous filtered Stock search. If the current read is unavailable, do not infer that a missing balance is zero. If a temporary balance warning appears while the verified product and shelf fields are still available, your entered product, shelf and quantity remain in the form. Use **Retry** beside the balances to read them again without posting a movement or starting a new receipt. The [isolated ERPNext notice check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50589393825) confirmed that the warning appears beside the unavailable balances.
+
+If the app asks you to sign in or denies access, resolve your session or warehouse assignment instead of retrying. If you already chose **Confirm** and did not receive a result, use the pending receipt's original reference; retrying the balance read does not resolve an uncertain posting. See the [temporary-outage fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50588086939) for the read-only retry and retained inputs.
+
 ## Enter a replenishment rule on an Arabic keyboard
 
 In **Stock replenishment**, select the supplier and exact SKU. Use whole numbers for minimum stock, target stock and supplier lead days, such as **١١**, **٢٣** and **٤**. Zero is allowed for the minimum or lead time, but the stock target must be higher than the minimum. **Save** records the rule; it does not place a supplier order. Review the suggested quantity before choosing **Draft order**.
@@ -199,9 +249,35 @@ If access is refused, check the active company and warehouse assignment with the
 
 ## Reload a shared delivery after the line was saved
 
-If SmartStock says a line change was saved but the list cannot be refreshed, do not add or hand over the line again. Select **Retry** to load the same delivery. Editing and confirmation stay disabled until the fresh list appears. Check the saved line and its current assignee before continuing.
+If SmartStock says a line change was saved but the list cannot be refreshed, do not add or hand over the line again. Select **Retry** to load the same delivery. Editing and confirmation stay disabled until the verified list contains the saved line and its acknowledged revision or a newer one. A successful read with an older or empty list is not a reason to resend. [ERPNext fixture evidence](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50594312235) verifies that an empty reply cannot unlock the editor before the saved line appears. Check the saved line and its current assignee before continuing.
 
 This message confirms a draft-line change, not a stock posting. If the save itself was not acknowledged, or a stock confirmation is uncertain, stop and reconcile the delivery with the authorized supervisor before sending anything again.
+
+## Check a shared receipt after stock confirmation
+
+If Shared Receiving says **Stock confirmation was acknowledged**, keep that delivery open and select **Retry**. Retry only checks the posted lines in that delivery. It does not confirm stock again, even if the previous list still showed a line as unposted. Wait for the notice to clear, then check the posted status, SKU, shelf and quantity. The **Receipt reference** appears next to the posted line. Use that reference to identify the stock movement when checking the receipt with your supervisor.
+
+If SmartStock could not verify the confirmation, keep the original delivery open and use **Retry**. Retry only reads the recorded result; it does not confirm the uncertain line or the next line. A list that still shows the line unposted does not prove that the earlier request failed. Do not recreate the line or confirm it in another tab.
+
+If the result remains unclear, give the authorized supervisor this delivery ID and the **Pending operation reference** from the notice. The pending operation reference identifies the attempt; it is not the **Receipt reference** and does not prove a stock movement exists. Keep the original delivery and let the supervisor reconcile it with the stock movements before anyone confirms again. When the receipt appears and the notice clears, review the next unposted line separately before choosing whether to confirm it.
+
+## Match a reported receipt as the receiving supervisor
+
+Use your own assigned supervisor account. Open the same company, warehouse and **Delivery ID** the employee reported. In Shared Receiving, open **Check a reported receipt**, paste the employee's **Pending operation reference**, and choose **Check reference**. This checks the selected delivery without posting stock.
+
+The **Receipt reference** identifies the recorded movement, not the employee's original operation. Check the listed SKU, shelf and quantity. If the check cannot match a receipt, hold the original line for reconciliation. If a later read no longer agrees with a checked result, SmartStock clears the receipt reference. Use **Check reference** with the same operation reference again. An unresolved result is not approval to confirm again, and an identical-looking line is not a substitute for the one reported.
+
+On the disposable practice site, use two draft lines with the same SKU, shelf and quantity. After the fixture withholds the first confirmation reply, have the worker give the original operation reference to a different assigned supervisor. Confirm that the supervisor finds the single recorded movement and leaves the other line unposted. Record redacted evidence and the candidate version separately from live pilot sign-off.
+
+## Reopen a shared receiving line that changed during editing
+
+If the line changes while you are editing, SmartStock keeps your unsent values visible but blocks the save. Cancel the older edit and reopen the current line if it is still assigned to you. Compare with the physical receipt before re-entering any differences. If another employee now owns the line or it is already posted, do not recreate it as a replacement. See the [isolated newer-revision check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50592952750) for the verified fixture behavior.
+
+## Check queued receiving drafts after reconnecting
+
+Keep the same company, warehouse, and delivery open when the connection returns. SmartStock sends queued receiving scans as drafts; it does not confirm stock. If the list still needs checking after the draft saves are acknowledged, choose **Retry** in the saved-line notice. This retry only reads the delivery. It keeps confirmation closed until the list shows each acknowledged line with the original reference. A list that shows one of two expected drafts is not a reason to add another line.
+
+If a scan is still listed in **Queued scans**, it has not finished syncing in this browser. Check that entry separately rather than creating a replacement. After every saved line appears, compare the quantities and shelves with the physical delivery before intentionally confirming stock.
 
 ## Enter a collected quantity on an Arabic keyboard
 
@@ -257,7 +333,7 @@ If the linked order is unavailable, verify the active company and ask Operations
 
 ## Check an order confirmation after a missing reply
 
-In the same browser tab, open Orders and choose **Check confirmation status** for the affected order. Refreshing the tab keeps the order reference to check, not a confirmation request. This check reads the recorded order without reserving inventory again. Use the pick list only after the check returns the matching sales order. A shortage is not a reservation, and an imported order without a sales order is not permission to confirm again.
+If the confirmation reply is missing or a temporary server error appears, open Orders in the same tab and choose **Check confirmation status** for the affected order. Refreshing the tab keeps the order reference to check, not a confirmation request. This check reads the recorded order without reserving inventory again. Use the pick list only after the check returns the matching sales order. A shortage is not a reservation, and an imported order without a sales order is not permission to confirm again.
 
 If there is no matching sales order, keep the order on hold. Give Operations the company, seller order reference, last recorded status and time. If the tab was closed, follow the same reconciliation step before opening a new confirmation.
 
@@ -265,7 +341,7 @@ On a disposable site, rehearse both interruption points with synthetic orders. A
 
 ## Check a supplier return after a missing reply
 
-In the same browser tab, open the supplier orders and choose **Check return status** for the affected order. Refreshing the tab keeps the order to check, not the original return command. The check does not issue stock or credit again. If there is no matching return voucher, keep the order on hold and give Operations the company, supplier order reference, most recent receipt reference and last confirmed state. An empty result is not permission to resend. If the tab was closed, have Operations reconcile before any new attempt.
+If the reply is missing or a temporary server error appears, open the supplier orders in the same tab and choose **Check return status** for the affected order. Refreshing the tab keeps the order to check, not the original return command. The check does not issue stock or credit again. If there is no matching return voucher, keep the order on hold and give Operations the company, supplier order reference, most recent receipt reference and last confirmed state. An empty result is not permission to resend. If the tab was closed, have Operations reconcile before any new attempt.
 
 A matching stock return voucher confirms the inventory movement, not the supplier's credit or payment. If SmartStock shows a distinct linked credit from a posted supplier bill, record both references. If the bill was recorded only as a reference, record the stock voucher and hand the bill reference to Finance for reconciliation. Do not mark the supplier credit or a refund as confirmed based on the stock voucher alone.
 
@@ -273,7 +349,7 @@ On a disposable site, drop the reply from a synthetic return after it has been r
 
 ## Check an order cancellation after a missing reply
 
-Use **Check order status** for the exact order and seller reference before acting on the goods. This is a read, not another cancellation. The same tab remembers the order to check after a refresh, without storing or replaying a cancellation request. The [reload exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49870843918) recovered the exact order without a second cancellation. Do not interpret a missing or different result as permission to try again; preserve the order reference and have Operations reconcile it. In the [interruption-before-send exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49872867782), checking again after refresh left the order unresolved and the piece in staging.
+If the cancellation reply is missing or a temporary server error appears, use **Check order status** for the exact order and seller reference before acting on the goods. This is a read, not another cancellation. The same tab remembers the order to check after a refresh, without storing or replaying a cancellation request. The [reload exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49870843918) recovered the exact order without a second cancellation. Do not interpret a missing or different result as permission to try again; preserve the order reference and have Operations reconcile it. In the [interruption-before-send exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49872867782), checking again after refresh left the order unresolved and the piece in staging.
 
 If the result says **Awaiting return from staging**, the pieces are still held. Match the items and quantities to their original shelves, physically put them back, then use **Confirm pieces returned**. Do not confirm until the physical return has happened. Only a result recorded as cancelled is a closed cancellation.
 
@@ -323,13 +399,13 @@ Enter the agreed unit rate for the selected supplier and SKU in the company's di
 
 ## Check a supplier payment entry after an interrupted reply
 
-The payment form records a payment that has already taken place; it does not send money. If recording was interrupted, use **Check payment entry** while Catalog is open. It reads the exact supplier invoice and matches the original payment reference and amount before showing the recorded entry. If no match is visible, check again or retry only the original request. A conflicting result needs a review of the original invoice and allocation, not a second payment. A return on that order stays blocked while its payment result is uncertain.
+The payment form records a payment that has already taken place; it does not send money. If recording was interrupted or a temporary server error appeared, use **Check payment entry** while Catalog is open. It reads the exact supplier invoice and matches the original payment reference and amount before showing the recorded entry. If no match is visible, check again or retry only the original request. A conflicting result needs a review of the original invoice and allocation, not a second payment. A return on that order stays blocked while its payment result is uncertain.
 
 For a restore rehearsal, verify the allocation against the original supplier order and purchase invoice, not just the total paid or the outstanding balance. If the restore reports a mismatch, keep the restored site isolated and reconcile the original allocation against the source before anyone records a new entry.
 
 ## Check a supplier invoice after an interrupted reply
 
-While Catalog is still open, use **Check supplier invoice** before trying to record the bill again. The check reads the exact order and compares the original amount and reference. It distinguishes a recorded reference from an actual ERPNext purchase invoice. If no invoice is visible, check again or explicitly retry the original request. If a different bill is shown or the check fails, review the order; do not record a substitute invoice. This does not record a payment or move stock.
+If the reply was interrupted or a temporary server error appeared, keep Catalog open and use **Check supplier invoice** before trying to record the bill again. The check reads the exact order and compares the original amount and reference. It distinguishes a recorded reference from an actual ERPNext purchase invoice. If no invoice is visible, check again or explicitly retry the original request. If a different bill is shown or the check fails, review the order; do not record a substitute invoice. This does not record a payment or move stock.
 
 ## Check the repair invoice after an interrupted reply
 

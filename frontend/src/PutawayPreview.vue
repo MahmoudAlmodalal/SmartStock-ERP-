@@ -14,7 +14,8 @@ const quantityValid = (value: number) => Number.isSafeInteger(value) && value >=
 const visible = computed(() => {
   const row = props.snapshot;
   const view = props.scope;
-  if (!row || typeof row.sku !== "string" || !row.sku.trim() || typeof row.shelfCode !== "string" ||
+  if (!row || typeof row.sku !== "string" || !row.sku.trim() ||
+      typeof row.warehouseName !== "string" || !row.warehouseName.trim() || typeof row.shelfCode !== "string" ||
       !row.shelfCode.trim() || !samePutawayScope(view, row) ||
       !quantityValid(row.heldQuantity) || !quantityValid(row.receiptRemaining) || !quantityValid(row.shelfAvailable)) return null;
   return row;
@@ -41,7 +42,11 @@ const fmt = (value: number) => numberFormat.value.format(value);
     <h3 class="font-semibold">{{ t('putawayPreview.title') }}</h3>
     <p>{{ t('putawayPreview.readOnly') }}</p>
     <template v-if="visible">
-      <p class="font-medium"><bdi data-test="putaway-sku">{{ visible.sku }}</bdi> · <bdi>{{ visible.shelfCode }}</bdi></p>
+      <p class="font-medium"><bdi data-test="putaway-sku">{{ visible.sku }}</bdi></p>
+      <p class="font-medium" data-test="putaway-destination">
+        {{ t('putawayPreview.destination') }}: <bdi data-test="putaway-warehouse">{{ visible.warehouseName }}</bdi> ·
+        <bdi data-test="putaway-shelf-code">{{ visible.shelfCode }}</bdi>
+      </p>
       <dl class="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div><dt>{{ t('putawayPreview.held') }}</dt><dd data-test="putaway-held">{{ fmt(visible.heldQuantity) }}</dd></div>
         <div><dt>{{ t('putawayPreview.shelf') }}</dt><dd data-test="putaway-shelf">{{ fmt(visible.shelfAvailable) }}</dd></div>

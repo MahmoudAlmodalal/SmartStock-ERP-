@@ -74,4 +74,5 @@ def backlog(company_id):
     access = _access(company_id)
     rows = frappe.get_all(SNAP, {"company": access.company_id, "payload": ["is", "set"]}, ["day", "payload"],
                           order_by="day desc", limit_page_length=90)
-    return {"days": [{"day": str(row.day), **json.loads(row.payload)} for row in rows]}
+    return {"company_id": access.company_id,
+            "days": [{"day": str(row.day), **json.loads(row.payload)} for row in rows]}
