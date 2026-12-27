@@ -4508,7 +4508,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const { events } = (await inboxResponse.json()).message;
     const sample = events.find(event => event.view === "orders");
     assert.ok(sample, "The disposable site should have an outstanding order alert");
-    const alert = inbox.getByText(sample.label, { exact: true }).first();
+    // The localized summary isolates the public order code after its description.
+    const orderAlertsByLabel = inbox.getByRole("button").filter({ hasText: '\u2068' + sample.label + '\u2069' });
+    const alert = orderAlertsByLabel.first();
     await alert.waitFor({ timeout: 30000 });
     await inbox.locator("header button").click();
     await inbox.waitFor({ state: "hidden" });
@@ -4572,7 +4574,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }
     await alert.waitFor({ timeout: 30000 });
     assert.ok(sample.record && sample.source, "The native order alert must identify its record and seller context");
-    const exactAlert = inbox.getByText(sample.label, { exact: true }).locator("..")
+    const exactAlert = orderAlertsByLabel
       .filter({ has: admin.getByText(sample.source, { exact: true }) }).first();
     await exactAlert.waitFor({ timeout: 30000 });
     const [followed] = await Promise.all([
