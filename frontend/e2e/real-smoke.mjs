@@ -2047,6 +2047,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       const companyId = fullRemainder.body.company_id;
       assert.ok(orderId && companyId);
       await beforeReturnTab.goto(admin.url());
+      await beforeReturnTab.click('[data-test="catalog-tab-orders"]');
       const search = beforeReturnTab.locator('[data-test="supplier-order-search"]');
       await search.fill(orderId);
       const isolatedOrder = beforeReturnTab.locator('[data-test="supplier-order"]');
@@ -2072,6 +2073,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       const pending = beforeReturnTab.locator('[data-test="supplier-return-hold"]');
       await pending.getByText(orderId, { exact: true }).waitFor();
       await beforeReturnTab.reload();
+      await beforeReturnTab.click('[data-test="catalog-tab-orders"]');
       await pending.getByText(orderId, { exact: true }).waitFor();
       await search.fill(orderId);
       await beforeReturnTab.evaluate(({ companyId, orderId }) => {
@@ -4450,7 +4452,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         dashboardReads.length === 1 && dashboardReads[0].url() === reloaded.url() &&
         reloaded.request().method() === "GET" && new URL(reloaded.url()).searchParams.get("page_size") === "5" &&
         orders.length <= 5 && (await waitingMetric.getAttribute("aria-expanded")) === "true" &&
-        JSON.stringify(await displayed.allTextContents()) === JSON.stringify(orders.slice(0, 5).map(row => row.external_order_id)));
+        JSON.stringify(await displayed.allTextContents()) === JSON.stringify(orders.slice(0, 5).map(row => row.display_code || row.external_order_id)));
     } finally {
       admin.off("request", recordDashboardRead);
     }
@@ -4470,7 +4472,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     ]);
     const scope = new URL(linked.url()).searchParams;
     const visibleOrders = admin.locator('[data-test="order"]');
-    const linkRow = visibleOrders.locator('[data-test="order-ref"]').filter({ hasText: previewOrder.external_order_id });
+    const linkRow = visibleOrders.locator('[data-test="order-ref"]').filter({ hasText: previewOrder.display_code || previewOrder.external_order_id });
     await linkRow.waitFor({ timeout: 30000 });
     assert.equal(scope.get("company_id"), previewCompany);
     assert.equal(scope.get("page_size"), "1");
@@ -5983,7 +5985,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       }, { times: 1 });
       const mismatched = await fixturePostReply(admin, "record_repair_replacement",
         () => replacementPending.locator('[data-test="repair-replacement-retry"]').click());
-      await panel.getByRole("alert").filter({ hasText: "The server did not answer cleanly" }).waitFor();
+      await panel.getByRole("alert").filter({ hasText: "The service is unavailable. Try again in a moment." }).waitFor();
       check("real: a mismatched replacement confirmation keeps the same safe retry pending",
         replacementPosts === 2 && mismatched.body.operation_reference === savedReplacement.body.operation_reference
           && await replacementPending.count() === 1
@@ -7892,6 +7894,7 @@ if (results.every(([, ok]) => ok)) {
     // Reopen Catalog from the persisted draft so the old invoice's list response
     // can no longer replace this view while Playwright selects the shelf.
     await finance.reload();
+    await finance.click('[data-test="catalog-tab-orders"]');
     await finance.fill('[data-test="supplier-order-search"]', returnDraft.data.order_id);
     const returnRow = finance.locator('[data-test="supplier-order"]').filter({ hasText: "Restore Check Supplier" });
     const returnShelf = returnRow.locator('[data-test="order-shelf"]');
@@ -7946,6 +7949,7 @@ if (results.every(([, ok]) => ok)) {
     const hold = finance.locator('[data-test="supplier-return-hold"]');
     await hold.getByText(returnDraft.data.order_id, { exact: true }).waitFor();
     await finance.reload();
+    await finance.click('[data-test="catalog-tab-orders"]');
     await hold.getByText(returnDraft.data.order_id, { exact: true }).waitFor();
     await hold.locator('[data-test="supplier-return-check"]').click();
     const returned = finance.locator('[data-test="supplier-return-recovered"]');
@@ -7967,6 +7971,7 @@ if (results.every(([, ok]) => ok)) {
     const paidDraft = await fixturePostReply(finance, "create_supplier_order", () => finance.click('[data-test="order-add"]'));
     await finance.locator('[data-test="supplier-draft-saved"]').waitFor();
     await finance.reload();
+    await finance.click('[data-test="catalog-tab-orders"]');
     await finance.fill('[data-test="supplier-order-search"]', paidDraft.data.order_id);
     const paidRow = finance.locator('[data-test="supplier-order"]').filter({ hasText: "Restore Check Supplier" });
     await paidRow.locator('[data-test="order-shelf"]').selectOption(part.body.location_id);

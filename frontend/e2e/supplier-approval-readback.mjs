@@ -7,8 +7,10 @@ const supplier = "Synthetic approval readback supplier";
 
 export async function verifySupplierApprovalReadback({ ownerPage, buyer, base, password, check }) {
   assert.match(new URL(base).hostname, /^fixture-ci-a\.smartstock\.localhost$/);
+  await buyer.click('[data-test="catalog-tab-suppliers"]');
   await buyer.fill('[data-test="supplier-name"]', supplier);
   await buyer.click('[data-test="supplier-add"]');
+  await buyer.click('[data-test="catalog-tab-orders"]');
   await buyer.selectOption('[data-test="order-supplier"]', { label: supplier });
   await buyer.locator('[data-test="supplier-agreement-mode"]').check();
   await buyer.selectOption('[data-test="order-product"]', product);

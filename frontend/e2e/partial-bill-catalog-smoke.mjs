@@ -62,6 +62,7 @@ async function session(login, expectedRole) {
   await page.locator('[data-test="usr"]').fill(login);
   await page.locator('[data-test="pwd"]').fill(password);
   await page.locator('[data-test="signin-submit"]').click();
+  if (expectedRole === "Administrator") await page.click('[data-test="catalog-tab-orders"]');
   await page.locator(expectedRole === "Administrator" ? '[data-test="supplier-order-search"]' : '[data-test="stock-filter"]').waitFor();
   const ctx = await page.evaluate(async companyId => {
     const response = await fetch("/api/method/smartstock.api.v1.context?" + new URLSearchParams({ company_id: companyId }), { cache: "no-store" });

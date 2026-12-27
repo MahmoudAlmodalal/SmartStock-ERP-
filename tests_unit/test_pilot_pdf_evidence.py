@@ -111,10 +111,15 @@ class TestPilotPDFEvidence(unittest.TestCase):
     def test_quoted_invoice_requires_exact_serial_quantity_rate_and_original_total(self):
         verify = VERIFIER["_verify_quoted_invoice"]
         serial = "DIRECT-QUOTE-PC-001"
-        english = "Fixture quoted PC\nSerial numbers DIRECT-QUOTE-PC-001  1  425.5  425.50\nTotal  EUR  425.50"
-        arabic = "425.50  425.50  1  DIRECT-QUOTE-PC-001\n425.50  EUR   الإجمالي"
+        english = "Unpaid · Paid 0.00 EUR · Outstanding 425.50 EUR\nFixture quoted PC\nSerial numbers DIRECT-QUOTE-PC-001  1  425.5  425.50\nTotal  EUR  425.50"
+        arabic = "المدفوع 0.00 EURالمتبقي 425.50 EUR\n425.50  425.50  1  DIRECT-QUOTE-PC-001\n425.50  EUR   الإجمالي"
         verify(english, english)
         verify(arabic, arabic)
+        for invalid in (english.replace("0.00 EUR", "1.00 EUR"),
+                        arabic.replace("425.50 EUR", "420.50 EUR"),
+                        english.split("\n", 1)[1]):
+            with self.assertRaisesRegex(ValueError, "total"):
+                verify(invalid, invalid)
         with self.assertRaisesRegex(ValueError, "serial"):
             verify(english.replace(serial, "DIRECT-QUOTE-PC-010"), english)
         with self.assertRaisesRegex(ValueError, "one unit"):

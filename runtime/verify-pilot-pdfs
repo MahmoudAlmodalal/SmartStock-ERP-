@@ -24,6 +24,7 @@ PART_CODES = ("CPU-1", "BOARD-1", "RAM-16", "GPU-1", "SSD-1TB", "PSU-1", "CASE-1
 SHELF_CODES = ("A-01", "B-03")
 # Independently expected from the fixed synthetic order lines, not the PDF renderer.
 INVOICE_SUMMARIES = {
+    "quoted": (QUOTED_AMOUNT,),
     "stocked": tuple(map(Decimal, ("90.00", "17.10", "107.10"))),
     "assembled": tuple(map(Decimal, ("10.00", "1.90", "11.90"))),
 }
@@ -60,10 +61,10 @@ def _invoice_amounts_match(layout_text: str, flow: str) -> bool:
     # Unpaid fixture invoices also print paid and outstanding amounts above
     # the table. In Arabic, Poppler can join EUR to the following Arabic word.
     rows = [line for line in layout_text.splitlines() if "EUR" in line]
-    if len(rows) != 4 or rows[0].count("EUR") != 2:
+    expected = INVOICE_SUMMARIES[flow]
+    if len(rows) != len(expected) + 1 or rows[0].count("EUR") != 2:
         return False
     balances = re.findall(r"(?<![\w.+-])(\d+(?:\.\d+)?)\s+EUR(?![A-Za-z0-9])", rows[0])
-    expected = INVOICE_SUMMARIES[flow]
     return (tuple(map(Decimal, balances)) == (Decimal(0), expected[-1])
             and all(_summary_amounts(line) == (amount,)
                     for line, amount in zip(rows[1:], expected, strict=True)))
@@ -123,7 +124,7 @@ def _verify_quoted_invoice(text: str, layout_text: str) -> None:
     rows = [tuple(map(Decimal, _NUMBER.findall(line))) for line in layout_text.splitlines()]
     if not any(row.count(QUOTED_AMOUNT) == 2 and Decimal(1) in row for row in rows):
         raise ValueError("quoted invoice line does not show one unit at the agreed amount")
-    if _summary_amounts(layout_text) != (QUOTED_AMOUNT,) or any(REPLACEMENT_PRICE in row for row in rows):
+    if not _invoice_amounts_match(layout_text, "quoted") or any(REPLACEMENT_PRICE in row for row in rows):
         raise ValueError("quoted invoice total differs from the agreed amount")
 
 
