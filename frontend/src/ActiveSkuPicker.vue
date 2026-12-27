@@ -86,7 +86,9 @@ function searchSku(debounce: boolean, fromEnter = false) {
   if (!currentQuery) return;
   const run = async () => {
     try {
-      const result = await api.catalog(props.companyId, currentQuery, props.tracked ? undefined : 1);
+      const result = checking
+        ? await api.products(props.companyId, currentQuery, true)
+        : await api.catalog(props.companyId, currentQuery, props.tracked ? undefined : 1);
       if (request !== revision) return;
       matches.value = result.products.filter(eligible);
       truncated.value = result.total > result.products.length;

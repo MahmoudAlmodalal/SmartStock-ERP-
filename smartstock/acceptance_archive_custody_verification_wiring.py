@@ -80,7 +80,7 @@ def _valid_receipt(receipt) -> bool:
     return (
         receipt["kind"] == "acceptance_archive_custody_receipt"
         and receipt["version"] == 1
-        and not isinstance(receipt["version"], bool)
+        and type(receipt["version"]) is int
         and isinstance(digest, str)
         and len(digest) == 64
         and set(digest) <= _HEX
@@ -110,7 +110,7 @@ class AcceptanceArchiveCustodyVerifier:
         self._lock = threading.Lock()
         # unverified|verified|integrity_failed
         self._state = "unverified"
-        self._pinned_digest = None
+        self._pinned_receipt = None
         self._outcome = None
         self._verifications = 0
         self._integrity_failures = 0
@@ -153,6 +153,10 @@ class AcceptanceArchiveCustodyVerifier:
     def verify(self, receipt) -> dict:
         """Verify the held archive against its custody receipt."""
         with self._lock:
+            # Both callbacks are host code. Snapshot before either can change
+            # the caller's record. All validated receipt fields are scalars.
+            if isinstance(receipt, dict):
+                receipt = dict(receipt)
             self._require_enabled()
             if not _valid_receipt(receipt):
                 self._rejected_actions += 1
@@ -160,9 +164,7 @@ class AcceptanceArchiveCustodyVerifier:
                     "acceptance_archive_custody_verification"
                     "_receipt_invalid"
                 )
-            if self._pinned_digest is not None and (
-                receipt["export_digest"] != self._pinned_digest
-            ):
+            if self._pinned_receipt is not None and receipt != self._pinned_receipt:
                 self._rejected_actions += 1
                 raise AcceptanceArchiveCustodyVerificationError(
                     "acceptance_archive_custody_verification"
@@ -185,7 +187,13 @@ class AcceptanceArchiveCustodyVerifier:
             except AcceptanceBundleExportError:
                 self._fail_integrity()
             recomputed = imported["manifest"]
-            if loaded["manifest"] != recomputed or (
+            manifest = loaded["manifest"]
+            if not isinstance(manifest, dict) or manifest.keys() != recomputed.keys():
+                self._fail_integrity()
+            if any(
+                type(manifest[key]) is not type(value) or manifest[key] != value
+                for key, value in recomputed.items()
+            ) or (
                 recomputed["export_digest"]
                 != receipt["export_digest"]
                 or recomputed["byte_length"]
@@ -194,7 +202,7 @@ class AcceptanceArchiveCustodyVerifier:
                 or recomputed["approvals"] != receipt["approvals"]
             ):
                 self._fail_integrity()
-            self._pinned_digest = receipt["export_digest"]
+            self._pinned_receipt = receipt
             self._outcome = receipt["outcome"]
             self._state = "verified"
             self._verifications += 1

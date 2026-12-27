@@ -362,7 +362,7 @@ describe("order pick list selection", () => {
       .mockResolvedValueOnce({ lines: bLines });
     const post = vi.spyOn(api, "returnShipment");
     await mount();
-    const controls = [...row("SPLIT").querySelectorAll('[data-test="shipment-actions"]')].map(line =>
+    const controls = [...row("SPLIT").querySelectorAll('[data-test="order-more"] + .choices [data-test="shipment-actions"]')].map(line =>
       [...line.querySelectorAll("button")].find(b => b.textContent === t("returnSelectLines"))!);
     const form = () => row("SPLIT").querySelector('[data-test="return-quantities"]');
     controls[0].click();
@@ -401,7 +401,7 @@ describe("order pick list selection", () => {
       .mockRejectedValueOnce(new ApiError("server", 503, "Temporary return history lookup"))
       .mockResolvedValueOnce({ returns: [{ ...voucher, return_id: "return-B", delivery_return: "RET-B" }] });
     await mount();
-    const controls = [...row("SPLIT").querySelectorAll('[data-test="shipment-actions"]')].map(line =>
+    const controls = [...row("SPLIT").querySelectorAll('[data-test="order-more"] + .choices [data-test="shipment-actions"]')].map(line =>
       [...line.querySelectorAll("button")].find(b => b.textContent === t("returnHistory"))!);
     const history = () => row("SPLIT").querySelector('[data-test="return-history"]');
     controls[0].click();

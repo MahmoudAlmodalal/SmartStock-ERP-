@@ -137,6 +137,44 @@ class CustodyVerificationTests(unittest.TestCase):
             "_receipt_conflict"
         ))
 
+    def test_receipt_pin_includes_the_approval_count(self):
+        _, _, receipt = custodied()
+        verifier = self.verifier()
+        verifier.verify(receipt)
+        receipt["approvals"] += 1
+        with self.assertRaisesRegex(AcceptanceArchiveCustodyVerificationError, "_receipt_conflict$"):
+            verifier.verify(receipt)
+        self.assertEqual(verifier.status()["state"], "verified")
+
+    def test_loader_cannot_swap_receipt_and_archive_together(self):
+        text, manifest, receipt = custodied()
+        other_text, other_manifest, other = custodied(duration_ms=1300)
+        original = receipt.copy()
+
+        def load():
+            if not loaded:
+                loaded.append(True)
+                return {"text": text, "manifest": manifest}
+            receipt.update(other)
+            return {"text": other_text, "manifest": other_manifest}
+
+        loaded = []
+        verifier = self.verifier(loader=load)
+        verifier.verify(receipt)
+        with self.assertRaisesRegex(AcceptanceArchiveCustodyVerificationError, "_integrity_failed$"):
+            verifier.verify(receipt)
+        with self.assertRaisesRegex(AcceptanceArchiveCustodyVerificationError, "_receipt_conflict$"):
+            verifier.verify(other)
+        self.assertNotEqual(receipt, original)
+
+    def test_manifest_requires_matching_scalar_types(self):
+        text, manifest, receipt = custodied()
+        for key, value in (("version", True), ("launch_authorised", 0), ("approvals", 2.0)):
+            with self.subTest(key=key):
+                verifier = self.verifier({"text": text, "manifest": {**manifest, key: value}})
+                with self.assertRaisesRegex(AcceptanceArchiveCustodyVerificationError, "_integrity_failed$"):
+                    verifier.verify(receipt)
+
     def test_swapped_archive_integrity_failure(self):
         _, _, receipt = custodied()
         other_text, other_manifest = archive(duration_ms=1300)
@@ -200,7 +238,7 @@ class CustodyVerificationTests(unittest.TestCase):
             loader=lambda: calls.append(1) or {}
         )
         for bad in (
-            None, {}, dict(receipt, extra=1),
+            None, {}, dict(receipt, extra=1), dict(receipt, version=1.0),
             dict(receipt, launch_authorised=True),
             dict(receipt, export_digest="zz" * 32),
             dict(receipt, byte_length=True),

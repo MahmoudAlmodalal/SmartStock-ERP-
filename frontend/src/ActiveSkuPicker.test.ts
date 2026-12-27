@@ -68,10 +68,26 @@ describe("product search exclusions", () => {
     } finally { app.unmount(); }
   });
 
+  it("finds an exact scan beyond the first 100 substring matches", async () => {
+    const barcode = "000918273645";
+    const catalog = vi.spyOn(api, "catalog").mockResolvedValue({
+      products: Array.from({ length: 100 }, (_, index) => ({ ...otherProduct, sku: barcode + index })),
+      total: 101,
+    });
+    const exact = vi.spyOn(api, "products").mockResolvedValue({ products: [{ ...otherProduct, barcode }], total: 1 });
+    const { root, app, selection } = setup(null, [], true);
+    try {
+      await search(root, barcode);
+      expect(exact).toHaveBeenCalledWith("company", barcode, true);
+      expect(catalog).not.toHaveBeenCalled();
+      expect(selection.value?.product_id).toBe("b");
+    } finally { app.unmount(); }
+  });
+
   it("selects only an exact active barcode after Enter in opt-in receiving mode", async () => {
     const active = { ...otherProduct, barcode: "000918273645" };
     const inactive = { ...excludedProduct, barcode: "000918273645", active: false };
-    const catalog = vi.spyOn(api, "catalog").mockResolvedValue({ products: [active, inactive], total: 2 });
+    const products = vi.spyOn(api, "products").mockResolvedValue({ products: [active, inactive], total: 2 });
     const { root, app, selection, barcodeSelected, barcodeRejected } = setup(excludedProduct, [], true);
     try {
       await search(root, "918273645");
@@ -80,7 +96,7 @@ describe("product search exclusions", () => {
       expect(barcodeSelected).not.toHaveBeenCalled();
       expect(root.querySelector('[data-test="fixture-barcode-unmatched"]')).toBeTruthy();
       await search(root, "000918273645");
-      expect(catalog).toHaveBeenLastCalledWith("company", "000918273645", 1);
+      expect(products).toHaveBeenLastCalledWith("company", "000918273645", true);
       expect(selection.value?.product_id).toBe("b");
       expect(barcodeSelected).toHaveBeenCalledTimes(1);
       expect(root.querySelector('[data-test="fixture-barcode-unmatched"]')).toBeNull();
@@ -94,7 +110,7 @@ describe("product search exclusions", () => {
     const active = { ...otherProduct, barcode: "000918273645" };
     let reject!: (error: Error) => void;
     const response = new Promise<{ products: Product[]; total: number }>((resolve, no) => { reject = no; });
-    const catalog = vi.spyOn(api, "catalog")
+    const products = vi.spyOn(api, "products")
       .mockReturnValueOnce(response)
       .mockResolvedValueOnce({ products: [active], total: 1 });
     const { root, app, selection, barcodeRejected, barcodePending } = setup(excludedProduct, [], true);
@@ -109,8 +125,8 @@ describe("product search exclusions", () => {
       expect(barcodePending).toHaveBeenLastCalledWith(false);
       root.querySelector<HTMLButtonElement>(key("retry"))?.click();
       await flush();
-      expect(catalog).toHaveBeenCalledTimes(2);
-      expect(catalog).toHaveBeenLastCalledWith("company", "000918273645", 1);
+      expect(products).toHaveBeenCalledTimes(2);
+      expect(products).toHaveBeenLastCalledWith("company", "000918273645", true);
       expect(selection.value?.product_id).toBe("b");
     } finally { app.unmount(); }
   });

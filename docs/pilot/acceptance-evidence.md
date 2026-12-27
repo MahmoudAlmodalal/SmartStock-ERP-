@@ -548,3 +548,14 @@ The [sample](opening-stock-sample.json) is fictional. The checker requires the m
 | Backup and recovery | Restore the approved backup to an isolated target, then verify stock, roles, attachments and queued work. Record the recovery time and what was checked. | Pending |
 
 **Release decision:** pending. A fixture CI pass is not authorization to migrate production data, activate a live connector, merge the development branch, or open customer writes.
+
+## Verify a stored acceptance archive
+
+Enable the host setting `smartstock_acceptance_archive_custody_verification` with
+`{"enabled": true}`. Pass the original recorder receipt to the verifier and supply
+a loader returning the stored text and manifest. Reuse the same verifier for
+repeat checks of that receipt. A different receipt conflicts after the first
+successful verification. A failed read can be retried. After an integrity
+failure, recover the original archive from trusted storage and verify it again
+against the original receipt. Verification never authorises launch. A human
+must review the evidence and decide whether to proceed.
