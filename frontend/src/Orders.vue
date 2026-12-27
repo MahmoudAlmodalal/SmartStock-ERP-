@@ -1718,7 +1718,7 @@ onBeforeUnmount(() => {
                   <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :disabled="actionsBlocked || cancellationStorageWarning" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
                   <section v-for="shipment in o.shipments" :key="shipment.shipment_id" data-test="shipment-actions">
                     <h4 class="code">{{ shipment.delivery_note }}</h4>
-                    <button v-if="o.status !== 'dispatched' && !shipment.sales_invoice && shipment.status === 'dispatched'" type="button" :disabled="actionsBlocked" @click="beginInvoice(o, shipment)">{{ t("invoiceIssue") }}</button>
+                    <button v-if="o.status !== 'dispatched' && !shipment.sales_invoice && shipment.status === 'dispatched'" type="button" :disabled="actionsBlocked || !!pendingInvoiceIssue" @click="beginInvoice(o, shipment)">{{ t("invoiceIssue") }}</button>
                     <template v-if="['dispatched', 'partially_returned'].includes(shipment.status)">
                       <button type="button" :disabled="returnBlocked" @click="receiveWholeReturn(o, shipment)">{{ t(shipment.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
                       <button v-if="shipment.sales_invoice" type="button" :disabled="returnBlocked" :aria-expanded="returnSelectionIsOpen(o, shipment)" @click="showReturnSelection(o, shipment)">{{ t("returnSelectLines") }}</button>
@@ -1789,7 +1789,7 @@ onBeforeUnmount(() => {
             <div v-if="invoiceChoice === o.order_id" class="mt-2 flex flex-wrap items-center gap-2" data-test="invoice-choice">
               {{ t("chooseShipment") }}
               <button v-for="shipment in billableShipments(o)" :key="shipment.shipment_id" type="button" class="action code"
-                :disabled="actionsBlocked" @click="beginInvoice(o, shipment)">{{ shipment.delivery_note }}</button>
+                :disabled="actionsBlocked || !!pendingInvoiceIssue" @click="beginInvoice(o, shipment)">{{ shipment.delivery_note }}</button>
             </div>
             <ul v-if="o.shipments?.length" class="mt-3 space-y-2">
               <li v-for="shipment in o.shipments" :key="shipment.shipment_id" class="rounded border border-slate-300 p-2 dark:border-slate-600" data-test="order-shipment">

@@ -1953,6 +1953,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const pendingSupplierReturn = admin.locator('[data-test="supplier-return-hold"]');
   await pendingSupplierReturn.getByText(postedSupplierReturn.body.order_id, { exact: true }).waitFor();
   await admin.reload();
+  await admin.click('[data-test="catalog-tab-orders"]');
   await pendingSupplierReturn.getByText(postedSupplierReturn.body.order_id, { exact: true }).waitFor();
   await pendingSupplierReturn.locator('[data-test="supplier-return-check"]').click();
   const recoveredSupplierReturn = admin.locator('[data-test="supplier-return-recovered"]');
@@ -2245,7 +2246,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
 {
   const admin = await open("admin");
   await admin.click('[data-test="nav-catalog"]');
-  await admin.waitForSelector('[data-test="supplier-name"]');
+  await admin.click('[data-test="catalog-tab-add"]');
   // Workspace draft only: do not create a product or submit a business action.
   const draftSku = admin.locator('[data-test="product-sku"]');
   const fixtureSku = "SMOKE-READBACK-DRAFT";
@@ -2266,6 +2267,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   admin.on("request", countRecoveryWrites);
   try {
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-add"]');
     const retryDraft = admin.locator('[data-test="productDraft-read-retry"]');
     await retryDraft.waitFor({ timeout: 45000 });
     const [read] = await Promise.all([
@@ -2301,10 +2303,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await route.fulfill({ json: { message: { warehouse_id: failedScope.warehouse, locations: [valid, foreign], total: 2 } } });
     }, { times: 1 });
     await admin.click('[data-test="nav-catalog"]');
+    await admin.click('[data-test="catalog-tab-shelves"]');
     const retryShelves = admin.locator('[data-test="shelf-read-retry"]');
     await retryShelves.waitFor();
     assert.equal(await admin.locator('[data-test="shelf"]').count(), 0);
+    await admin.click('[data-test="catalog-tab-count"]');
     assert.equal(await admin.locator('[data-test="count-shelf"] option').count(), 1);
+    await admin.click('[data-test="catalog-tab-shelves"]');
     const [verified] = await Promise.all([
       admin.waitForResponse(response => {
         const url = new URL(response.url());
@@ -2486,6 +2491,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const heldImports = await admin.context().newPage();
   try {
     await heldImports.goto(admin.url());
+    await heldImports.click('[data-test="tab-sellerFiles"]');
     await heldImports.fill('[data-test="import-seller"]', "Seller A");
     await heldImports.fill('[data-test="import-marketplace"]', "DE");
     const mixedFile = sameImport + "\nIMPORT-NOT-SENT,i1,2026-12-01,RAM-001,1".replaceAll(",", "\t")
@@ -3406,7 +3412,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     && splitReadQuery.get("shipment_id") === recordedSplitInvoice.body.shipment_id
     && (await invoicePanel.innerText()).includes(recordedSplitInvoice.data.delivery_note)
     && await checkSplitInvoice.count() === 0);
-  await invoicePanel.getByText(/10\.00 EUR/).waitFor();
+  await invoicePanel.locator('p:has([data-test="invoice-number"])').getByText(/10\.00 EUR/).waitFor();
   const firstInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
   const remainingButton = split.locator('[data-test="shipment-dispatch-remaining"]');
   let rejectedDispatchWrites = 0;
@@ -3644,7 +3650,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await started;
     await admin.click('[data-test="nav-finance"]');
     await admin.selectOption('[data-test="provider"]', "datev");
-    await admin.locator('[data-test="finance"] form').first().locator('button[type="submit"]').click();
+    await admin.locator('form:has([data-test="provider"]) button[type="submit"]').click();
     await admin.locator('[data-test="datev-start"]').waitFor();
     const reply = admin.waitForResponse(response => orderPrintEndpoint(new URL(response.url())));
     releaseOrderPrint();
@@ -3661,18 +3667,22 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
   await admin.fill('[data-test="datev-start"]', "2026-12-01");
   await admin.fill('[data-test="datev-end"]', "2026-12-31");
+  await Promise.all([
+    admin.waitForResponse(response => response.ok() && isFixturePost(response.request(), "preview_accounting_batch")),
+    admin.click('[data-test="datev-create"]'),
+  ]);
   let datevCreates = 0;
-  const countDatevCreate = request => { if (isFixturePost(request, "create_datev_batch")) datevCreates++; };
+  const countDatevCreate = request => { if (isFixturePost(request, "create_accounting_batch")) datevCreates++; };
   admin.on("request", countDatevCreate);
   try {
-    const created = await fixturePostReply(admin, "create_datev_batch",
+    const created = await fixturePostReply(admin, "create_accounting_batch",
       () => admin.click('[data-test="datev-create"]'), { replaceReplyStatus: 503 });
     await admin.locator('[data-test="datev-outcome-unclear"]').waitFor();
     assert(await admin.locator('[data-test="datev-create"]').isDisabled());
     await Promise.all([
       admin.waitForResponse(response => {
         const url = new URL(response.url());
-        return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_datev_batches")
+        return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_accounting_batches")
           && url.searchParams.get("company_id") === created.body.company_id;
       }),
       admin.click('[data-test="datev-reload"]'),
@@ -3715,20 +3725,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="nav-finance"]');
   await admin.fill('[data-test="datev-reference"]', "DATEV-IMPORT-01");
   let datevDecisions = 0;
-  const countDatevDecision = request => { if (isFixturePost(request, "decide_datev_batch")) datevDecisions++; };
+  const countDatevDecision = request => { if (isFixturePost(request, "decide_accounting_batch")) datevDecisions++; };
   admin.on("request", countDatevDecision);
   try {
-    const saved = await fixturePostReply(admin, "decide_datev_batch",
+    const saved = await fixturePostReply(admin, "decide_accounting_batch",
       () => admin.click('[data-test="datev-accept"]'), { replaceReplyStatus: 503 });
     await admin.locator('[data-test="datev-outcome-unclear"]').waitFor();
     assert(await admin.locator('[data-test="datev-accept"]').isDisabled());
     assert(await admin.locator('[data-test="datev-download"]').isDisabled());
-    await admin.route(url => url.pathname.endsWith(".list_datev_batches") && !url.searchParams.has("batch_id"),
+    await admin.route(url => url.pathname.endsWith(".list_accounting_batches") && !url.searchParams.has("batch_id"),
       route => route.fulfill({ json: { message: { batches: [] } } }), { times: 1 });
     await Promise.all([
       admin.waitForResponse(response => {
         const url = new URL(response.url());
-        return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_datev_batches")
+        return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_accounting_batches")
           && url.searchParams.get("company_id") === saved.body.company_id && url.searchParams.get("batch_id") === saved.body.batch_id;
       }),
       admin.click('[data-test="datev-reload"]'),
@@ -3739,7 +3749,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
         && (await admin.locator('[data-test="datev-batch"]').innerText()).includes("Import accepted"));
   } finally { admin.off("request", countDatevDecision); }
   const exactDatev = await admin.locator('[data-test="datev-batch-id"]').innerText();
-  const datevRead = url => url.pathname.endsWith(".list_datev_batches");
+  const datevRead = url => url.pathname.endsWith(".list_accounting_batches");
   await admin.route(datevRead, async route => {
     const url = new URL(route.request().url());
     if (url.searchParams.has("batch_id")) { await route.continue(); return; }
@@ -3749,7 +3759,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   });
   try {
     await admin.reload();
-    await admin.getByText("No DATEV batches yet.", { exact: true }).waitFor();
+    await admin.getByText("No export batches", { exact: true }).waitFor();
     await admin.fill('[data-test="datev-batch-search"]', exactDatev);
     const [found] = await Promise.all([
       admin.waitForResponse(response => response.ok() && datevRead(new URL(response.url()))),
@@ -3759,7 +3769,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("Finance opens one exact DATEV batch omitted from recent records",
       new URL(found.url()).searchParams.get("batch_id") === exactDatev
       && await admin.locator('[data-test="datev-batch-id"]').innerText() === exactDatev
-      && (await admin.locator('[data-test="datev-create"]').count()) === 0);
+      && await admin.locator('[data-test="datev-create"]').isDisabled());
   } finally { await admin.unroute(datevRead); }
   await admin.click('[data-test="nav-catalog"]');
   await admin.click('[data-test="catalog-tab-shelves"]');

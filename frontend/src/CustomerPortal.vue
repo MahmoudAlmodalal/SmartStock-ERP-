@@ -169,7 +169,7 @@ const requestReturn = () => run(async () => {
       throw new ApiError("server", 502, "Missing return request confirmation.");
     }
   } catch (e) {
-    if (!(e instanceof ApiError) || !["network", "server"].includes(e.code)) throw e;
+    if (!(e instanceof ApiError) || (!e.uncertain && e.status < 500)) throw e;
     uncertainReturn.value = attempt;
     returned.value = null;
     return;

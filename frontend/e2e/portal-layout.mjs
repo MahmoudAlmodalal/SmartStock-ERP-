@@ -57,7 +57,7 @@ try {
       assert.equal(await page.locator("html").getAttribute("dir"), locale === "ar" ? "rtl" : "ltr");
       await check(page, locale + " F0023");
     } finally { held.resolve(); }
-    const retry = page.getByRole("alert").getByRole("button");
+    const retry = page.locator('[role="alert"] + button');
     await retry.waitFor();
     await check(page, locale + " F0024");
     await retry.click();

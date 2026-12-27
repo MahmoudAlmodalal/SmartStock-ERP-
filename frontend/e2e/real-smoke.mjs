@@ -2127,6 +2127,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const returnHold = admin.locator('[data-test="supplier-return-hold"]');
     await returnHold.getByText(postedReturn.order_id, { exact: true }).waitFor();
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-orders"]');
     await returnHold.getByText(postedReturn.order_id, { exact: true }).waitFor();
     const [readback] = await Promise.all([
       admin.waitForResponse(response => {
@@ -3061,7 +3062,6 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="import-seller"]', returnSeller);
     await admin.fill('[data-test="import-marketplace"]', returnMarket);
     const splitRef = "SMOKE-SPLIT-LOST-1";
-    await admin.click('[data-test="tab-sellerFiles"]');
     await admin.fill('[data-test="import-file"]', [H, `${splitRef}\ti1\t2026-12-01\tRAM-001\t2`].join("\n"));
     const splitImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
     assert.equal(splitImport.data.orders_new, 1);
