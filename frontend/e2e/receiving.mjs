@@ -4639,7 +4639,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       JSON.stringify(replay.body) === JSON.stringify(laborReply.body) && replay.data.activity_id === laborReply.data.activity_id
         && (await confirmation.innerText()).includes(laborReply.data.activity_id));
     await repairsPanel.locator('[data-test="repair-history-retry"]').click();
-    await repair.getByText(/Labor cost 31\.25 EUR/).waitFor();
+    await repair.getByText(/Labor cost 31\.25 ILS/).waitFor();
     check("refreshing labor history does not record or charge labor twice",
       laborWrites === 2 && (await repair.getByLabel("Cost per hour", { exact: true }).inputValue()) === "");
   } finally { admin.off("request", observeLabor); }
@@ -5074,7 +5074,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await summary.getByText(lost.data.approval_id, { exact: true }).waitFor();
       await partPicker.selectOption(ramId);
       check("the repair shows the approved SKU, quantity and gross limit for the selected record without posting stock or an invoice",
-        lost.body.max_gross === "96.00" && (await summary.innerText()).includes("96.00 EUR") && (await summary.innerText()).includes("RAM-001 × 1")
+        lost.body.max_gross === "96.00" && (await summary.innerText()).includes("96.00 ILS") && (await summary.innerText()).includes("RAM-001 × 1")
           && writes.length === 2 && writes.every(row => row.method === "record_repair_approval"));
       const remaining = summary.locator('[data-test="repair-approval-remaining"]');
       const qty = repair.locator('[data-test="repair-part-quantity"]');

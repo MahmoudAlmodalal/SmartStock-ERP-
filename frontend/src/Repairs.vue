@@ -904,7 +904,7 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
     <form class="flex flex-wrap gap-2" @submit.prevent="searchRecords">
       <input class="field flex-1 basis-40" type="search" :aria-label="t('recordSearch')" v-model="recordSearch"
         :placeholder="t('recordSearch')" :disabled="busy" maxlength="140"/>
-        :placeholder="t('recordSearch')" :disabled="busy" maxlength="140"/>
+      <button type="submit" :class="button" :disabled="busy" data-test="repair-record-search-submit">{{ t("ordersSearch") }}</button>
     </form>
     <p v-if="rows && !rows.repairs.length" class="panel subtle">{{ t("noRecords") }}</p>
     <ul v-if="rows?.repairs.length" :class="[card, 'space-y-2']">
