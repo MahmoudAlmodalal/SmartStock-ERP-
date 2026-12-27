@@ -67,7 +67,7 @@ try {
   await shared.locator("button").first().click();
   const draft = shared.locator("form:has(select)");
   await draft.locator("select").selectOption(gpu.product_id);
-  await draft.locator("input[type=number]").fill("2");
+  await draft.locator("[data-test=delivery-quantity]").fill("2");
   await draft.locator("textarea").fill("NEXT-1\nnext-1");
   assert.ok(await draft.locator("button.primary").isDisabled());
   await draft.locator("textarea").fill("NEXT-1\nNEXT-2");

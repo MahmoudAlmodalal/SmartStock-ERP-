@@ -1322,7 +1322,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       const retryShelves = admin.locator('[data-test="shelf-read-retry"]');
       await retryShelves.waitFor();
       assert.equal(await admin.locator('[data-test="shelf"]').count(), 0);
+      await admin.locator('[data-test="catalog-tab-count"]').click();
       assert.equal(await admin.locator('[data-test="count-shelf"] option').count(), 1);
+      await admin.locator('[data-test="catalog-tab-shelves"]').click();
       const [verified] = await Promise.all([
         admin.waitForResponse(response => {
           const url = new URL(response.url());
@@ -1379,6 +1381,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         JSON.stringify([[1, "unit_code"], [2, "sales_rate"], [3, "tracking"], [4, "carton_size"]])
       && catalogReview.before.length === 0 && catalogReview.after.length === 0);
 
+    await admin.locator('[data-test="catalog-tab-products"]').click();
     const csvPane = admin.locator('[data-test="catalog-import-review"]');
     const csvRequests = [];
     let csvProductWrites = 0;
@@ -1508,6 +1511,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }
 
     // Workspace draft only: do not create a product or submit a business action.
+    await admin.locator('[data-test="catalog-tab-add"]').click();
     const draftSku = admin.locator('[data-test="product-sku"]');
     const originalSku = await draftSku.inputValue();
     const fixtureSku = "SMOKE-READBACK-DRAFT";
@@ -1528,6 +1532,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     admin.on("request", countRecoveryWrites);
     try {
       await admin.reload();
+      await admin.locator('[data-test="catalog-tab-add"]').click();
       const retryDraft = admin.locator('[data-test="productDraft-read-retry"]');
       await retryDraft.waitFor({ timeout: 45000 });
       const [read] = await Promise.all([
@@ -1543,6 +1548,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await draftSku.fill(originalSku);
     await draftSku.locator("xpath=ancestor::form").getByText("Draft saved", { exact: true }).waitFor({ timeout: 30000 });
 
+    await admin.locator('[data-test="catalog-tab-suppliers"]').click();
     await admin.fill('[data-test="supplier-name"]', "Smoke Supplier");
     await admin.click('[data-test="supplier-add"]');
     await admin.waitForSelector('[data-test="supplier"]', { timeout: 30000 });
@@ -2491,10 +2497,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     admin.on("request", countImportSaves);
     const saved = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'), { replaceReplyStatus: 503 });
     const unconfirmed = admin.locator('[data-test="import-unconfirmed"]');
+    await admin.locator('[data-test="tab-sellerFiles"]').click();
     await unconfirmed.waitFor();
     check("real: a seller import after a temporary server error keeps the original draft for a read-only check",
       saved.data.orders_new === 1 && await admin.inputValue('[data-test="import-file"]') === csv);
     await admin.reload();
+    await admin.locator('[data-test="tab-sellerFiles"]').click();
     await unconfirmed.waitFor();
     assert.equal(await admin.inputValue('[data-test="import-file"]'), "");
     const marker = await admin.evaluate(() => {
@@ -2535,6 +2543,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     try {
       await heldImportTab.goto(admin.url());
       const originalDraft = csv + "\nSMOKE-UNSENT-1,i1,2026-12-01,RAM-001,1";
+      await heldImportTab.locator('[data-test="tab-sellerFiles"]').click();
       await heldImportTab.fill('[data-test="import-seller"]', "Smoke Seller");
       await heldImportTab.fill('[data-test="import-marketplace"]', "DE");
       await heldImportTab.fill('[data-test="import-file"]', originalDraft);
@@ -2652,6 +2661,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await printPick.click();
     await admin.locator('[data-test="orders-error"]').waitFor({ timeout: 30000 });
     const wrongPickWithheld = adminCtx.pages().length === tabsBeforePickPrint;
+    await ord.locator('[data-test="order-documents"]').click();
     const [pl, pickPrintResponse] = await Promise.all([
       adminCtx.waitForEvent("page", { timeout: 45000 }),
       admin.waitForResponse(response => pickPrintRead(new URL(response.url())) && response.ok(), { timeout: 45000 }),
@@ -2667,7 +2677,6 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await pl.getByRole("heading", { name: "Pick list", exact: true }).waitFor();
     check("real: the pick list printout opens from the backend in the selected language", await pl.locator("html").getAttribute("lang") === "en");
     await pl.close();
-    await ord.locator('[data-test="order-documents"]').click();
     const pickRead = url => url.pathname.endsWith(".get_pick_list");
     let unexpectedPicks = 0;
     const watchPick = request => {
@@ -2684,6 +2693,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await ord.locator('[data-test="order-pick"]').click();
     await admin.locator('[data-test="orders-error"]').waitFor({ timeout: 30000 });
     const wrongListWithheld = await ord.locator('[data-test="picklist"]').count() === 0;
+    await ord.locator('[data-test="order-documents"]').click();
     const [verifiedPick] = await Promise.all([
       admin.waitForResponse(response => pickRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
       ord.locator('[data-test="order-picklist"]').click(),
@@ -2725,6 +2735,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await printDelivery.click();
     await admin.locator('[data-test="orders-error"]').waitFor({ timeout: 30000 });
     const wrongDeliveryWithheld = adminCtx.pages().length === tabsBeforeDelivery;
+    await ord.locator('[data-test="order-documents"]').click();
     const [dn, deliveryResponse] = await Promise.all([
       adminCtx.waitForEvent("page", { timeout: 45000 }),
       admin.waitForResponse(response => deliveryPrintRead(new URL(response.url())) && response.ok(), { timeout: 45000 }),
@@ -2855,6 +2866,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await printInvoice.click();
     await admin.locator('[data-test="orders-error"]').waitFor({ timeout: 30000 });
     const withheldInvoice = adminCtx.pages().length === tabsBeforePrint;
+    await ord.locator('[data-test="order-documents"]').click();
     const [bill, printResponse] = await Promise.all([
       adminCtx.waitForEvent("page", { timeout: 45000 }),
       admin.waitForResponse(response => invoicePrintRead(new URL(response.url())) && response.ok(), { timeout: 45000 }),
@@ -2892,6 +2904,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await interrupted;
       await admin.locator('[data-test="orders-error"]').waitFor();
       assert.equal(await ord.locator('[data-test="return-quantities"]').count(), 0);
+      await ord.locator('[data-test="order-more"]').click();
       const readAgain = admin.waitForResponse(response => returnLookup(new URL(response.url())) &&
         response.request().method() === "GET" && response.ok());
       await openReturn.click();
@@ -3044,6 +3057,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await stage("real-orders-returned");
 
     // The same fixture browser must reconcile a lost split-shipment reply before shipping the remainder.
+    await admin.locator('[data-test="tab-sellerFiles"]').click();
     await admin.fill('[data-test="import-seller"]', returnSeller);
     await admin.fill('[data-test="import-marketplace"]', returnMarket);
     const splitRef = "SMOKE-SPLIT-LOST-1";
@@ -3329,11 +3343,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     // Use a dedicated order in the disposable fixture. Confirming its return restores the starting stock.
     assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
     // The split-shipment recovery reload cleared the import form.
+    await admin.locator('[data-test="tab-sellerFiles"]').click();
     await admin.fill('[data-test="import-seller"]', returnSeller);
     await admin.fill('[data-test="import-marketplace"]', returnMarket);
     const cancellationRef = "SMOKE-CANCEL-READBACK-1";
     await admin.fill('[data-test="import-file"]', [H, `${cancellationRef}\ti1\t2026-12-01\tRAM-001\t2`].join("\n"));
     const cancellationImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    await admin.locator('[data-test="tab-ordersTitle"]').click();
     assert.equal(cancellationImport.data.orders_new, 1);
     const cancellationOrder = admin.locator('[data-test="order"]').filter({
       has: admin.getByText(cancellationRef, { exact: true }),
@@ -3352,6 +3368,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const recoveryPickList = cancellationOrder.locator('[data-test="order-picklist"]');
     const recoveryQuantities = cancellationOrder.locator('[data-test="collect-qty"]');
     const recoveryConfirm = cancellationOrder.locator('[data-test="pick-collected"]');
+    await cancellationOrder.locator('[data-test="order-documents"]').click();
     await recoveryPickList.click();
     await recoveryQuantities.first().waitFor();
     const quantityCount = await recoveryQuantities.count();
@@ -3375,6 +3392,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert(await cancellationOrder.locator('[data-test="order-pick"]').isDisabled());
       assert.equal(await stagingQuantity(), stagedBefore + 1);
 
+      await cancellationOrder.locator('[data-test="order-documents"]').click();
       const [reply] = await Promise.all([
         admin.waitForResponse(response => {
           const url = new URL(response.url());
@@ -3449,6 +3467,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
           return originalFetch(url, options);
         };
       });
+      await held.locator('[data-test="order-more"]').click();
       await held.locator('[data-test="order-cancel"]').click();
       const pending = unconfirmedCancelTab.locator('[data-test="order-cancel-pending"]');
       await pending.getByText(cancellationRef, { exact: true }).waitFor();
@@ -3467,6 +3486,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     let cancellationPosts = 0;
     const watchCancellation = request => { if (isFixturePost(request, "cancel_order")) ++cancellationPosts; };
     admin.on("request", watchCancellation);
+    await cancellationOrder.locator('[data-test="order-more"]').click();
     const heldCancellation = await fixturePostReply(admin, "cancel_order",
       () => cancellationOrder.locator('[data-test="order-cancel"]').click(), { replaceReplyStatus: 503 });
     assert.equal(heldCancellation.data.status, "return_pending");
@@ -3500,10 +3520,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: separately confirming the physical return releases the staged units", true);
 
     const confirmRef = "SMOKE-ORDER-CONFIRM-READBACK-1";
+    await admin.locator('[data-test="tab-sellerFiles"]').click();
     await admin.fill('[data-test="import-seller"]', returnSeller);
     await admin.fill('[data-test="import-marketplace"]', returnMarket);
     await admin.fill('[data-test="import-file"]', [H, `${confirmRef}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
     const confirmImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    await admin.locator('[data-test="tab-ordersTitle"]').click();
     assert.equal(confirmImport.data.orders_new, 1);
     const confirmOrder = admin.locator('[data-test="order"]').filter({ has: admin.getByText(confirmRef, { exact: true }) });
     // Losing a confirmation before transport cannot prove that it is safe to send again.
@@ -3584,6 +3606,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await confirmOrder.locator('[data-status="confirmed"]').waitFor({ timeout: 60000 });
     assert.equal(sentConfirms, 1);
     admin.off("request", observeConfirms);
+    await confirmOrder.locator('[data-test="order-documents"]').click();
     await confirmOrder.locator('[data-test="order-picklist"]').click();
     const reservedOnce = confirmOrder.locator('[data-test="collect-qty"]');
     await reservedOnce.waitFor();
@@ -3592,6 +3615,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a temporary confirmation error reads one original sales order and keeps exactly one reserved unit without another confirmation", true);
     assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-order-confirmations:"))));
     check("real: a held confirmation survives tab reload and recovers the exact sales order without repeating its reservation", true);
+    await confirmOrder.locator('[data-test="order-more"]').click();
     await confirmOrder.locator('[data-test="order-cancel"]').click();
     await confirmOrder.locator('[data-status="cancelled"]').waitFor({ timeout: 60000 });
   } catch (error) {
@@ -4620,6 +4644,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await printParts.click();
     await admin.locator('[data-test="orders-error"]').waitFor({ timeout: 30000 });
     const wrongPartsWithheld = ctx.pages().length === tabsBeforeParts;
+    await order.locator('[data-test="order-documents"]').click();
     const [parts, partsResponse] = await Promise.all([
       ctx.waitForEvent("page", { timeout: 30000 }),
       admin.waitForResponse(response => partsPrintRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),

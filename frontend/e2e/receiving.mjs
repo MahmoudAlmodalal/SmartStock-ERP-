@@ -2594,6 +2594,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.locator('[data-test="orders-error"]').waitFor();
   await open2.locator('[data-test="picklist"]').waitFor({ state: "detached" });
   await open2.locator('[data-status="confirmed"]').waitFor();
+  await open2.locator('[data-test="order-documents"]').click();
   await open2.locator('[data-test="order-picklist"]').click();
   await open2.locator('[data-test="collect-qty"]').waitFor();
   check("a replaced pick reservation closes the old form and reloads quantities without another write",
@@ -2981,6 +2982,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await admin.selectOption('[data-test="locale"]', language);
       inlineNotes.push((await sold.locator('[data-test="prebilling-return-guidance"]').innerText()).includes(finance));
       const warning = admin.waitForEvent("dialog");
+      await sold.locator('[data-test="order-more"]').click();
       const clickReturn = sold.locator('[data-test="shipment-return"]').click();
       const dialog = await warning;
       const message = dialog.message();
@@ -3000,7 +3002,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
   await sold.locator('[data-test="invoice-issue"]').click();
   await admin.waitForSelector('[data-test="invoice-panel"]');
-  await sold.locator('[data-test="invoice-print"]').waitFor();
+  await sold.locator('[data-test="invoice-print"]').waitFor({ state: "attached" });
   assert.equal(await sold.locator('[data-test="prebilling-return-guidance"]').count(), 0);
   check("the invoice shows its number, total and that it waits for accounting", (await sold.locator('[data-test="invoice-panel"]').innerText()).includes("20.00") && (await sold.locator('[data-test="invoice-sync"]').innerText()).includes("Waiting"));
   await shot(admin, "erp-orders-invoice");
@@ -3072,6 +3074,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await failure;
     await admin.locator('[data-test="orders-error"]').waitFor();
     assert.equal(await unclear.locator('[data-test="return-quantities"]').count(), 0);
+    await unclear.locator('[data-test="order-more"]').click();
     await selectReturn.click();
     await unclear.locator('[data-test="return-quantities"]').waitFor();
     check("a failed return item read retries only that lookup without reloading orders or posting a return",
@@ -3367,11 +3370,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     admin.off("request", observeBlockedInvoice);
     await admin.evaluate(() => window.restoreInvoiceMarkerStorage?.());
   }
+  await split.locator('[data-test="order-more"]').click();
   const recordedSplitInvoice = await fixturePostReply(admin, "issue_invoice",
     () => issueSplitInvoice(), { replaceReplyStatus: 503 });
   const checkSplitInvoice = admin.locator('[data-test="invoice-issue-check"]');
   await checkSplitInvoice.waitFor();
-  assert(await firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).isDisabled());
+  await split.locator('[data-test="order-more"]').click();
+  assert(await split.locator('[data-test="shipment-actions"]:visible').first().getByRole("button", { name: "Issue invoice", exact: true }).isDisabled());
   const splitInvoiceMarker = await admin.evaluate(() => Object.entries(sessionStorage)
     .find(([key]) => key.startsWith("smartstock:pending-sales-invoice:"))?.[1]);
   assert.deepEqual(JSON.parse(splitInvoiceMarker), {
@@ -3461,15 +3466,16 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await invoicePanel.locator('p:has([data-test="invoice-number"])').getByText(/20\.00 EUR/).waitFor();
   const secondInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
   check("two shipments list separate invoices for their shipped quantities", secondInvoice !== firstInvoice);
-  const returnPickerA = firstShipment.getByRole("button", { name: "Select items to return", exact: true });
+  const returnPickerA = split.locator('[data-test="shipment-actions"]:visible').first().getByRole("button", { name: "Select items to return", exact: true });
   const secondShipment = split.locator('[data-test="order-shipment"]').last();
-  const returnPickerB = secondShipment.getByRole("button", { name: "Select items to return", exact: true });
+  const returnPickerB = split.locator('[data-test="shipment-actions"]:visible').last().getByRole("button", { name: "Select items to return", exact: true });
   const secondNote = await secondShipment.locator("p .code").first().innerText();
   const splitReturn = split.locator('[data-test="return-quantities"]');
   let splitReturnWrites = 0;
   const watchSplitReturns = request => { if (isFixturePost(request, "return_shipment")) splitReturnWrites++; };
   admin.on("request", watchSplitReturns);
   try {
+    await split.locator('[data-test="order-more"]').click();
     await returnPickerA.click();
     await splitReturn.getByText(recordedSplitInvoice.data.delivery_note, { exact: true }).waitFor();
     await splitReturn.locator('[data-test="return-line-quantity"]').fill("1");
@@ -3477,6 +3483,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.route(url => url.pathname.endsWith(".returnable_items"), route => route.fulfill({
       status: 503, json: { error: { code: "server", message: "Temporary second shipment lookup interruption." } },
     }), { times: 1 });
+    await split.locator('[data-test="order-more"]').click();
     await returnPickerB.click();
     await admin.locator('[data-test="orders-error"]').waitFor();
     assert.equal(await splitReturn.count(), 0);
@@ -3489,6 +3496,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     }, { times: 1 });
     const mismatched = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(".returnable_items") && response.ok());
+    await split.locator('[data-test="order-more"]').click();
     await returnPickerB.click();
     await mismatched;
     await admin.locator('[data-test="orders-error"]').waitFor();
@@ -3496,6 +3504,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await splitReturn.count() === 0 && splitReturnWrites === 0);
     const readSecondReturn = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(".returnable_items") && response.ok());
+    await split.locator('[data-test="order-more"]').click();
     await returnPickerB.click();
     const returnQuery = new URL((await readSecondReturn).url()).searchParams;
     await splitReturn.getByText(secondNote, { exact: true }).waitFor();
@@ -3630,6 +3639,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }, { times: 1 });
   try {
     const started = admin.waitForRequest(request => orderPrintEndpoint(new URL(request.url())));
+    await sold.locator('[data-test="order-documents"]').click();
     await sold.locator('[data-test="invoice-print"]').click();
     await started;
     await admin.click('[data-test="nav-finance"]');

@@ -22,8 +22,6 @@ from smartstock.orders import (
     _shelves,
     require_marketplace_clearance,
 )
-from smartstock.printouts import identifier, labels, page
-from smartstock.receipt_rules import serial_numbers
 
 STAGING_NAME = "SmartStock Staging"
 PICK_GUARD_PROFILE = "smartstock_blind_count_pick_guard"

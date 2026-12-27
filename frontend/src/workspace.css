@@ -228,9 +228,19 @@ main td[data-column=actor] { min-inline-size:12rem; }
   main [data-test=member] button { white-space:nowrap; }
 }
 main td[data-column=time] { direction:ltr; unicode-bidi:isolate; }
-@media (max-width:639px) {
+main .overflow-x-auto:has(> table [data-test=movement]) { container-type:inline-size; }
+@container (max-width: 680px) {
   main table:has([data-test=movement]) :is(td,th,th button) { font-size:.8rem; padding:8px 4px; }
   main table:has([data-test=movement]) th button { padding:0; min-height:2.75rem; }
   main [data-test=movement] td:is([data-column=quantity],[data-column=shelf]) { min-inline-size:3rem; }
-  main [data-test=movement] td[data-column=actor] { min-inline-size:7rem; }
+  main [data-test=movement] td[data-column=actor] { min-inline-size:5rem; }
+  main [data-test=movement] td[data-column=shelf] { white-space:normal; overflow-wrap:anywhere; }
+  main [data-test=movement] td[data-column=sku] { white-space:normal; overflow-wrap:anywhere; }
+  main [data-test=movement] td[data-column=time] { overflow-wrap:anywhere; }
+}
+@container (max-width: 380px) {
+  main table:has([data-test=movement]) :is(td,th) { padding-inline:2px; }
+  main table:has([data-test=movement]) :is(th,th button) { white-space:normal; }
+  main [data-test=movement] td[data-column=actor] { min-inline-size:4rem; }
+  main [data-test=movement] td:is([data-column=shelf],[data-column=quantity]) { min-inline-size:2rem; }
 }

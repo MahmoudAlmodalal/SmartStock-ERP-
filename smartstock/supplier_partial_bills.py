@@ -402,7 +402,9 @@ def record_partial_bill_payment_fixture(payload):
     savepoint = "partial_bill_payment_" + uuid4().hex
     frappe.db.savepoint(savepoint)
     try:
-        payment = payables.post_payment(access, SimpleNamespace(purchase_invoice=invoice), reference, amount)
+        payment = payables.post_payment(access, SimpleNamespace(
+            purchase_invoice=invoice, transaction_currency=order.transaction_currency,
+        ), reference, amount)
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor,
                       "supplier_partial_payment", {},
                       {"purchase_invoice": invoice, "payment_entry": payment, "amount": str(amount)})

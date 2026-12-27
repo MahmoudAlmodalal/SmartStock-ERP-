@@ -78,7 +78,7 @@ try {
   await test("done").waitFor();
   await page.reload();
   await test("movement").waitFor();
-  assert.match(await page.locator('[data-column="quantity"]').first().innerText(), /^\+(10|١٠)$/);
+  assert.match(await page.locator('[data-column="quantity"]').first().innerText(), /^[\u061c\u200e\u200f]?\+(10|١٠)$/);
   await layouts("receiving");
   await view("warehouse", '[data-test="warehouse-shelf"]');
   await layouts("warehouse");

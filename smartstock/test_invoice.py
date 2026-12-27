@@ -2,7 +2,6 @@
 
 from unittest.mock import patch
 from uuid import uuid4
-from decimal import Decimal
 import base64
 import csv
 import hashlib
@@ -2019,7 +2018,8 @@ class TestReturn(IntegrationTestCase):
             self.assertEqual(read, [{"batch_id": older.name, "period_start": "2025-01-01",
                                     "period_end": "2025-01-31", "status": "accepted",
                                     "decision_reference": "DATEV-OLDER-FIXTURE", "row_count": 1,
-                                    "file_sha256": fields["file_sha256"]}])
+                                    "file_sha256": fields["file_sha256"], "provider": "datev",
+                                    "file_format": "csv", "summary": None}])
             self.assertEqual(list_batches(COMPANY_A)["batches"], recent)
 
 
