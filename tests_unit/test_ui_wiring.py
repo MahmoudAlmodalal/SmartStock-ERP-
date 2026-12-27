@@ -1,8 +1,9 @@
 """UI preview-console view model + Frappe binding (#35)."""
 
-import sys
 import types
 import unittest
+
+from preview_fixture import load_adapter
 
 from smartstock import api_wiring, ui_wiring
 
@@ -130,14 +131,7 @@ def load_preview(conf, user="ops@example.com"):
     registry = types.ModuleType("smartstock.handler_registry")
     registry.build_handlers = lambda config_provider=None: {}
     registry.registry_status = lambda: ALL_BOUND
-    sys.modules["frappe"] = frappe
-    sys.modules["smartstock.handler_registry"] = registry
-    sys.modules.pop("smartstock.api.preview", None)
-    import smartstock.api as api_pkg
-    if hasattr(api_pkg, "preview"):
-        delattr(api_pkg, "preview")
-    from smartstock.api import preview
-    return frappe, preview
+    return frappe, load_adapter(frappe, registry)
 
 
 CONF = {"smartstock_preview_capabilities":

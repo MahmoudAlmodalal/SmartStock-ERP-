@@ -1,9 +1,10 @@
 """Preview persistence hookup: http layer + Frappe binding (#35)."""
 
 import json
-import sys
 import types
 import unittest
+
+from preview_fixture import load_adapter
 
 from smartstock import http_wiring
 from smartstock.persistence_wiring import InMemoryPreviewStore
@@ -135,12 +136,7 @@ def load_preview(conf, user="ops@example.com", cache=None):
         method="POST", headers=dict(HEADERS), get_data=lambda: BODY)
     registry = types.ModuleType("smartstock.handler_registry")
     registry.build_handlers = lambda config_provider=None: {}
-    sys.modules["frappe"] = frappe
-    sys.modules["smartstock.handler_registry"] = registry
-    sys.modules.pop("smartstock.api.preview", None)
-    import importlib
-    preview = importlib.import_module("smartstock.api.preview")
-    return frappe, preview
+    return frappe, load_adapter(frappe, registry)
 
 
 BASE_CONF = {"smartstock_preview_capabilities":

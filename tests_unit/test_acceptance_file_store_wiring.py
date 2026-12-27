@@ -1,14 +1,9 @@
 import os
 import stat
-import sys
 import tempfile
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..", "smartstock")
-)
-
-from acceptance_file_store_wiring import (  # noqa: E402
+from smartstock.acceptance_file_store_wiring import (
     AcceptanceFileStore,
     AcceptanceFileStoreError,
 )

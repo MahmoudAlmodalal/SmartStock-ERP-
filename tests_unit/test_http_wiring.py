@@ -1,7 +1,8 @@
 import json
-import sys
 import types
 import unittest
+
+from preview_fixture import load_adapter
 
 from smartstock import http_wiring
 
@@ -115,14 +116,8 @@ class PreviewBindingTests(unittest.TestCase):
             get_data=lambda: json.dumps(
                 {"endpoint": "sales.intake_preview", "payload": {"n": 1}}).encode(),
         )
-        sys.modules["frappe"] = frappe
-        sys.modules.pop("smartstock.api.preview", None)
-        import smartstock.api.preview as preview
-        self.preview, self.frappe = preview, frappe
-
-    def tearDown(self):
-        sys.modules.pop("frappe", None)
-        sys.modules.pop("smartstock.api.preview", None)
+        registry = types.SimpleNamespace(build_handlers=lambda config_provider: {})
+        self.preview, self.frappe = load_adapter(frappe, registry), frappe
 
     def test_unregistered_handler_is_not_configured(self):
         env = self.preview.dispatch_preview()

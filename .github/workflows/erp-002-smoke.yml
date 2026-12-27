@@ -42,7 +42,9 @@ jobs:
           npm run build
           node e2e/verify-production-preview.mjs
       - name: Python unit tests (mocked ERPNext)
-        run: python -m unittest discover -s tests_unit -v
+        run: |
+          python -m pip install "pytest>=8,<9"
+          python -m pytest tests_unit -q
       - name: Browser checks against the mock API
         working-directory: frontend
         env:

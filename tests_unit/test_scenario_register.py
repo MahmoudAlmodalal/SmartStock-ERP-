@@ -157,7 +157,7 @@ class ScenarioRegister(unittest.TestCase):
             self.assertEqual(seen, {"Desktop", "Tablet", "Mobile"}, capture_id)
 
     def test_api_inventory_reconciles_with_v1_ast(self):
-        self.assertEqual(len(self.api), 169)
+        self.assertEqual(len(self.api), 176)
         tree = ast.parse((ROOT / "smartstock/api/v1.py").read_text(encoding="utf-8"))
         methods = set()
         for node in tree.body:
@@ -166,7 +166,7 @@ class ScenarioRegister(unittest.TestCase):
             if any(isinstance(d, ast.Call) and ast.unparse(d.func) == "frappe.whitelist"
                    for d in node.decorator_list):
                 methods.add(node.name)
-        self.assertEqual(len(methods), 169)
+        self.assertEqual(len(methods), 176)
         self.assertEqual(methods, {row["method"] for row in self.api})
 
     def test_schema_inventory_reconciles_with_doctype_jsons(self):

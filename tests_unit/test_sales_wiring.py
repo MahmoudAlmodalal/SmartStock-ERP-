@@ -90,7 +90,7 @@ class OrderPreview(WiringCase):
         with self.assertRaises(AccessError) as caught:
             self.run_wiring(wiring.preview_sales_order, body(),
                             channels=())
-        self.assertEqual(caught.exception.details["reason"],
+        self.assertEqual(caught.exception.fields["reason"],
                          "channel_not_enabled")
 
     def test_suspended_and_credit_exceeded_refused(self):
@@ -98,13 +98,13 @@ class OrderPreview(WiringCase):
             self.run_wiring(
                 wiring.preview_sales_order,
                 body(customer=customer(membership_status="suspended")))
-        self.assertEqual(caught.exception.details["reason"],
+        self.assertEqual(caught.exception.fields["reason"],
                          "membership_suspended")
         with self.assertRaises(AccessError) as caught:
             self.run_wiring(
                 wiring.preview_sales_order,
                 body(customer=customer(credit_limit_cents=100)))
-        self.assertEqual(caught.exception.details["reason"],
+        self.assertEqual(caught.exception.fields["reason"],
                          "credit_limit_exceeded")
 
     def test_strict_ints_and_capability(self):
@@ -116,7 +116,7 @@ class OrderPreview(WiringCase):
         with self.assertRaises(AccessError) as caught:
             self.run_wiring(wiring.preview_sales_order, body(),
                             capabilities=("dispatch_orders",))
-        self.assertEqual(caught.exception.status_code, 403)
+        self.assertEqual(caught.exception.status, 403)
 
 
 class QuotePreview(WiringCase):
@@ -153,7 +153,7 @@ class QuotePreview(WiringCase):
             self.run_wiring(
                 wiring.preview_quote_order,
                 self.quote_body(on="2027-02-01"))
-        self.assertEqual(caught.exception.details["reason"], "quote_expired")
+        self.assertEqual(caught.exception.fields["reason"], "quote_expired")
 
 
 class AmendmentPreview(WiringCase):
@@ -176,7 +176,7 @@ class AmendmentPreview(WiringCase):
             self.run_wiring(
                 wiring.preview_amendment,
                 body(amended_lines=body()["lines"], substitution=sub))
-        self.assertEqual(caught.exception.details["reason"],
+        self.assertEqual(caught.exception.fields["reason"],
                          "substitution_consent_required")
         result = self.run_wiring(
             wiring.preview_amendment,

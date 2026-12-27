@@ -79,6 +79,8 @@ class OperationPermission:
 
 # ((methods, audience, kind, capabilities, sensitive, export_grant), names)
 _OPERATION_GROUPS = (
+    ((('GET',), 'company_member', 'read', (), True, False), ('list_eligible_approvers',)),
+    ((('POST',), 'company_member', 'read', (), True, False), ('check_approval',)),
     ((('GET',), 'authenticated_user', 'read', (), False, False), ('context',)),
     ((('GET',), 'company_member', 'read', (), False, False), ('workspace_preference', 'backlog_history', 'inbox')),
     ((('POST',), 'company_member', 'write', (), False, False), ('set_dashboard_view', 'save_workspace')),
