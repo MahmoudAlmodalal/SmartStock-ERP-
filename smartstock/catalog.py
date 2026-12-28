@@ -8,6 +8,7 @@ from typing import Any
 import frappe
 
 from smartstock.access import COMPANY, AccessError, public_uuid, require_company_access
+from smartstock.catalog_policy import PackagingUnit, convert_to_base
 from smartstock.members import _record_audit
 
 PRODUCT = "SmartStock Company Product"
@@ -81,7 +82,8 @@ def _lock_company(company_id: str) -> None:
 
 
 def _view(name: str, *, with_rate: bool, with_revision: bool = False) -> dict[str, Any]:
-    row = frappe.db.get_value(PRODUCT, name, ["sku", "barcode", "item", "unit_code", "approved_rate", "sales_rate", "active", "modified"], as_dict=True)
+    row = frappe.db.get_value(PRODUCT, name, ["company", "sku", "barcode", "carton_barcode", "carton_units",
+                                              "item", "unit_code", "approved_rate", "sales_rate", "active", "modified"], as_dict=True)
     item = frappe.db.get_value("Item", row.item, ["item_name", "has_serial_no", "has_batch_no"], as_dict=True)
     out = {
         "product_id": name,
@@ -96,6 +98,8 @@ def _view(name: str, *, with_rate: bool, with_revision: bool = False) -> dict[st
     if with_revision:
         out["revision"] = str(row.modified)
     if with_rate:
+        if _cartons_enabled(row.company) and out["tracking"] == "none" and row.unit_code == "pcs":
+            out["carton"] = {"barcode": row.carton_barcode or "", "units": row.carton_units or 0}
         out["approved_rate"] = None if not row.approved_rate else f"{Decimal(str(row.approved_rate)):.2f}"
         out["sales_rate"] = None if not row.sales_rate else f"{Decimal(str(row.sales_rate)):.2f}"
     return out
@@ -112,9 +116,13 @@ def _has_movements(item: str) -> bool:
 def _check_unique(company: str, field: str, value: str, ignore: str | None) -> None:
     if not value:
         return
-    rows = frappe.get_all(PRODUCT, {"company": company, field: value}, ["name"])
-    if any(r.name != ignore for r in rows):
-        raise AccessError("duplicate_product", 409, "Already used in this company.", {field: "Already used in this company, including archived products."})
+    # Use a current read after waiting for the company lock, including archived identities.
+    scope = {"company": company}
+    if ignore:
+        scope["name"] = ["!=", ignore]
+    for column in (("barcode", "carton_barcode") if field == "barcode" else (field,)):
+        if frappe.db.get_value(PRODUCT, {**scope, column: value}, "name", for_update=True):
+            raise AccessError("duplicate_product", 409, "Already used in this company.", {field: "Already used in this company, including archived products."})
 
 
 def _audit(access, product: str, sku: str, action: str, before: dict, after: dict) -> None:
@@ -160,8 +168,19 @@ def create_product(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _carton_change(value):
+    if not isinstance(value, dict) or set(value) != {"barcode", "units"}:
+        raise _invalid("carton", "Supply both the carton barcode and units.")
+    units = value["units"]
+    if type(units) is int and units == 0 and value["barcode"] == "":
+        return {"carton_barcode": None, "carton_units": 0}
+    if type(units) is not int or not 2 <= units <= 999999 or not _barcode(value["barcode"]):
+        raise _invalid("carton", "Enter a barcode and 2 to 999999 units.")
+    return {"carton_barcode": _barcode(value["barcode"]), "carton_units": units}
+
+
 def update_product(payload: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"company_id", "product_id", "name", "unit_code", "approved_rate", "sales_rate", "barcode", "active", "revision"}
+    allowed = {"company_id", "product_id", "name", "unit_code", "approved_rate", "sales_rate", "barcode", "active", "revision", "carton"}
     unknown = sorted(set(payload) - allowed)
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
@@ -178,6 +197,8 @@ def update_product(payload: dict[str, Any]) -> dict[str, Any]:
         changes["sales_rate"] = _rate(payload["sales_rate"], "sales_rate") if payload["sales_rate"] not in ("", None) else None
     if "barcode" in payload:
         changes["barcode"] = _barcode(payload["barcode"])
+    if "carton" in payload:
+        changes.update(_carton_change(payload["carton"]))
     if "active" in payload:
         if str(payload["active"]) not in ("0", "1"):
             raise _invalid("active", "Use 0 or 1.")
@@ -186,11 +207,28 @@ def update_product(payload: dict[str, Any]) -> dict[str, Any]:
         raise _invalid("name", "Send a change.")
     access = _manager(company_id)
     _lock_company(access.company_id)
-    row = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id}, ["name", "item", "unit_code", "sku", "modified"], as_dict=True, for_update=True)
+    row = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id},
+                              ["name", "barcode", "carton_barcode", "item", "unit_code", "sku", "modified"],
+                              as_dict=True, for_update=True)
     if not row:
         raise AccessError("product_not_found", 404, "The product was not found in this company.")
     if "revision" in payload and payload["revision"] != str(row.modified):
         raise AccessError("idempotency_conflict", 409, "Product changed. Review before applying.")
+    carton = changes.get("carton_barcode", row.carton_barcode)
+    if carton and changes.get("unit_code", row.unit_code) != row.unit_code:
+        raise AccessError("unit_locked", 409, "Remove the carton mapping before changing the stock unit.",
+                          {"unit_code": "A carton mapping requires the original stock unit."})
+    if "carton" in payload:
+        if not _cartons_enabled(access.company_id):
+            raise AccessError("permission_denied", 403, "Carton configuration disabled.")
+        if not payload.get("revision"):
+            raise _invalid("revision", "Reload the product before editing the carton.")
+        item = frappe.db.get_value("Item", row.item, ["has_serial_no", "has_batch_no"], as_dict=True, for_update=True)
+        if carton and (row.unit_code != "pcs" or tracking_mode(item) != "none"):
+            raise _invalid("carton", "Track each stock unit separately.")
+        _check_unique(access.company_id, "barcode", carton, product_id)
+    if carton and carton.casefold() == (changes.get("barcode", row.barcode) or "").casefold():
+        raise _invalid("carton", "Choose a different barcode for the carton.")
     before = _view(product_id, with_rate=True)
     if "unit_code" in changes and changes["unit_code"] != row.unit_code:
         if _has_movements(row.item):
@@ -204,7 +242,7 @@ def update_product(payload: dict[str, Any]) -> dict[str, Any]:
         frappe.db.set_value("Item", row.item, "item_name", changes["name"])
     if changes.get("unit_code") and changes["unit_code"] != row.unit_code:
         frappe.db.set_value("Item", row.item, "stock_uom", UNIT_UOM[changes["unit_code"]])
-    fields = {k: (v or None if k == "barcode" else v) for k, v in changes.items() if k in ("unit_code", "approved_rate", "sales_rate", "barcode", "active")}
+    fields = {k: (v or None if k == "barcode" else v) for k, v in changes.items() if k != "name"}
     if fields:
         frappe.db.set_value(PRODUCT, product_id, fields)
     elif "name" in changes:
@@ -224,17 +262,36 @@ def get_product(company_id: str, product_id: str) -> dict[str, Any]:
     return _view(product_id, with_rate=True, with_revision=True)
 
 
-def find_by_barcode(company_id: str, barcode: str) -> dict[str, Any]:
+def _cartons_enabled(company_id):
+    config = frappe.conf.get("smartstock_carton_barcodes")
+    return isinstance(config, dict) and config.get(company_id) is True
+
+
+def find_by_barcode(company_id: str, barcode: str, *, packages=None) -> dict[str, Any]:
     access = require_company_access(public_uuid(company_id, "company_id"))
     if "view_catalog" not in access.capabilities:
         raise AccessError("permission_denied", 403, "This view is forbidden.")
     code = _barcode(barcode)
     if not code:
         raise _invalid("barcode", "Enter a barcode.")
-    rows = frappe.get_all(PRODUCT, {"company": access.company_id, "barcode": code, "active": 1}, ["name"], limit_page_length=1)
-    if not rows:
+    scope = {"company": access.company_id, "active": 1}
+    rows = frappe.get_all(PRODUCT, {**scope, "barcode": code}, ["name"], limit=2)
+    cartons = []
+    if packages == "1" and _cartons_enabled(access.company_id):
+        cartons = frappe.get_all(PRODUCT, {**scope, "carton_barcode": code},
+                                 ["name", "carton_units"], limit=2)
+    if len(rows) + len(cartons) != 1:
         raise AccessError("product_not_found", 404, "The product was not found in this company.")
-    return _view(rows[0].name, with_rate=False)
+    result = _view((rows or cartons)[0].name, with_rate=False)
+    if packages == "1":
+        packaging = PackagingUnit(result["unit_code"], 1)
+        if cartons:
+            units = cartons[0].carton_units
+            if result["tracking"] != "none" or result["unit_code"] != "pcs" or type(units) is not int or not 2 <= units <= 999999:
+                raise _invalid("barcode", "Scan each stock unit separately.")
+            packaging = PackagingUnit("carton", units)
+        result["scan"] = {"barcode": code, "unit": packaging.code, "base_units": convert_to_base(1, packaging)}
+    return result
 
 
 MAX_IMPORT_ROWS = 500
@@ -284,7 +341,10 @@ def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
         return set(frappe.get_all(PRODUCT, {"company": access.company_id, field: ["in", keys]}, pluck=field))
 
     taken_sku = matched("sku", (sku for _, sku, _ in candidates))
-    taken_barcode = matched("barcode", (barcode for _, _, barcode in candidates))
+    barcodes = {barcode for _, _, barcode in candidates if barcode}
+    taken_barcode = {code.casefold() for code in matched("barcode", barcodes)}
+    unresolved = [code for code in barcodes if code.casefold() not in taken_barcode]
+    taken_barcode.update(code.casefold() for code in matched("carton_barcode", unresolved))
     seen_sku: dict[str, int] = {}
     seen_barcode: dict[str, int] = {}
     for index, sku, barcode in candidates:
@@ -296,6 +356,7 @@ def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
                                "message": f"Repeats row {seen_sku[sku]}."})
             seen_sku.setdefault(sku, index)
         if barcode:
+            barcode = barcode.casefold()
             if barcode in taken_barcode:
                 errors.append({"row": index, "field": "barcode", "reason": "existing_value", "message": "Already used in this company."})
             elif barcode in seen_barcode:

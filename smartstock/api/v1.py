@@ -260,8 +260,8 @@ def trace_inventory(company_id: str, product_id: str, kind: str, identifier: str
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def find_product_by_barcode(company_id: str, barcode: str):
-    return _guard(lambda: catalog.find_by_barcode(company_id, barcode))
+def find_product_by_barcode(company_id: str, barcode: str, packages=None):
+    return _guard(lambda: catalog.find_by_barcode(company_id, barcode, packages=packages))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -860,6 +860,11 @@ def stock_report_csv(company_id: str):
     return _guard(lambda: stock_report.stock_report(company_id))
 
 
+@frappe.whitelist(methods=["GET"])
+def stock_report_document(company_id: str, format: str, locale: str = "de"):
+    return _guard(lambda: stock_report.stock_report_document(company_id, format, locale))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def set_notifications():
     return _guard(lambda: notifications.set_notifications(_body()))
@@ -1100,3 +1105,106 @@ def advance_supplier_rma(company_id: str, unit_key: str, status: str, receipt: s
     from smartstock.supplier_rma import advance
 
     return _guard(lambda: advance(company_id, unit_key, status, receipt))
+
+
+@frappe.whitelist(methods=["GET"])
+def putaway_sources(company_id, warehouse_id, receipt):
+    from smartstock import putaway_operator
+    return _guard(lambda: putaway_operator.putaway_sources(company_id, warehouse_id, receipt))
+
+
+@frappe.whitelist(methods=["GET"])
+def preview_putaway(company_id, warehouse_id, receipt, receipt_detail, product_id, location_id):
+    from smartstock import putaway_operator
+    return _guard(lambda: putaway_operator.preview_putaway(
+        company_id, warehouse_id, receipt, receipt_detail, product_id, location_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def confirm_putaway():
+    from smartstock import putaway_operator
+    return _guard(lambda: putaway_operator.confirm_putaway(_body()))
+
+
+@frappe.whitelist(methods=["GET"])
+def putaway_result(company_id, warehouse_id, operation_ref):
+    from smartstock import putaway_operator
+    return _guard(lambda: putaway_operator.putaway_result(company_id, warehouse_id, operation_ref))
+
+
+@frappe.whitelist(methods=["GET"])
+def list_transfer_options(company_id):
+    from smartstock import transfer_operations
+    return _guard(lambda: transfer_operations.list_transfer_options(company_id))
+
+
+@frappe.whitelist(methods=["GET"])
+def list_transfers(company_id):
+    from smartstock import transfer_operations
+    return _guard(lambda: transfer_operations.list_transfers(company_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def request_transfer():
+    from smartstock import transfer_operations
+    return _guard(lambda: transfer_operations.request_transfer(_body()))
+
+
+@frappe.whitelist(methods=["POST"])
+def advance_transfer():
+    from smartstock import transfer_operations
+    return _guard(lambda: transfer_operations.advance_transfer(_body()))
+
+
+@frappe.whitelist(methods=["GET"])
+def transfer_result(company_id, operation_ref):
+    from smartstock import transfer_operations
+    return _guard(lambda: transfer_operations.transfer_result(company_id, operation_ref))
+
+
+@frappe.whitelist(methods=["GET"])
+def pos_registers(company_id: str):
+    from smartstock import pos_register
+    return _guard(lambda: pos_register.registers(company_id))
+
+
+@frappe.whitelist(methods=["GET"])
+def pos_shift(company_id: str, register_id: str):
+    from smartstock import pos_register
+    return _guard(lambda: pos_register.current_shift(company_id, register_id))
+
+
+@frappe.whitelist(methods=["GET"])
+def pos_result(company_id: str, register_id: str, operation_ref: str):
+    from smartstock import pos_register
+    return _guard(lambda: pos_register.result(company_id, register_id, operation_ref))
+
+
+@frappe.whitelist(methods=["GET"])
+def pos_basket(company_id: str, register_id: str, order_id=None, order_reference=None):
+    from smartstock import pos_register
+    return _guard(lambda: pos_register.basket(company_id, register_id, order_id, order_reference))
+
+
+@frappe.whitelist(methods=["POST"])
+def open_pos_shift():
+    from smartstock import pos_register
+    return _guard(lambda: pos_register.open_shift(_body()))
+
+
+@frappe.whitelist(methods=["POST"])
+def record_pos_movement():
+    from smartstock import pos_register
+    return _guard(lambda: pos_register.record_movement(_body()))
+
+
+@frappe.whitelist(methods=["POST"])
+def complete_checkout():
+    from smartstock import pos_register
+    return _guard(lambda: pos_register.complete_checkout(_body()))
+
+
+@frappe.whitelist(methods=["POST"])
+def close_pos_shift():
+    from smartstock import pos_register
+    return _guard(lambda: pos_register.close_shift(_body()))

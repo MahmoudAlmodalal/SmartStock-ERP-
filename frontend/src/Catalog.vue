@@ -19,7 +19,7 @@ import { api, ApiError, type Product, type ShelfRow, type StockCount, type Suppl
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
-import { displayDate, t } from "./i18n";
+import { displayDate, locale, t } from "./i18n";
 import SerialInput from "./SerialInput.vue";
 import SupplierPriceProposal from "./SupplierPriceProposal.vue";
 import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
@@ -1143,7 +1143,22 @@ function saveCount() {
 function retryCount() {
   if (pendingCount.value) return postCount(pendingCount.value, true);
 }
-const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string; hadApprovedRate: boolean; revision?: string } | null>(null);
+const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string; hadApprovedRate: boolean; revision?: string; carton?: { barcode: string; units: string } } | null>(null);
+const cartonText = computed(() => ({
+  en: { code: "Carton barcode", units: "Pieces per carton", error: "Use a separate barcode and 2–999999 pieces, or clear both fields." },
+  de: { code: "Karton-Barcode", units: "Stück pro Karton", error: "Einen eigenen Barcode und 2–999999 Stück eingeben oder beide Felder leeren." },
+  ar: { code: "باركود الكرتونة", units: "عدد القطع في الكرتونة", error: "استخدم باركودًا مختلفًا وعدد قطع بين ٢ و٩٩٩٩٩٩، أو اترك الحقلين فارغين." },
+})[locale.value]);
+const cartonChange = computed(() => {
+  const carton = editing.value?.carton;
+  if (!carton) return undefined;
+  const barcode = carton.barcode.trim();
+  if (!barcode && !carton.units.trim()) return { barcode: "", units: 0 };
+  const units = wholeUnitQuantity(carton.units);
+  if (units === null || units < 2 || units > 999999 || !/^[a-z0-9._/-]{1,64}$/i.test(barcode)
+      || barcode.toLowerCase() === editing.value?.barcode.trim().toLowerCase()) return null;
+  return { barcode, units };
+});
 const productEditConflict = ref(false);
 type ProductSaveAttempt = { sku: string; body: Parameters<typeof api.updateProduct>[0] };
 const productSavePending = shallowRef<ProductSaveAttempt | null>(null);
@@ -1239,7 +1254,9 @@ async function edit(p: Pick<Product, "product_id" | "sku">) {
       productDetailMismatch.value = true;
       return;
     }
-    editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "", hadApprovedRate: full.approved_rate != null, revision: full.revision };
+    const carton = full.carton && full.tracking === "none" && full.revision
+      ? { barcode: full.carton.barcode, units: full.carton.units ? String(full.carton.units) : "" } : undefined;
+    editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "", hadApprovedRate: full.approved_rate != null, revision: full.revision, carton };
   } catch (e) {
     if (request === editRevision) errors.products = e as ApiError;
   } finally {
@@ -1249,10 +1266,11 @@ async function edit(p: Pick<Product, "product_id" | "sku">) {
 function saveEdit() {
   const e = editing.value;
   if (!e || busy.value || productSavePending.value || productEditConflict.value
-      || invalidReceiptRate.value || invalidSalesRate.value) return;
+      || invalidReceiptRate.value || invalidSalesRate.value || cartonChange.value === null) return;
   const approvedRate = productReceiptRate.value;
   const body = { company_id: props.companyId, product_id: e.product_id, name: e.name,
     revision: e.revision, barcode: e.barcode.trim(),
+    ...(cartonChange.value ? { carton: cartonChange.value } : {}),
     ...(approvedRate === null ? {} : { approved_rate: approvedRate }), sales_rate: productSalesRate.value ?? "" };
   const revision = editRevision;
   productSaveEvidence.value = null;
@@ -1260,7 +1278,8 @@ function saveEdit() {
     try {
       const saved = await api.updateProduct(body);
       if (revision !== editRevision) return;
-      if (saved?.product_id !== body.product_id) {
+      if (saved?.product_id !== body.product_id || (body.carton &&
+          (saved.carton?.barcode !== body.carton.barcode || saved.carton?.units !== body.carton.units))) {
         throw new ApiError("server", 502, "Missing or mismatched product save confirmation.");
       }
       editing.value = null;
@@ -1294,6 +1313,7 @@ function checkProductSave() {
       !expected || (!!actual && salesPriceInput(actual) !== null && Number(actual) === Number(expected));
     const matches = saved.name === body.name?.trim()
       && (!body.barcode || saved.barcode === body.barcode)
+      && (!body.carton || (saved.carton?.barcode === body.carton.barcode && saved.carton?.units === body.carton.units))
       && matchesRate(saved.approved_rate, body.approved_rate) && matchesRate(saved.sales_rate, body.sales_rate);
     productSavePending.value = null;
     productSaveEvidence.value = matches ? "matched" : "different";
@@ -1425,6 +1445,11 @@ const catalogColumns=computed(()=>[
                 <fieldset :disabled="busy || !!productSavePending" class="space-y-3">
                 <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
                 <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="editing.barcode" autocomplete="off" :class="input" data-test="edit-barcode" /></label>
+                <template v-if="editing.carton">
+                  <label class="block">{{ cartonText.code }}<input v-model="editing.carton.barcode" dir="ltr" autocomplete="off" maxlength="64" :class="input" data-test="carton-barcode" /></label>
+                  <label class="block">{{ cartonText.units }}<input v-model="editing.carton.units" dir="ltr" autocomplete="off" inputmode="numeric" :class="input" data-test="carton-units" /></label>
+                  <p v-if="cartonChange === null" role="alert" class="text-red-800 dark:text-red-300">{{ cartonText.error }}</p>
+                </template>
                 <label class="block"><span class="font-medium">{{ t("productRate") }}</span><input v-model="editing.rate" inputmode="decimal" autocomplete="off" :class="input" dir="ltr" :aria-invalid="invalidReceiptRate" data-test="edit-rate" /><span v-if="invalidReceiptRate" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span></label>
                 <label class="block"><span class="font-medium">{{ t("productSalesRate") }}</span><input v-model="editing.salesRate" inputmode="decimal" autocomplete="off" :class="input" dir="ltr" :aria-invalid="invalidSalesRate" data-test="edit-sales-rate" /><span v-if="invalidSalesRate" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span></label>
                 </fieldset>
@@ -1435,7 +1460,7 @@ const catalogColumns=computed(()=>[
                 <div class="flex flex-wrap gap-2">
                   <button v-if="productSavePending" type="button" :class="button" :disabled="busy" data-test="edit-product-check-save" @click="checkProductSave">{{ t("profileCheckSaveButton") }}</button>
                   <button v-if="productEditConflict" type="button" :class="button" :disabled="busy" data-test="edit-product-reload" @click="edit(editing)">{{ t("productEditLoadLatest") }}</button>
-                  <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !!productSavePending || productEditConflict || invalidReceiptRate || invalidSalesRate" data-test="edit-save">{{ t("save") }}</button>
+                  <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !!productSavePending || productEditConflict || invalidReceiptRate || invalidSalesRate || cartonChange === null" data-test="edit-save">{{ t("save") }}</button>
                   <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!productSavePending" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
                 </div>
               </form>

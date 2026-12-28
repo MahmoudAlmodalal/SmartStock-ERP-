@@ -7,7 +7,6 @@ import frappe
 from smartstock.access import AccessError, public_uuid
 from smartstock.receiving import ReceivingAccess, authorize_receiving
 
-
 ROUTE_PROFILE = "smartstock_incoming_hold_rehearsal"
 
 
@@ -33,7 +32,7 @@ def _native_warehouse(name, company):
     return row
 
 
-def resolve_putaway_route(company_id, warehouse_id, product_id, location_id) -> PutAwayRoute:
+def resolve_putaway_route(company_id, warehouse_id, product_id, location_id, *, profile_key=ROUTE_PROFILE) -> PutAwayRoute:
     """Resolve the selected product and shelf to an isolated hold in the same assigned warehouse.
 
     The hold name comes only from site configuration, not from the request.
@@ -41,7 +40,7 @@ def resolve_putaway_route(company_id, warehouse_id, product_id, location_id) -> 
     """
     access = authorize_receiving(company_id, warehouse_id, product_id)
     location_id = public_uuid(location_id, "location_id")
-    profile = frappe.conf.get(ROUTE_PROFILE)
+    profile = frappe.conf.get(profile_key)
     company_profile = profile.get(access.company_id) if isinstance(profile, dict) else None
     hold = company_profile.get(access.warehouse_id) if isinstance(company_profile, dict) else None
     if not isinstance(hold, str) or not hold or hold.strip() != hold:

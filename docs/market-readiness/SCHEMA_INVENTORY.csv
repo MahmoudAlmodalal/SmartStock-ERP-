@@ -12,7 +12,7 @@ SmartStock Build Schedule,smartstock/smartstock/doctype/smartstock_build_schedul
 SmartStock Carrier Label,smartstock/smartstock/doctype/smartstock_carrier_label/smartstock_carrier_label.json,14,Delivery Note|SmartStock Company,delivery_note
 SmartStock Company,smartstock/smartstock/doctype/smartstock_company/smartstock_company.json,8,Company,company
 SmartStock Company Membership,smartstock/smartstock/doctype/smartstock_company_membership/smartstock_company_membership.json,10,SmartStock Company|User,
-SmartStock Company Product,smartstock/smartstock/doctype/smartstock_company_product/smartstock_company_product.json,12,Item|SmartStock Company|SmartStock Supplier,item
+SmartStock Company Product,smartstock/smartstock/doctype/smartstock_company_product/smartstock_company_product.json,14,Item|SmartStock Company|SmartStock Supplier,item
 SmartStock Customer Payment,smartstock/smartstock/doctype/smartstock_customer_payment/smartstock_customer_payment.json,10,Currency|Payment Entry|SmartStock Company|SmartStock Order,operation_key|terminal_key
 SmartStock DATEV Batch,smartstock/smartstock/doctype/smartstock_datev_batch/smartstock_datev_batch.json,10,SmartStock Company,
 SmartStock Import Review,smartstock/smartstock/doctype/smartstock_import_review/smartstock_import_review.json,8,SmartStock Company,
@@ -25,6 +25,8 @@ SmartStock Order,smartstock/smartstock/doctype/smartstock_order/smartstock_order
 SmartStock Order Line,smartstock/smartstock/doctype/smartstock_order_line/smartstock_order_line.json,6,SmartStock Company Product,
 SmartStock Portal Access,smartstock/smartstock/doctype/smartstock_portal_access/smartstock_portal_access.json,4,SmartStock Company|SmartStock Sales Customer|User,
 SmartStock Portal Return,smartstock/smartstock/doctype/smartstock_portal_return/smartstock_portal_return.json,8,Delivery Note|SmartStock Company|SmartStock Order|SmartStock Sales Customer|SmartStock Shipment|User,
+SmartStock POS Event,smartstock/smartstock/doctype/smartstock_pos_event/smartstock_pos_event.json,13,Currency|SmartStock Company|SmartStock Warehouse|User,operation_key
+SmartStock Putaway,smartstock/smartstock/doctype/smartstock_putaway/smartstock_putaway.json,14,Purchase Receipt|SmartStock Company|SmartStock Company Product|SmartStock Location|SmartStock Warehouse|Stock Entry|User|Warehouse,operation_key|stock_entry
 SmartStock Putaway Rehearsal Record,smartstock/smartstock/doctype/smartstock_putaway_rehearsal_record/smartstock_putaway_rehearsal_record.json,14,Purchase Receipt|SmartStock Company|SmartStock Company Product|SmartStock Location|SmartStock Warehouse|Stock Entry|User|Warehouse,operation_key|stock_entry
 SmartStock Receipt,smartstock/smartstock/doctype/smartstock_receipt/smartstock_receipt.json,16,Purchase Order|Purchase Receipt|SmartStock Company|SmartStock Company Product|SmartStock Location|SmartStock Warehouse|Stock Entry,
 SmartStock Receiving Line,smartstock/smartstock/doctype/smartstock_receiving_line/smartstock_receiving_line.json,9,,operation_ref
@@ -50,6 +52,8 @@ SmartStock Supplier Partial Bill,smartstock/smartstock/doctype/smartstock_suppli
 SmartStock Supplier Price Proposal,smartstock/smartstock/doctype/smartstock_supplier_price_proposal/smartstock_supplier_price_proposal.json,17,Currency|SmartStock Company|SmartStock Company Product|SmartStock Supplier Order|User,
 SmartStock Supplier Receipt,smartstock/smartstock/doctype/smartstock_supplier_receipt/smartstock_supplier_receipt.json,6,SmartStock Location|SmartStock Supplier Order|Stock Entry,
 SmartStock Supplier RMA,smartstock/smartstock/doctype/smartstock_supplier_rma/smartstock_supplier_rma.json,12,Batch|DocType|Item|Serial No|SmartStock Company|Stock Ledger Entry,unit_key
+SmartStock Transfer,smartstock/smartstock/doctype/smartstock_transfer/smartstock_transfer.json,17,Item|SmartStock Company|SmartStock Company Product|SmartStock Location|User|Warehouse,
+SmartStock Transfer Event,smartstock/smartstock/doctype/smartstock_transfer_event/smartstock_transfer_event.json,8,SmartStock Company|SmartStock Transfer|Stock Entry|User,
 SmartStock Warehouse,smartstock/smartstock/doctype/smartstock_warehouse/smartstock_warehouse.json,3,SmartStock Company|Warehouse,warehouse
 SmartStock Warehouse Assignment,smartstock/smartstock/doctype/smartstock_warehouse_assignment/smartstock_warehouse_assignment.json,3,SmartStock Company Membership|SmartStock Warehouse,
 SmartStock Workspace Preference,smartstock/smartstock/doctype/smartstock_workspace_preference/smartstock_workspace_preference.json,6,,preference_key

@@ -93,6 +93,7 @@ export type ApiErrorCode =
   | "datev_batch_not_found"
   | "datev_configuration"
   | "datev_file_integrity"
+  | "pos_result_not_found" | "pos_shift_conflict" | "pos_payment_mismatch" | "pos_basket_unavailable" | "pos_order_ambiguous" | "order_not_found"
   | "terminal_duplicate"
   | "warehouse_expansion_restricted"
   | "datev_empty"
@@ -198,6 +199,7 @@ const KNOWN: ApiErrorCode[] = [
   "datev_batch_not_found",
   "datev_configuration",
   "datev_file_integrity",
+  "pos_result_not_found", "pos_shift_conflict", "pos_payment_mismatch", "pos_basket_unavailable", "pos_order_ambiguous", "order_not_found",
   "terminal_duplicate",
   "warehouse_expansion_restricted",
   "datev_empty",
@@ -270,7 +272,7 @@ function serviceFailure(method: "GET" | "POST", name: string, params: Record<str
   return new ApiError(code, status, "Submission not confirmed.");
 }
 
-async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>, cache?: RequestCache, signal?: AbortSignal): Promise<{ status: number; data: T }> {
+export async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>, cache?: RequestCache, signal?: AbortSignal): Promise<{ status: number; data: T }> {
   const clean = Object.fromEntries(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ""),
   );
@@ -355,6 +357,10 @@ export interface Context {
   dashboard_view?: string;
   sales_billing_required?: boolean;
   blind_count_workspace?: boolean;
+  pos_enabled?: boolean;
+  stock_document_export?: boolean;
+  interwarehouse_transfers?: boolean;
+  putaway_warehouses?: string[];
   blind_count_review?: boolean;
   assigned_pick_preview?: boolean;
   assigned_pick_reference_issuance?: boolean;
@@ -367,7 +373,8 @@ export interface Member { user: string; name: string; role: string; active: bool
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number; profile_revision: string }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export type TrackingMode = "none" | "serial" | "batch" | "serial_batch";
-export interface Product { revision?:string; product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string; tracking?: TrackingMode }
+export interface Carton { barcode: string; units: number }
+export interface Product { revision?:string; product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string; tracking?: TrackingMode; carton?: Carton }
 export interface OriginalAssembly {
   work_order: string;
   stock_entry: string;
@@ -963,7 +970,7 @@ export const api = {
     call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }, "no-store").then((r) => r.data),
   exportProducts: (company_id:string,product_ids:string[],locale:string)=>
     call<{file:string}>("POST","export_products",{company_id,product_ids,locale}).then(r=>r.data.file),
-  updateProduct: (body: { revision?:string; company_id: string; product_id: string; name?: string; barcode?: string; approved_rate?: string; sales_rate?: string; active?: number }) =>
+  updateProduct: (body: { revision?:string; company_id: string; product_id: string; name?: string; barcode?: string; carton?: Carton; approved_rate?: string; sales_rate?: string; active?: number }) =>
     call<Product>("POST", "update_product", body).then((r) => r.data),
   orders: (company_id: string, page = 1, order_reference = "", status = "", search?:string, stage?:string, pageSize = 100) =>
     call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {

@@ -240,7 +240,7 @@ def manifest_and_actual(**overrides):
         ("site_config", "site-config.json", b"{}"),
     ]
     manifest = build_backup_manifest(
-        site=SITE, created_at=NOW - timedelta(hours=1), artifacts=artifacts,
+        site=SITE, created_at=NOW - timedelta(minutes=15), artifacts=artifacts,
         app_version="1.0.0", encryption_key_present=True,
     )
     manifest.update(overrides)
@@ -259,6 +259,10 @@ class BackupManifestTest(unittest.TestCase):
         result = self.verify(manifest, actual)
         self.assertTrue(result.ok, result.gaps)
         self.assertEqual(len(result.checked), 4)
+
+    def test_sixteenth_minute_is_already_outside_the_recovery_point_target(self):
+        manifest, actual = manifest_and_actual(created_at=NOW - timedelta(minutes=15, seconds=1))
+        self.assertIn("backup_stale_beyond_rpo", self.verify(manifest, actual).gaps)
 
     def test_checksum_size_and_missing_artifact_are_named_gaps(self):
         manifest, actual = manifest_and_actual()
@@ -300,6 +304,21 @@ class BackupManifestTest(unittest.TestCase):
 
 
 class RestoreVerificationTest(unittest.TestCase):
+    def test_verified_recovery_requires_a_measurement_within_two_hours(self):
+        checks = {check: True for check in RESTORE_CHECKS}
+        verified = verify_backup_manifest(*manifest_and_actual(), now=NOW)
+        for duration, expected in (
+            (timedelta(hours=2), "verified"),
+            (timedelta(hours=2, seconds=1), "failed"),
+            (None, "incomplete"),
+        ):
+            with self.subTest(duration=duration):
+                self.assertEqual(evaluate_restore_verification(
+                    checks, manifest_result=verified, duration=duration,
+                ).status, expected)
+        self.assertEqual(evaluate_restore_verification(checks, duration=timedelta(minutes=1)).status,
+                         "incomplete")
+
     def test_all_checks_passing_verifies(self):
         manifest, actual = manifest_and_actual()
         result = evaluate_restore_verification(

@@ -1,0 +1,24 @@
+{
+  "doctype": "DocType",
+  "name": "SmartStock POS Event",
+  "module": "SmartStock",
+  "autoname": "field:operation_key",
+  "engine": "InnoDB",
+  "field_order": ["operation_key", "company", "register_id", "branch", "warehouse", "currency", "actor", "shift_id", "sequence_no", "event_kind", "request_hash", "details", "summary"],
+  "fields": [
+    {"fieldname":"operation_key","label":"Company operation key","fieldtype":"Data","unique":1,"reqd":1},
+    {"fieldname":"company","label":"Company","fieldtype":"Link","options":"SmartStock Company","reqd":1},
+    {"fieldname":"register_id","label":"Register","fieldtype":"Data","reqd":1,"search_index":1},
+    {"fieldname":"branch","label":"Branch","fieldtype":"Data","reqd":1},
+    {"fieldname":"warehouse","label":"Warehouse","fieldtype":"Link","options":"SmartStock Warehouse","reqd":1},
+    {"fieldname":"currency","label":"Currency","fieldtype":"Link","options":"Currency","reqd":1},
+    {"fieldname":"actor","label":"Cashier","fieldtype":"Link","options":"User","reqd":1},
+    {"fieldname":"shift_id","label":"Shift","fieldtype":"Data","reqd":1,"search_index":1},
+    {"fieldname":"sequence_no","label":"Register sequence","fieldtype":"Int","reqd":1},
+    {"fieldname":"event_kind","label":"Event","fieldtype":"Select","options":"open\nmovement\ncheckout\nclose","reqd":1},
+    {"fieldname":"request_hash","label":"Request digest","fieldtype":"Data","reqd":1},
+    {"fieldname":"details","label":"Operation details","fieldtype":"Long Text","reqd":1},
+    {"fieldname":"summary","label":"Shift totals","fieldtype":"Long Text","reqd":1}
+  ],
+  "permissions": [{"role":"System Manager","read":1}]
+}

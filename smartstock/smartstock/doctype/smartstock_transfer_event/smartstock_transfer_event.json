@@ -1,0 +1,78 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "route_key",
+    "transfer",
+    "actor",
+    "operation_ref",
+    "request_body",
+    "response",
+    "stock_entry"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "route_key",
+      "label": "Route key",
+      "fieldtype": "Long Text",
+      "reqd": 1
+    },
+    {
+      "fieldname": "transfer",
+      "label": "Transfer",
+      "fieldtype": "Link",
+      "options": "SmartStock Transfer",
+      "reqd": 1
+    },
+    {
+      "fieldname": "actor",
+      "label": "Actor",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "operation_ref",
+      "label": "Operation ref",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "request_body",
+      "label": "Request body",
+      "fieldtype": "Long Text",
+      "reqd": 1
+    },
+    {
+      "fieldname": "response",
+      "label": "Response",
+      "fieldtype": "Long Text",
+      "reqd": 1
+    },
+    {
+      "fieldname": "stock_entry",
+      "label": "Stock entry",
+      "fieldtype": "Link",
+      "options": "Stock Entry"
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Transfer Event",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

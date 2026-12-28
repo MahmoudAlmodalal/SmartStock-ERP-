@@ -19,7 +19,13 @@ const confirmed = ref("");
 const pending = ref<AssemblyInspectionRequest | null>(null);
 const differentLabel = computed(() => recording.value && !!inspection.value?.latest
   && inspection.value.latest.device_serial !== deviceSerial.value);
-const valid = computed(() => !differentLabel.value && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(deviceSerial.value) && checks.value.every(row =>
+const staleEvidence = computed(() => {
+  const previous = inspection.value?.latest;
+  if (!previous || previous.passed || !checks.value.every(row => row.result === "pass")) return false;
+  const old = new Set(previous.checks.map(row => row.evidence_reference.toLowerCase()));
+  return checks.value.some(row => old.has(row.evidence_reference.toLowerCase()));
+});
+const valid = computed(() => !staleEvidence.value && !differentLabel.value && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(deviceSerial.value) && checks.value.every(row =>
   !!row.result && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(row.evidence_reference)));
 
 function start() {
@@ -113,6 +119,7 @@ onMounted(load);
       <fieldset :disabled="saving || loading || !!pending || !inspection?.can_record || differentLabel" class="space-y-2">
         <legend class="font-medium">{{ t("buildInspectionRecord") }}</legend>
         <p>{{ t("buildInspectionEvidenceOnly") }}</p>
+        <p v-if="staleEvidence" data-test="assembly-inspection-fresh-evidence" role="alert">{{ t("buildInspectionFreshEvidence") }}</p>
         <label class="block">{{ t("buildInspectionScannedLabel") }}
           <input v-model.trim="deviceSerial" class="block min-h-11 w-full rounded border px-3" required maxlength="80"
             :readonly="!!inspection?.latest" data-test="assembly-inspection-serial" dir="ltr">

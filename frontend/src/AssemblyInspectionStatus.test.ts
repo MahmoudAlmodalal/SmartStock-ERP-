@@ -71,6 +71,30 @@ it.each([["network", 0], ["unknown", 503]] as const)(
 );
 
 describe("assembly device inspection after refresh", () => {
+  it("requires fresh observations after a failure, including previously passed checks", async () => {
+    const previous = latest("SAME");
+    previous.latest!.checks = [
+      { check: "memory", result: "fail", evidence_reference: "MEMORY-FAIL" },
+      { check: "storage", result: "pass", evidence_reference: "fixture-observation" },
+    ];
+    vi.spyOn(api, "latestAssemblyInspection").mockResolvedValue(previous);
+    const write = vi.spyOn(api, "recordAssemblyInspection");
+    mount();
+    await flush();
+    el<HTMLButtonElement>("record").click();
+    await flush();
+    await fillChecklist();
+    expect(el<HTMLButtonElement>("save").disabled).toBe(true);
+    expect(el("fresh-evidence").getAttribute("role")).toBe("alert");
+    el<HTMLFormElement>("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(write).not.toHaveBeenCalled();
+    for (const row of host.querySelectorAll("[data-check]"))
+      fill(row.querySelector("input")!, "NEW-RUN");
+    await flush();
+    expect(el<HTMLButtonElement>("save").disabled).toBe(false);
+    expect(el("fresh-evidence")).toBeNull();
+  });
   it("does not send observations for an obsolete label or carry them into a new checklist", async () => {
     const read = vi.spyOn(api, "latestAssemblyInspection").mockResolvedValueOnce(blank).mockResolvedValueOnce(latest("CURRENT"));
     const write = vi.spyOn(api, "recordAssemblyInspection");

@@ -157,25 +157,28 @@ class ScenarioRegister(unittest.TestCase):
             self.assertEqual(seen, {"Desktop", "Tablet", "Mobile"}, capture_id)
 
     def test_api_inventory_reconciles_with_v1_ast(self):
-        self.assertEqual(len(self.api), 188)
+        self.assertGreaterEqual(len(self.api), 188)  # 2f6b3e6, before the P0 additions
         tree = ast.parse((ROOT / "smartstock/api/v1.py").read_text(encoding="utf-8"))
-        methods = set()
+        methods = {}
         for node in tree.body:
             if not isinstance(node, ast.FunctionDef):
                 continue
             if any(isinstance(d, ast.Call) and ast.unparse(d.func) == "frappe.whitelist"
                    for d in node.decorator_list):
-                methods.add(node.name)
-        self.assertEqual(len(methods), 188)
-        self.assertEqual(methods, {row["method"] for row in self.api})
+                self.assertNotIn(node.name, methods)
+                methods[node.name] = f"smartstock/api/v1.py:{node.lineno}"
+        self.assertEqual(len(methods), len(self.api))
+        self.assertEqual(methods, {row["method"]: row["source"] for row in self.api})
 
     def test_schema_inventory_reconciles_with_doctype_jsons(self):
-        self.assertEqual(len(self.schema), 54)
-        entities = set()
+        self.assertGreaterEqual(len(self.schema), 54)  # 2f6b3e6
+        entities = {}
         for path in (ROOT / "smartstock/smartstock/doctype").glob("*/*.json"):
-            entities.add(json.loads(path.read_text(encoding="utf-8"))["name"])
-        self.assertEqual(len(entities), 54)
-        self.assertEqual(entities, {row["entity"] for row in self.schema})
+            name = json.loads(path.read_text(encoding="utf-8"))["name"]
+            self.assertNotIn(name, entities)
+            entities[name] = path.relative_to(ROOT).as_posix()
+        self.assertEqual(len(entities), len(self.schema))
+        self.assertEqual(entities, {row["entity"]: row["schema"] for row in self.schema})
 
     def test_baseline_documents_record_the_candidate(self):
         register = (OUT / "SCENARIO_REGISTER.md").read_text(encoding="utf-8")

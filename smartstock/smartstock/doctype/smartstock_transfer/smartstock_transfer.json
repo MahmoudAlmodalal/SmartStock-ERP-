@@ -1,0 +1,144 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "route_key",
+    "requested_by",
+    "approved_by",
+    "reported_by",
+    "hold_reason",
+    "product",
+    "sku",
+    "item",
+    "source_location",
+    "destination_location",
+    "source_stock",
+    "destination_stock",
+    "quantity",
+    "received_qty",
+    "status",
+    "revision"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "route_key",
+      "label": "Route key",
+      "fieldtype": "Long Text",
+      "reqd": 1
+    },
+    {
+      "fieldname": "requested_by",
+      "label": "Requested by",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "approved_by",
+      "label": "Approved by",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "reported_by",
+      "fieldtype": "Link",
+      "options": "User",
+      "label": "Incident reported by"
+    },
+    {
+      "fieldname": "hold_reason",
+      "fieldtype": "Data",
+      "label": "Hold reason"
+    },
+    {
+      "fieldname": "product",
+      "label": "Product",
+      "fieldtype": "Link",
+      "options": "SmartStock Company Product",
+      "reqd": 1
+    },
+    {
+      "fieldname": "sku",
+      "label": "Sku",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "item",
+      "label": "Item",
+      "fieldtype": "Link",
+      "options": "Item",
+      "reqd": 1
+    },
+    {
+      "fieldname": "source_location",
+      "label": "Source location",
+      "fieldtype": "Link",
+      "options": "SmartStock Location",
+      "reqd": 1
+    },
+    {
+      "fieldname": "destination_location",
+      "label": "Destination location",
+      "fieldtype": "Link",
+      "options": "SmartStock Location",
+      "reqd": 1
+    },
+    {
+      "fieldname": "source_stock",
+      "label": "Source stock",
+      "fieldtype": "Link",
+      "options": "Warehouse",
+      "reqd": 1
+    },
+    {
+      "fieldname": "destination_stock",
+      "label": "Destination stock",
+      "fieldtype": "Link",
+      "options": "Warehouse",
+      "reqd": 1
+    },
+    {
+      "fieldname": "quantity",
+      "label": "Quantity",
+      "fieldtype": "Int",
+      "reqd": 1
+    },
+    {
+      "fieldname": "received_qty",
+      "label": "Received qty",
+      "fieldtype": "Int"
+    },
+    {
+      "fieldname": "status",
+      "label": "Status",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "revision",
+      "label": "Revision",
+      "fieldtype": "Int",
+      "reqd": 1
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Transfer",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

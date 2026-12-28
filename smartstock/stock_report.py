@@ -1,5 +1,6 @@
-"""Company-scoped stock report as a CSV. Same authorization as the stock view, checked again on every download."""
+"""Current stock exports. XLSX and PDF require an explicit reporting grant."""
 
+import base64
 import csv
 import io
 from decimal import Decimal
@@ -7,8 +8,9 @@ from typing import Any
 
 import frappe
 
-from smartstock.access import public_uuid
+from smartstock.access import AccessError, public_uuid
 from smartstock.receipt_rules import format_quantity
+from smartstock.security_wiring import _config_users
 from smartstock.stock_reads import QUARANTINE, WAREHOUSE, _require
 
 HEADER = ["warehouse", "shelf", "sku", "unit", "on_hand", "reserved", "available", "unavailable", "stock_value", "currency"]
@@ -79,14 +81,50 @@ def _warehouse_names(scope) -> dict[str, str]:
     return {row.name: frappe.db.get_value("Warehouse", row.warehouse, "warehouse_name") for row in rows}
 
 
-def stock_report(company_id: str) -> dict[str, Any]:
-    company = _require(public_uuid(company_id, "company_id"), "view_stock")
-    can_view_value = _can_view_value(company)
+def _stock_lines(company, limit=None):
     lines = []
-    for warehouse, shelf, sku, unit, *values in frappe.db.sql(_STOCK, _scope(company)):
+    query = _STOCK if limit is None else _STOCK + f" LIMIT {limit + 1}"
+    for warehouse, shelf, sku, unit, *values in frappe.db.sql(query, _scope(company)):
+        if limit is not None and len(lines) >= limit:
+            raise AccessError("validation_error", 413, "Stock document too large. Use the CSV export.")
         on_hand, reserved, unavailable, value = (Decimal(str(v)) for v in values)
         lines.append((warehouse, shelf, sku, unit, on_hand, reserved, on_hand - reserved - unavailable, unavailable, value))
     lines.sort(key=lambda r: (r[0], r[1], r[2]))
+    return lines
+
+
+def document_export_enabled(company):
+    return bool(
+        "view_stock" in company.capabilities
+        and {"manage_memberships", "manage_non_owner_memberships"}.intersection(company.capabilities)
+        and company.actor in _config_users(frappe.conf, "smartstock_export_grant_users")
+    )
+
+
+def stock_report_document(company_id: str, format: str, locale: str = "de"):
+    company = _require(public_uuid(company_id, "company_id"), "view_stock")
+    if not document_export_enabled(company):
+        raise AccessError("permission_denied", 403, "A reporting administrator and export grant are required.")
+    if format not in ("pdf", "xlsx") or locale not in ("de", "en", "ar"):
+        raise AccessError("validation_error", 400, "Choose XLSX or PDF and a supported language.")
+    from smartstock.stock_documents import render
+
+    lines = _stock_lines(company, 1500 if format == "pdf" else 50000)
+    currency = _currency(company)
+    rows = [(*line[:8], line[8] if currency else None, currency) for line in lines]
+    stamp = str(frappe.utils.now_datetime())[:19]
+    data = render(company.erpnext_company, stamp, rows, format, locale)
+    return {
+        "company_id": company.company_id, "format": format, "locale": locale,
+        "filename": f"stock-report.{format}", "rows": len(rows), "captured": stamp,
+        "file_base64": base64.b64encode(data).decode("ascii"),
+    }
+
+
+def stock_report(company_id: str) -> dict[str, Any]:
+    company = _require(public_uuid(company_id, "company_id"), "view_stock")
+    can_view_value = _can_view_value(company)
+    lines = _stock_lines(company)
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(HEADER)

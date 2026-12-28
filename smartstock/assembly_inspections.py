@@ -68,8 +68,7 @@ def record(payload):
             raise AccessError("idempotency_conflict", 409, "This inspection reference already has different results.")
         return _result(previous)
 
-    # The pilot slice records a scanned physical label for a single finished unit.
-    # It is not yet a native ERPNext serial match or a fulfillment clearance.
+    # Untracked pilot builds may retain observations but cannot earn serial clearance.
     if status != "picked" or not order.work_order or len(order.lines) != 1 or order.lines[0].quantity != 1:
         raise AccessError("assembly_inspection_state", 409, "Inspect a completed, staged, single-device build.")
     build = frappe.db.get_value("Work Order", {"name": order.work_order, "company": access.erpnext_company, "docstatus": 1},
@@ -84,10 +83,21 @@ def record(payload):
     if native and native != [serial]:
         raise AccessError("assembly_inspection_serial", 409, "The label does not match the native finished-device movement.")
 
-    existing = frappe.db.get_value(INSPECTION, {"company": access.company_id, "work_order": build.name},
-                                   "device_serial", for_update=True)
-    if existing and existing != serial:
+    existing = frappe.db.get_value(
+        INSPECTION, {"company": access.company_id, "work_order": build.name},
+        ["device_serial", "checks_json"], as_dict=True, order_by="creation desc, name desc", for_update=True,
+    )
+    if existing and existing.device_serial != serial:
         raise AccessError("assembly_inspection_serial", 409, "The retest must use the original device label.")
+    if existing and checklist.passes:
+        try:
+            latest_checks = parse_pc_checklist(json.loads(existing.checks_json))
+        except (TypeError, ValueError):
+            raise AccessError("assembly_inspection_state", 409, "This inspection needs review.") from None
+        try:
+            checklist.validate_retest(latest_checks)
+        except ChecklistError as exc:
+            raise _invalid("checks", str(exc)) from None
     if frappe.db.get_value(INSPECTION, {"company": access.company_id, "serial_key": serial.casefold(),
                                       "work_order": ["!=", build.name]}, "name", for_update=True):
         raise AccessError("assembly_inspection_serial", 409, "This label is already linked to another work order.")

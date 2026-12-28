@@ -89,6 +89,27 @@ describe("catalog product editor", () => {
     expect(root.querySelector('[role="tabpanel"] [data-test="catalog-error"]')).not.toBeNull();
   });
 
+  it("keeps a unit barcode distinct from carton scans and reads Arabic whole counts", async () => {
+    vi.spyOn(api, "product").mockResolvedValue({ ...detail(0), revision: "v1", barcode: "UNIT",
+      tracking: "none", carton: { barcode: "", units: 0 } });
+    const update = vi.spyOn(api, "updateProduct").mockResolvedValue({ ...products[0], carton: { barcode: "BOX", units: 20 } });
+    await openEdit(0);
+    const set = (key: string, value: string) => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="carton-${key}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+    };
+    const submit = () => root.querySelector('[data-test="edit-form"]')!.dispatchEvent(new Event("submit"));
+    set("barcode", "unit");
+    set("units", "٢٠");
+    submit();
+    expect(update).not.toHaveBeenCalled();
+    set("barcode", "BOX");
+    submit();
+    await flush();
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ barcode: "UNIT", revision: "v1", carton: { barcode: "BOX", units: 20 } }));
+  });
+
   it("saves exact keypad product rates and rejects ambiguous or overprecision amounts", async () => {
     vi.spyOn(api, "product").mockResolvedValue({ ...detail(0), approved_rate: "10.00", sales_rate: "20.00" });
     const update = vi.spyOn(api, "updateProduct").mockResolvedValue(products[0]);

@@ -6,7 +6,6 @@ from smartstock.access import AccessError, public_uuid
 from smartstock.putaway_movement import verified_putaway_movement
 from smartstock.putaway_route import PutAwayRoute
 
-
 DOCTYPE = "SmartStock Putaway Rehearsal Record"
 FIELDS = ("company", "operation_ref", "operation_key", "product", "warehouse", "location", "incoming_hold", "shelf",
           "source_receipt", "source_detail", "quantity", "stock_entry", "stock_entry_detail")
@@ -18,7 +17,7 @@ def operation_key(company, reference):
     return f"{company}:{reference}"
 
 
-def recover_registered_putaway(route: PutAwayRoute, reference, receipt: str, receipt_detail: str, quantity: int, *, for_update=False):
+def recover_registered_putaway(route: PutAwayRoute, reference, receipt: str, receipt_detail: str, quantity: int, *, for_update=False, doctype=DOCTYPE):
     """Never post; None means this key is absent, not approval to create a move."""
     if (not isinstance(route, PutAwayRoute) or not isinstance(receipt, str) or not receipt
         or not isinstance(receipt_detail, str) or not receipt_detail or type(quantity) is not int or quantity < 1):
@@ -26,7 +25,7 @@ def recover_registered_putaway(route: PutAwayRoute, reference, receipt: str, rec
     key = operation_key(route.access.company_id, reference)
     normalized_reference = key.split(":", 1)[1]
     lock = {"for_update": True} if for_update else {}
-    row = frappe.db.get_value(DOCTYPE, {"company": route.access.company_id, "operation_key": key}, list(FIELDS), as_dict=True, **lock)
+    row = frappe.db.get_value(doctype, {"company": route.access.company_id, "operation_key": key}, list(FIELDS), as_dict=True, **lock)
     if not row:
         return None
     exact = (

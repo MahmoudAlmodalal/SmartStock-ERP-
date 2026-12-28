@@ -29,6 +29,14 @@ class CheckResult:
 class InspectionChecklist:
     checks: tuple[CheckResult, ...]
 
+    def validate_retest(self, previous: "InspectionChecklist") -> None:
+        """After a failed inspection the complete passing test must use new evidence."""
+        if previous.passes or not self.passes:
+            return
+        stale = {row.evidence_reference.casefold() for row in previous.checks}
+        if any(row.evidence_reference.casefold() in stale for row in self.checks):
+            raise ChecklistError("Use fresh evidence for every check after a failed inspection.")
+
     @property
     def passes(self) -> bool:
         return tuple(row.check for row in self.checks) == REQUIRED_PC_CHECKS and all(

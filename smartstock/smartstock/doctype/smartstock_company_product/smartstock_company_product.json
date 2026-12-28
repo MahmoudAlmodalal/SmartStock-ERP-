@@ -6,6 +6,8 @@
   "company",
   "sku",
   "barcode",
+  "carton_barcode",
+  "carton_units",
   "item",
   "unit_code",
   "approved_rate",
@@ -37,6 +39,20 @@
    "fieldname": "barcode",
    "fieldtype": "Data",
    "label": "Barcode"
+  },
+  {
+   "fieldname": "carton_barcode",
+   "fieldtype": "Data",
+   "label": "Carton barcode",
+   "length": 64,
+   "read_only": 1
+  },
+  {
+   "fieldname": "carton_units",
+   "fieldtype": "Int",
+   "label": "Pieces per carton",
+   "default": "0",
+   "read_only": 1
   },
   {
    "fieldname": "item",

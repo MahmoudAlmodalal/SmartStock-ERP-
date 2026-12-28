@@ -28,6 +28,8 @@ import Members from "./Members.vue";
 import Catalog from "./Catalog.vue";
 import Orders from "./Orders.vue";
 import Warehouse from "./Warehouse.vue";
+import InterWarehouse from "./InterWarehouse.vue";
+import Pos from "./Pos.vue";
 import Finance from "./Finance.vue";
 import Reports from "./Reports.vue";
 import Repairs from "./Repairs.vue";
@@ -132,7 +134,7 @@ let receiptResultTicket = 0;
 let handoffCopyTicket = 0;
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
-const views = computed(() => permitted(caps.value, ctx.value?.blind_count_workspace === true));
+const views = computed(() => permitted(caps.value, ctx.value?.blind_count_workspace === true, ctx.value?.pos_enabled === true));
 const current = computed(() => ctx.value?.companies.find(c => c.company_id === companyId.value));
 provide(profitAccess, computed(() => canViewProfit(current.value?.role)));
 const tablet = matchMedia("(min-width:761px) and (max-width:1100px)");
@@ -369,6 +371,10 @@ async function refreshCapabilities(ownershipChanged = false) {
     if (selected.user.login !== ctx.value?.user.login) { location.reload(); return; }
     if (selected.capabilities?.join() !== caps.value.join() ||
         (selected.blind_count_workspace === true) !== (ctx.value?.blind_count_workspace === true) ||
+        (selected.pos_enabled === true) !== (ctx.value?.pos_enabled === true) ||
+        (selected.stock_document_export === true) !== (ctx.value?.stock_document_export === true) ||
+        (selected.interwarehouse_transfers === true) !== (ctx.value?.interwarehouse_transfers === true) ||
+        selected.putaway_warehouses?.join() !== ctx.value?.putaway_warehouses?.join() ||
         (selected.blind_count_review === true) !== (ctx.value?.blind_count_review === true) ||
         (selected.supplier_price_review === true) !== (ctx.value?.supplier_price_review === true) ||
         selected.companies.find(c => c.company_id === companyId.value)?.role !== current.value?.role) {
@@ -1197,16 +1203,21 @@ const movementColumns=computed(()=>[
         <Orders :initial-invoice="query.get('invoice') ?? ''" :caps="caps" :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" :initial-order-id="query.get('record') ?? undefined" v-if="view === 'orders' && canManageOrders" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required"
           :fulfillment-preview-enabled="!expired && companyReady && canManageOrders && ctx.order_fulfillment_rehearsal === true"
           :printing-allowed="!expired" :assigned-reference-issuance="ctx.assigned_pick_reference_issuance === true && !expired" @session-changed="noteSession" />
+        <Pos v-if="view === 'pos' && companyReady && ctx.pos_enabled === true && !expired" :key="companyId + ':' + ctx.user.login"
+          :company-id="companyId" :login="ctx.user.login" :offline="offline" @session-changed="noteSession" />
+        <InterWarehouse v-if="view === 'warehouse' && companyReady && ctx.interwarehouse_transfers === true && !expired" :key="companyId + ':' + ctx.user.login"
+          :company-id="companyId" :locale="locale" :login="ctx.user.login" />
         <Finance v-if="view === 'finance'" :key="companyId+query.toString()" :record="query.get('record')??''" :company-id="companyId"
           :receivables-rehearsal="!expired && ctx.company_id === companyId && ctx.receivables_rehearsal === true"
           :payables-rehearsal="!expired && ctx.company_id === companyId && ctx.payables_cutoff_rehearsal === true"
           :profitability-order="!expired && ctx.company_id === companyId ? ctx.profitability_rehearsal_order_id : undefined" />
-        <Reports :user-login="ctx.user.login" v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
+        <Reports :user-login="ctx.user.login" v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders"
+          :can-export-stock="companyReady && !expired && ctx.stock_document_export === true" />
         <Quotes :user-login="ctx.user.login" v-if="view === 'quotes'" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :printing-allowed="!expired" />
         <Repairs :user-login="ctx.user.login" v-if="view === 'repairs' && canManageOrders" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" :printing-allowed="!expired" />
         <Catalog :user-login="ctx.user.login" :record="query.get('record')??''" :reorder="query.get('reorder')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId"
           :import-review-enabled="companyReady && !expired && caps.includes('manage_catalog')" @session-changed="noteSession" />
-        <Warehouse :warehouse="query.get('warehouse') ?? ''" :shelf="query.get('shelf') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" @session-changed="noteSession" />
+        <Warehouse :putaway-warehouses="companyReady && !expired ? ctx.putaway_warehouses : undefined" :actor="ctx.user.login" :warehouse="query.get('warehouse') ?? ''" :shelf="query.get('shelf') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" @session-changed="noteSession" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" :can-review-supplier-prices="ctx.supplier_price_review === true" @ownership-changed="refreshCapabilities(true)" />
         <section v-if="pendingSlotBlocked && canReceive && view === 'receiving'" role="alert" class="panel" data-test="pending-slot-blocked">
           <p>{{ t("pendingSlotBlocked") }}</p>

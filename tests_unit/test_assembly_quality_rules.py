@@ -21,6 +21,16 @@ class AssemblyQualityRulesTest(unittest.TestCase):
         self.assertEqual(inspection.checks[2].result, "fail")
         self.assertFalse(inspection.passes)
 
+    def test_passing_retest_needs_fresh_evidence_for_the_whole_machine(self):
+        failed = parse_pc_checklist([{**self.results[0], "result": "fail"}, *self.results[1:]])
+        fresh = [{**row, "evidence_reference": f"RETEST-{i}"} for i, row in enumerate(self.results)]
+        parse_pc_checklist(fresh).validate_retest(failed)
+        stale = [*fresh[:-1], {**fresh[-1], "evidence_reference": "fixture-3"}]
+        with self.assertRaisesRegex(ChecklistError, "fresh"):
+            parse_pc_checklist(stale).validate_retest(failed)
+        # An adverse observation must not be suppressed by the evidence guard.
+        parse_pc_checklist([{**stale[0], "result": "fail"}, *stale[1:]]).validate_retest(failed)
+
     def test_missed_or_duplicate_checks_are_refused(self):
         for rows in (self.results[:-1], self.results[1:] + self.results[1:2]):
             with self.subTest(rows=rows), self.assertRaises(ChecklistError):

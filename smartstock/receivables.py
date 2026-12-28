@@ -381,6 +381,11 @@ def record_customer_payment(payload):
     from smartstock.invoice import _finance
 
     access = _finance(public_uuid(payload.get("company_id"), "company_id"))
+    return _record_customer_payment(access, payload, allow_replay=True)
+
+
+def _record_customer_payment(access, payload, *, allow_replay):
+    """Shared posting after Finance or register authorization. POS replays its whole event."""
     unknown = set(payload) - {
         "company_id",
         "order_id",
@@ -434,7 +439,7 @@ def record_customer_payment(payload):
     parts = shipments.list_for_orders(access.company_id, [order.name])
     view = balance(company, order, parts)
     if prior:
-        if prior.request_hash != digest:
+        if not allow_replay or prior.request_hash != digest:
             raise AccessError(
                 "idempotency_conflict",
                 409,

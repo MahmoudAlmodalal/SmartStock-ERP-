@@ -79,6 +79,17 @@ class OperationPermission:
 
 # ((methods, audience, kind, capabilities, sensitive, export_grant), names)
 _OPERATION_GROUPS = (
+    ((('GET',), 'company_member', 'export', ('manage_memberships', 'manage_non_owner_memberships'), True, True),
+     ('stock_report_document',)),
+    ((('GET',), 'company_member', 'read', ('manage_invoices', 'record_payments'), True, False),
+     ('pos_registers', 'pos_shift', 'pos_basket', 'pos_result')),
+    ((('POST',), 'company_member', 'write', ('manage_invoices', 'record_payments'), True, False),
+     ('open_pos_shift', 'record_pos_movement', 'complete_checkout', 'close_pos_shift')),
+    ((('GET',), 'company_member', 'read', ('dispatch_orders', 'manage_orders'), True, False),
+     ('list_transfer_options', 'list_transfers', 'transfer_result')),
+    ((('POST',), 'company_member', 'write', ('dispatch_orders', 'manage_orders'), True, False),
+     ('request_transfer', 'advance_transfer')),
+    ((('POST',), 'company_member', 'write', ('receive_stock',), True, False), ('confirm_putaway',)),
     ((('GET',), 'company_member', 'read', ('manage_orders',), True, False), ('dispatch_result', 'order_fulfillment_rehearsal')),
     ((('GET',), 'company_member', 'read', ('manage_invoices',), True, False), (
         'customer_receivables_rehearsal_options', 'customer_receivables_rehearsal',
@@ -87,6 +98,7 @@ _OPERATION_GROUPS = (
     )),
     ((('POST',), 'company_member', 'read', ('manage_invoices',), True, False), ('preview_partial_supplier_bill',)),
     ((('GET',), 'company_member', 'read', ('receive_stock',), True, False), (
+        'putaway_sources', 'preview_putaway', 'putaway_result',
         'putaway_fixture_source_choices', 'putaway_fixture_quantity_preview', 'tracked_receiving_counts_fixture',
     )),
     ((('GET',), 'company_member', 'read', (), True, False), ('list_eligible_approvers',)),
@@ -346,8 +358,8 @@ BACKUP_SCHEMA_VERSION = 1
 REQUIRED_BACKUP_COMPONENTS = ("database", "public_files", "private_files", "site_config")
 # Recovery targets (policy, not evidence): a verified backup at most this
 # old, and a restore verified within this long.
-BACKUP_RPO = timedelta(hours=24)
-RESTORE_RTO = timedelta(hours=4)
+BACKUP_RPO = timedelta(minutes=15)
+RESTORE_RTO = timedelta(hours=2)
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _ARTIFACT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 _SECRET_KEY = re.compile(
@@ -562,10 +574,15 @@ def evaluate_restore_verification(evidence, *, manifest_result=None,
     for key in evidence:
         if key not in RESTORE_CHECKS:
             gaps.append(f"evidence_unknown:{key}")
-    if manifest_result is not None and not getattr(manifest_result, "ok", False):
+    if manifest_result is None:
+        if "manifest_verified" not in missing and "manifest_verified" not in failed:
+            missing.append("manifest_verified")
+    elif not isinstance(manifest_result, VerificationResult) or not manifest_result.ok:
         failed.append("manifest_verified")
         gaps.append("manifest_not_verified")
-    if duration is not None:
+    if duration is None:
+        missing.append("restore_duration")
+    else:
         if not isinstance(duration, timedelta) or duration < timedelta(0):
             gaps.append("duration_invalid")
             failed.append("restore_duration")

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import LocalDate from "./LocalDate.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { api, ApiError, type ApiErrorCode, type OperationsSummary } from "./api";
-import { dateFormat, displayDate, displaySiteTime, numberFormat, t } from "./i18n";
+import { api, ApiError, call, type ApiErrorCode, type OperationsSummary } from "./api";
+import { dateFormat, displayDate, displaySiteTime, locale, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
 
-const props = defineProps<{ companyId: string; userLogin?: string; canSchedule?: boolean }>();
+const props = defineProps<{ companyId: string; userLogin?: string; canSchedule?: boolean; canExportStock?: boolean }>();
 const start = ref("");
 const end = ref("");
 const applied = ref([start.value, end.value]);
@@ -129,6 +129,41 @@ async function loadAudit(page: number) {
     auditBusy.value = false;
   }
 }
+const stockFormats = {
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pdf: "application/pdf",
+};
+let documentRevision = 0;
+watch(() => [props.canExportStock, props.companyId, props.userLogin, locale.value], () => {
+  documentRevision++;
+}, { flush: "sync" });
+
+const downloadStock = (format: keyof typeof stockFormats) => run(async () => {
+  if (!props.canExportStock) return;
+  const revision = documentRevision;
+  const request = { company_id: props.companyId, locale: locale.value, format };
+  const { data } = await call<typeof request & { filename: string; file_base64: string }>(
+    "GET", "stock_report_document", request, "no-store",
+  );
+  if (!active || documentRevision !== revision) return;
+  if (data.company_id !== request.company_id || data.locale !== request.locale || data.format !== format ||
+      data.filename !== "stock-report." + format || typeof data.file_base64 !== "string")
+    throw new ApiError("server", 502, "Stock document scope changed.");
+  const binary = atob(data.file_base64);
+  if (!binary.startsWith(format === "pdf" ? "%PDF-" : "PK\x03\x04"))
+    throw new ApiError("server", 502, "Invalid stock document.");
+  saveFile(new Blob([Uint8Array.from(binary, c => c.charCodeAt(0))], { type: stockFormats[format] }), data.filename);
+});
+
+function saveFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 const downloadAgeing = () => run(async () => {
   const company = props.companyId;
   const cutoff = end.value;
@@ -151,12 +186,7 @@ const downloadAgeing = () => run(async () => {
       || report.filename !== `stock-ageing-${cutoff}.csv` || typeof report.csv !== "string") {
     throw new ApiError("server", 502, "The export did not match the requested company or cutoff.");
   }
-  const url = URL.createObjectURL(new Blob(["\ufeff" + report.csv], { type: "text/csv" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = report.filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveFile(new Blob(["\ufeff" + report.csv], { type: "text/csv" }), report.filename);
 });
 const loadInitialSummary = () => run(async () => {
   const initial = await api.operationsSummary(props.companyId);
@@ -210,6 +240,13 @@ onMounted(() => {
           <div><dt>{{ t("statQuarantine") }}</dt><dd class="text-xl font-semibold">{{ num(summary.stock.unavailable) }}</dd></div>
           <div v-if="summary.stock.value"><dt>{{ t("reportStockValue") }}</dt><dd class="text-xl font-semibold">{{ num(summary.stock.value) }} {{ summary.stock.currency }}</dd></div>
         </dl>
+        <div v-if="canExportStock" class="mt-3 flex flex-wrap items-center gap-2">
+          <span>{{ t("navStock") }}</span>
+          <button v-for="(_, format) in stockFormats" :key="format" :data-test="'stock-' + format"
+            type="button" :class="button" :disabled="busy" @click="downloadStock(format)">
+            {{ t("downloadFile") }} <bdi>{{ format.toUpperCase() }}</bdi>
+          </button>
+        </div>
       </div>
       <div :class="card">
         <form class="flex flex-wrap items-end gap-3" @submit.prevent="loadSummary" data-test="reports-summary-period">

@@ -45,6 +45,10 @@ class CompanyContext(TypedDict):
     sales_billing_required: NotRequired[bool]
     blind_count_workspace: NotRequired[bool]
     blind_count_review: NotRequired[bool]
+    pos_enabled: NotRequired[bool]
+    stock_document_export: NotRequired[bool]
+    putaway_warehouses: NotRequired[list[str]]
+    interwarehouse_transfers: NotRequired[bool]
     assigned_pick_preview: NotRequired[bool]
     assigned_pick_reference_issuance: NotRequired[bool]
     supplier_price_review: NotRequired[bool]
@@ -194,6 +198,27 @@ def get_context(company_id: str | None) -> CompanyContext:
             context["assigned_pick_reference_issuance"] = True
         context["blind_count_workspace"] = workspace_enabled(selection.company_id, role)
         context["blind_count_review"] = context["blind_count_workspace"] and role in REVIEWER_ROLES
+        if RECEIVE_STOCK in selection.capabilities and frappe.conf.get("smartstock_putaway_holds"):
+            from smartstock.putaway_operator import enabled_warehouses
+
+            warehouses = enabled_warehouses(selection.company_id)
+            if warehouses:
+                context["putaway_warehouses"] = warehouses
+        if frappe.conf.get("smartstock_pos_registers"):
+            from smartstock.pos_register import enabled_for
+
+            if enabled_for(selection):
+                context["pos_enabled"] = True
+        if frappe.conf.get("smartstock_export_grant_users"):
+            from smartstock.stock_report import document_export_enabled
+
+            if document_export_enabled(selection):
+                context["stock_document_export"] = True
+        if frappe.conf.get("smartstock_interwarehouse"):
+            from smartstock.transfer_operations import enabled
+
+            if enabled(selection):
+                context["interwarehouse_transfers"] = True
         if "review_supplier_price_proposals" in selection.capabilities:
             from smartstock.supplier_amendment_reviews import supplier_reviews_enabled
 

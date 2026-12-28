@@ -1,17 +1,26 @@
 <script setup lang="ts">
 import LabelButton from "./LabelButton.vue";
+import PutawayOperator from "./PutawayOperator.vue";
 import SupplierRmas from "./SupplierRmas.vue";
 import Pager from "./Pager.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, isStockQuantity, type ShelfContents } from "./api";
-import { numberFormat, unitLabel, t } from "./i18n";
+import { locale, numberFormat, unitLabel, t } from "./i18n";
 import { formatRoute } from "./route";
 
-const props = defineProps<{ companyId: string; warehouse?: string; initial?: string; shelf?: string }>();
+const props = defineProps<{ companyId: string; warehouse?: string; initial?: string; shelf?: string;
+  putawayWarehouses?: string[]; actor?: string }>();
 const warehouseLink = computed(() => formatRoute({ companyId: props.companyId, view: "warehouse" }) +
   (props.warehouse ? "?" + new URLSearchParams({ warehouse: props.warehouse }) : ""));
 const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const data = ref<ShelfContents | null>(null);
+const transfer = ref("");
+const transferred = { en: "Transfer confirmed", de: "Umlagerung bestätigt", ar: "تم تأكيد النقل" };
+function moved(voucher: string) {
+  transfer.value = voucher;
+  refresh();
+}
+watch(() => [props.actor, props.companyId], () => { transfer.value = ""; });
 const search = ref(props.initial ?? "");
 const searchInput = ref<HTMLInputElement>();
 const filtered = computed(() => search.value.trim().length > 0);
@@ -143,6 +152,7 @@ const input = "field";
   <section class="space-y-6" data-test="warehouse">
     <div :class="card">
       <h2 class="text-lg font-semibold">{{ t("warehouseTitle") }}</h2>
+      <p v-if="transfer" class="mt-2" role="status">{{ transferred[locale] }} · <bdi>{{ transfer }}</bdi></p>
       <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">{{ t("warehouseIntro") }}</p>
       <div v-if="shelf" class="mt-3 flex flex-wrap items-center gap-2">
         <span class="text-sm">{{ t("warehouseOpenedShelf") }}</span>
@@ -230,6 +240,10 @@ const input = "field";
                 <span class="whitespace-nowrap">{{ t("statAvailable") }} <bdi class="num">{{ num(s.totals.available) }}</bdi></span>
               </span>
             </header>
+            <PutawayOperator v-if="actor && s.active && putawayWarehouses?.includes(s.warehouse_id)"
+              :key="JSON.stringify([actor, companyId, s.warehouse_id, s.location_id])" :actor="actor"
+              :company-id="companyId" :warehouse-id="s.warehouse_id" :location-id="s.location_id" :code="s.location_code"
+              @moved="moved" @session-changed="emit('session-changed', $event)" />
             <p v-if="!s.items.length" class="px-3 py-2 text-sm text-slate-600 dark:text-slate-300">{{ t("warehouseShelfEmpty") }}</p>
             <ul v-else class="divide-y divide-slate-200 sm:hidden dark:divide-slate-700">
               <li v-for="i in s.items" :key="i.product_id ?? i.sku" class="space-y-2 p-3 text-sm" data-test="shelf-product">

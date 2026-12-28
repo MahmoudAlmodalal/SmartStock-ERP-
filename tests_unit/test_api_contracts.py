@@ -121,3 +121,20 @@ class StockExportPrivacy(unittest.TestCase):
         self.assertEqual((row["stock_value"], row["currency"]), ("", ""))
         self.assertEqual((result["stock_value"], result["currency"]), (None, ""))
         db.get_cached_value.assert_not_called()
+
+
+class OperatorScope(unittest.TestCase):
+    def test_confidential_operator_routes_are_explicitly_scoped(self):
+        from smartstock.security_recovery import OPERATION_PERMISSIONS, operations_for_role
+        for role, read, write in (
+            ("Cashier", "pos_result", "complete_checkout"),
+            ("Receiver", "putaway_result", "confirm_putaway"),
+            ("Dispatcher", "transfer_result", "request_transfer"),
+        ):
+            with self.subTest(role=role):
+                for name in (read, write):
+                    self.assertIn(name, operations_for_role(role))
+                    self.assertNotIn(name, operations_for_role("Viewer"))
+                    self.assertTrue(OPERATION_PERMISSIONS[name].sensitive)
+                self.assertEqual(OPERATION_PERMISSIONS[read].methods, ("GET",))
+                self.assertTrue(OPERATION_PERMISSIONS[write].requires_csrf)
