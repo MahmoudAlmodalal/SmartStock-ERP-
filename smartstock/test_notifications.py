@@ -76,6 +76,15 @@ class TestNotifications(IntegrationTestCase):
         self.assertEqual(deliver(key), "not_configured")
         self.assertEqual((SENT, frappe.db.get_value(NOTIFICATION, key, "status")), ([], "pending"))
 
+    def test_revoked_dispatch_consent_stops_delayed_worker(self):
+        set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})
+        with patch.dict(frappe.conf, smartstock_immediate_dispatch=True), patch.object(frappe, "enqueue") as enqueue:
+            (key,) = self.dispatched("N-9")[1]
+            enqueue.assert_any_call("smartstock.notifications.deliver", key=key, enqueue_after_commit=True, queue="short")
+        set_notifications({"company_id": COMPANY_A, "notify_dispatch": False})
+        self.assertEqual(deliver(key), "needs_check")
+        self.assertEqual(SENT, [])
+
     def test_marked_rehearsal_keeps_notifications_pending_without_resolving_the_channel(self):
         key = f"{COMPANY_A}:message-isolation-fixture"
         self.addCleanup(frappe.db.delete, NOTIFICATION, {"name": key})

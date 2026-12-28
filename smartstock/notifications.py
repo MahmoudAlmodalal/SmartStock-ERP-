@@ -52,7 +52,15 @@ def queue_dispatched(company_id: str, order) -> None:
     row = frappe.db.get_value(COMPANY, company_id, ["notify_dispatch", "contact_email"], as_dict=True)
     if not row or not row.notify_dispatch or not row.contact_email:
         return
-    queue_message(company_id, "order_dispatched", f"{company_id}:order_dispatched:{order.name}", row.contact_email, f"Order {order.portal_reference} was dispatched.")
+    key = f"{company_id}:order_dispatched:{order.name}"
+    queued = queue_message(company_id, "order_dispatched", key, row.contact_email,
+                           f"Order {order.portal_reference} was dispatched.")
+    if (queued and frappe.conf.get("smartstock_immediate_dispatch") is True
+            and frappe.conf.get("smartstock_notification_channel")
+            and not frappe.conf.get("smartstock_migration_target")):
+        # Send only the key to Redis. A scheduler scan recovers committed
+        # pending rows if the worker is unavailable after dispatch.
+        frappe.enqueue("smartstock.notifications.deliver", key=key, enqueue_after_commit=True, queue="short")
 
 
 def queue_message(company_id, event, key, recipient, message):
@@ -94,7 +102,9 @@ def _channel():
 
 def _locked(key: str):
     table = frappe.qb.DocType(NOTIFICATION)
-    rows = frappe.qb.from_(table).select(table.name, table.status, table.recipient, table.message).where(table.name == key).for_update().run(as_dict=True)
+    rows = frappe.qb.from_(table).select(
+        table.name, table.status, table.company, table.event, table.recipient, table.message
+    ).where(table.name == key).for_update().run(as_dict=True)
     return rows[0] if rows else None
 
 
@@ -113,6 +123,15 @@ def deliver(key: str) -> str:
     if not row or row.status != "pending":
         commit()
         return "skipped"
+    if row.event == "order_dispatched":
+        # A revoked opt-in or an address change must invalidate a queued
+        # destination even when a delayed worker picks up the original job.
+        contact = frappe.db.get_value(COMPANY, {"name": row.company, "active": 1, "notify_dispatch": 1},
+                                      "contact_email")
+        if not contact or contact != row.recipient:
+            frappe.db.set_value(NOTIFICATION, key, "status", "needs_check")
+            commit()
+            return "needs_check"
     frappe.db.set_value(NOTIFICATION, key, "status", "in_flight")
     commit()
     try:
