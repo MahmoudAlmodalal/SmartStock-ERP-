@@ -183,6 +183,10 @@ def current_shift(company_id, register_id):
     if latest:
         summary = json.loads(latest.summary)
         if _owns(latest, access, reg, currency):
+            if summary["review_required"] and frappe.db.get_value(
+                REVIEW, {"closing_event": f"{reg.company}-{summary['operation_ref']}"}, "name"
+            ):
+                summary.update(review_required=False, reviewed=True)
             return _response(summary, latest.sequence_no)
         if summary["status"] == "open":
             raise _conflict()

@@ -28,6 +28,7 @@ export type PosShift = Scope & {
   paid_in: string;
   paid_out: string;
   review_required: boolean;
+  reviewed?: boolean;
   operation_ref?: string;
   checkouts: (Basket & { operation_ref: string; cash: string; card: string; payment_entries: string[] })[];
 };

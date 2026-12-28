@@ -105,6 +105,9 @@ class TestRegister(IntegrationTestCase):
                     self.assertEqual(decision["difference"], "-10.00")
                     self.assertEqual(pos.pending_variances(COMPANY_A, register)["pending"], [])
                 self.assertEqual(pos.close_shift(close), closed)
+                current = pos.current_shift(COMPANY_A, register)
+                self.assertTrue(current["reviewed"])
+                self.assertFalse(current["review_required"])
             with self.assertRaises(frappe.ValidationError):
                 doc = frappe.get_doc(pos.EVENT, f"{COMPANY_A}-{payment['operation_ref']}")
                 doc.summary = "{}"

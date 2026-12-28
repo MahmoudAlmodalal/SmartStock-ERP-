@@ -45,15 +45,16 @@ const variances = ref<Variance[]>();
 const notes = ref<Record<string, string>>({});
 const pendingReview = ref<Resolution>();
 const reviewed = ref("");
+async function readReviews() {
+  variances.value = undefined;
+  const result = await pos.variances(scope.value);
+  if (result.company_id !== props.companyId || result.register_id !== registerId.value ||
+      result.currency !== current.value?.currency || !Array.isArray(result.pending)) throw new Error();
+  variances.value = result.pending;
+}
 function loadReviews() {
-  return run(async () => {
-    variances.value = undefined;
-    reviewed.value = "";
-    const result = await pos.variances(scope.value);
-    if (result.company_id !== props.companyId || result.register_id !== registerId.value ||
-        result.currency !== current.value?.currency || !Array.isArray(result.pending)) throw new Error();
-    variances.value = result.pending;
-  });
+  reviewed.value = "";
+  return run(readReviews);
 }
 function resolveReview(ref?: string) {
   return run(async () => {
@@ -84,6 +85,7 @@ function resolveReview(ref?: string) {
     }
     sessionStorage.removeItem(reviewSlot.value);
     pendingReview.value = undefined;
+    if (!variances.value?.length) await readReviews();
   });
 }
 const terminalValid = computed(() => /^[A-Za-z0-9][A-Za-z0-9._/-]{2,63}$/.test(terminal.value) &&
@@ -306,6 +308,7 @@ function closeShift() {
           · {{ t("pos.difference") }} <bdi dir="ltr">{{ money(shift.card_difference) }}</bdi>
         </p>
         <p v-if="shift.review_required" data-test="pos-review" role="alert">{{ t("pos.review") }}</p>
+        <p v-else-if="shift.reviewed" role="status">{{ t("pos.reviewed") }}</p>
       </div>
       <div v-if="shift.status === 'open'" class="panel space-y-4">
         <form class="flex flex-wrap items-end gap-3" @submit.prevent="findOrder">

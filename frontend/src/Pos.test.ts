@@ -89,10 +89,13 @@ describe("point of sale", () => {
     const body = JSON.parse(fetchMock.mock.calls[3][1].body);
     expect(body).toMatchObject({ ...scope, close_ref: "close-A", resolution: "See Finance note 28" });
     reply({ ...body, reviewer: "cashier", difference: "-10.00" });
+    reply({ ...scope, currency: "EUR", pending: [{ close_ref: "next", cashier: "other", shift_id: "NEXT-SHIFT",
+      difference: "-1.00", card_difference: "0.00", counted_cash: "90.00", counted_card: "0.00" }] });
     find("pos-retry-review").click();
     await settle();
     expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual(body);
-    expect(find("pos-resolution")).toBeNull();
+    expect(root.textContent).toContain("NEXT-SHIFT");
+    expect(find("pos-resolution").value).toBe("");
     expect(find("pos-resolution-done")).toBeTruthy();
   });
 

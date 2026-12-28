@@ -313,3 +313,20 @@ def test_discrepancy_review_is_independent_and_preserves_original_counts(storage
         pos.resolve_variance(review)
     monkeypatch.setattr(pos, "_require_company_access", lambda *a, **k: ACCESS)
     assert pos.close_shift(close) == snapshot
+
+
+def test_cashier_sees_resolution_on_refresh_without_changing_recorded_close(storage, monkeypatch):
+    shift = pos.open_shift(command(opening_float="100"))
+    close = command(shift_id=shift["shift_id"], counted_cash="90")
+    original = pos.close_shift(close)
+    lookup = storage.get_value
+    def resolved(dt, filters, *args, **kwargs):
+        if dt == pos.REVIEW and filters == {"closing_event": COMPANY + "-" + close["operation_ref"]}:
+            return "REVIEW-1"
+        return lookup(dt, filters, *args, **kwargs)
+    monkeypatch.setattr(storage, "get_value", resolved)
+    current = pos.current_shift(COMPANY, REGISTER)
+    assert not current["review_required"] and current["reviewed"]
+    assert current["difference"] == "-10.00"
+    assert pos.close_shift(close) == original
+    assert original["review_required"]
