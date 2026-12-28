@@ -28,3 +28,32 @@ Component quarantine, replacement and inspected returns use the disabled `SmartS
 Membership changes require an active company and preserve an active owner. Invitations are time-limited, company-scoped and audited. Production sessions use secure, HTTP-only, host-only cookies and Frappe CSRF protection for writes. Protect sign-in and reset from abusive volume, support optional MFA where configured, restrict uploads and exports to business need, and redact credentials and buyer data from operational logs. [Tenant isolation strategy](tenant-isolation.md) · [API specification](../api/specification.md)
 
 SS-18 core (`smartstock/security_recovery.py`): every operation exposed by `smartstock/api/v1.py` is registered with its methods, audience, kind, any-of capabilities, sensitivity and export-grant requirement, and unit tests fail if an exposed operation is unregistered or drifts. `authorize_operation` combines the registry with session checks (site/user binding, cookie flags, idle/absolute expiry, CSRF, step-up for sensitive operations) and revalidation against freshly read membership, so revocation denies the next write or download. Backup manifest/checksum verification, the restore checklist, retention/deletion policy and performance budgets are in [recovery policy](recovery-policy.md). Wiring the gate into every handler and proving it on a deployed site remain open.
+
+## Branch approval checks
+
+For a synthetic company, set the following private site configuration. Replace
+the sample IDs with that company's IDs. Both approval endpoints read current
+membership, user status and active warehouse assignments. Branch staff must
+be assigned to at least one of the branch's warehouses. A missing, inactive
+or cross-company warehouse disables that branch for approval checks.
+
+```json
+{
+  "smartstock_branches": {"company-id": {"east": {"active": true, "warehouses": ["warehouse-id"]}}},
+  "smartstock_approval_limits": {"company-id": [
+    {"operation": "purchase_order", "currency": "EUR", "branch_id": "east", "role": "Branch Manager", "max_amount": "500"}
+  ]},
+  "smartstock_approval_delegations": {"company-id": [
+    {"operation": "purchase_order", "currency": "EUR", "branch_id": "east", "delegator": "manager@example.test",
+     "delegate": "supervisor@example.test", "starts_at": "2026-12-01T08:00:00+01:00",
+     "ends_at": "2026-12-08T08:00:00+01:00", "max_amount": "200", "revoked": false}
+  ]}
+}
+```
+
+An exception requires independent approval. The requester cannot use their
+own authority or delegate it to approve their own request. Only one active,
+matching delegation can extend an eligible supervisor's authority. The
+endpoints return decisions for routing. Each posting service must obtain
+the requester and amounts from the underlying document and recheck them
+at the time of posting.

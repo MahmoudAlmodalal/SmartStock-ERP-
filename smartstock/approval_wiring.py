@@ -3,11 +3,12 @@
 Persistence/API layer for issue #37. Memberships are re-read on every call
 (immediate revocation), approval limits come from site config
 ``smartstock_approval_limits`` keyed by company id (or ``"*"``), and an
-unconfigured operation is denied, never unlimited. Membership rows carry no
-branch assignments yet, so branch-scoped requests fail closed for
-non-company-wide roles until branch assignment fields land.
+unconfigured operation is denied. Branch scope is derived from current
+warehouse assignments. These checks do not authorize a subsequent write.
 """
 
+from dataclasses import replace
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 import frappe
@@ -16,9 +17,11 @@ from smartstock.access import AccessError, require_company_access
 from smartstock.approval_policy import (
     ApprovalLimit,
     ApprovalRequest,
+    COMPANY_WIDE_ROLES,
+    Decision,
+    Delegation,
     MembershipState,
     audit_event,
-    eligible_approvers,
     evaluate_approval,
 )
 
@@ -62,6 +65,8 @@ def parse_limits(config, company_id):
             continue
         branch_id = row.get("branch_id")
         role = row.get("role")
+        if any(v is not None and (not isinstance(v, str) or not v.strip()) for v in (branch_id, role)):
+            continue
         limits.append(
             ApprovalLimit(
                 company_id=company_id,
@@ -81,7 +86,7 @@ def parse_request(body, *, company_id, default_requester):
     operation = body.get("operation")
     currency = body.get("currency")
     requester = body.get("requester") or default_requester
-    branch_id = body.get("branch_id") or None
+    branch_id = body.get("branch_id")
     try:
         amount = Decimal(str(body.get("amount")))
     except (InvalidOperation, ValueError):
@@ -92,7 +97,7 @@ def parse_request(body, *, company_id, default_requester):
         raise AccessError("validation_error", 400, "Invalid request.", {"currency": "Required."})
     if not isinstance(requester, str) or not requester:
         raise AccessError("validation_error", 400, "Invalid request.", {"requester": "Required."})
-    if branch_id is not None and not isinstance(branch_id, str):
+    if branch_id is not None and (not isinstance(branch_id, str) or not branch_id.strip()):
         raise AccessError("validation_error", 400, "Invalid request.", {"branch_id": "Expected text."})
     return ApprovalRequest(
         company_id=company_id,
@@ -105,12 +110,37 @@ def parse_request(body, *, company_id, default_requester):
     )
 
 
-def _fresh_members(company_id):
+def _branch_members(company_id, branch_id, rows):
+    config = frappe.conf.get("smartstock_branches")
+    branches = config.get(company_id) if isinstance(config, dict) else None
+    branch = branches.get(branch_id) if isinstance(branches, dict) else None
+    if not isinstance(branch, dict) or branch.get("active") is not True:
+        return None
+    warehouses = branch.get("warehouses")
+    if not isinstance(warehouses, list) or not warehouses or not all(
+        isinstance(name, str) and name.strip() for name in warehouses
+    ):
+        return None
+    valid = {r.name for r in frappe.db.get_all(
+        "SmartStock Warehouse", filters={"name": ["in", warehouses], "company": company_id, "active": 1},
+        fields=["name"],
+    )}
+    if valid != set(warehouses) or not rows:
+        return None
+    assignments = frappe.db.get_all(
+        "SmartStock Warehouse Assignment",
+        filters={"warehouse": ["in", sorted(valid)], "membership": ["in", [r.name for r in rows]]},
+        fields=["membership", "warehouse"],
+    )
+    return {r.membership for r in assignments if r.warehouse in valid}
+
+
+def _fresh_members(company_id, branch_id=None):
     company_active = frappe.db.get_value(COMPANY, company_id, "active") == 1
     rows = frappe.db.get_all(
         MEMBERSHIP,
         filters={"company": company_id},
-        fields=["user", "company", "role", "active"],
+        fields=["name", "user", "company", "role", "active"],
     )
     users = {row.user for row in rows}
     enabled = {}
@@ -119,18 +149,69 @@ def _fresh_members(company_id):
             "User", filters={"name": ["in", sorted(users)]}, fields=["name", "enabled"]
         ):
             enabled[user.name] = user.enabled == 1
-    return tuple(
-        membership_state(
+    assigned = _branch_members(company_id, branch_id, rows) if branch_id else set()
+    if assigned is None:
+        return ()
+    members = []
+    for r in rows:
+        member = membership_state(
             {"user": r.user, "company": r.company, "role": r.role, "active": r.active},
             company_active=company_active,
             user_enabled=enabled.get(r.user, False),
         )
-        for r in rows
-    )
+        if branch_id and r.name in assigned:
+            member = replace(member, branch_ids=frozenset({branch_id}))
+        members.append(member)
+    return tuple(members)
 
 
 def _limits(company_id):
     return parse_limits(frappe.conf.get("smartstock_approval_limits"), company_id)
+
+
+def _delegations(request, now):
+    config = frappe.conf.get("smartstock_approval_delegations")
+    rows = config.get(request.company_id) if isinstance(config, dict) else None
+    if not isinstance(rows, list) or not request.branch_id:
+        return ()
+    grants = []
+    for row in rows:
+        if (not isinstance(row, dict) or row.get("revoked") is not False
+                or row.get("branch_id") != request.branch_id or row.get("operation") != request.operation
+                or row.get("currency") != request.currency
+                or not all(isinstance(row.get(k), str) and row[k] for k in ("delegator", "delegate"))):
+            continue
+        try:
+            start = datetime.fromisoformat(row["starts_at"])
+            end = datetime.fromisoformat(row["ends_at"])
+            cap = Decimal(str(row["max_amount"]))
+            if not start <= now < end or not cap.is_finite() or cap <= 0:
+                continue
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            continue
+        grants.append(Delegation(row["delegator"], row["delegate"], request.company_id, start, end,
+                                 request.branch_id, frozenset({request.operation}), cap))
+    return tuple(grants)
+
+
+def _decisions(request):
+    members = {m.user: m for m in _fresh_members(request.company_id, request.branch_id)}
+    limits = _limits(request.company_id)
+    now = datetime.now(timezone.utc)
+    grants = _delegations(request, now)
+    for user, member in members.items():
+        if user == request.requester:
+            yield user, Decision(False, "self_approval_forbidden")
+            continue
+        direct = evaluate_approval(request, member, limits)
+        available = [g for g in grants if g.delegate == user]
+        if (direct.allowed or len(available) != 1 or "approve_operations" not in member.capabilities
+                or (member.role not in COMPANY_WIDE_ROLES and request.branch_id not in member.branch_ids)):
+            yield user, direct
+            continue
+        delegator = members.get(available[0].delegator)
+        yield user, evaluate_approval(request, member, limits, delegator=delegator,
+                                      delegations=available, now=now)
 
 
 def check_approval(body):
@@ -139,9 +220,7 @@ def check_approval(body):
         raise AccessError("validation_error", 400, "Invalid request.")
     access = require_company_access(body.get("company_id") or "")
     request = parse_request(body, company_id=access.company_id, default_requester=access.actor)
-    members = _fresh_members(access.company_id)
-    approver = next((m for m in members if m.user == access.actor), None)
-    decision = evaluate_approval(request, approver, _limits(access.company_id))
+    decision = dict(_decisions(request)).get(access.actor, Decision(False, "approver_not_active_member"))
     return {
         "allowed": decision.allowed,
         "reason": decision.reason,
@@ -176,9 +255,6 @@ def list_eligible_approvers(company_id, operation, amount, currency, requester=N
         company_id=access.company_id,
         default_requester=access.actor,
     )
-    members = _fresh_members(access.company_id)
     return {
-        "eligible_approvers": list(
-            eligible_approvers(request, members, _limits(access.company_id))
-        )
+        "eligible_approvers": [user for user, decision in _decisions(request) if decision.allowed]
     }
