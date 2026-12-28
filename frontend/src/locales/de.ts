@@ -460,6 +460,7 @@ const de: typeof en = {
   navLabel: "Hauptnavigation",
   navPos: "Kassenplatz",
   pos: {
+    terminalTotal: "Brutto-Kartenzahlungen laut Terminal",
     summary: "Zahlungsübersicht · Kein Kassenbon",
     register: "Kasse",
     refresh: "Kasse aktualisieren",

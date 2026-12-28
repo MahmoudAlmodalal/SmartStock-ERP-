@@ -36,6 +36,7 @@ class TestReportQueries(unittest.TestCase):
         ).fetchall()
         for target, attr, replacement in (
             (stock_report.frappe, "db", self.db),
+            (stock_report.frappe, "conf", {}),
             (stock_report.frappe, "get_cached_value", Mock(return_value="EUR")),
             (stock_report, "_require", Mock(return_value=self.access)),
         ):
@@ -77,6 +78,15 @@ class TestReportQueries(unittest.TestCase):
                     "total_on_hand", "total_reserved", "total_unavailable", "stock_value", "currency",
                 )), totals)
                 self.assertEqual(self.db.sql.call_count, 2)
+        stock_report.frappe.conf["smartstock_interwarehouse"] = {COMPANY_A: {"transit": "truck", "received": "other"}}
+        self.conn.executescript("""
+            INSERT INTO tabWarehouse VALUES ('truck','A','Transfer Transit',0),('other','B','Transfer Inbound',0);
+            INSERT INTO tabBin VALUES ('truck','ram',2,0,10),('other','ram',25,0,125);
+        """)
+        self.access.capabilities = ("manage_catalog",)
+        self.assertEqual(tuple(stock_report.stock_totals(COMPANY_A).values()), ("10", "1", "3", "50.25", "EUR"))
+        self.access.capabilities = ("view_stock",)
+        self.assertEqual(stock_report.stock_report(COMPANY_A)["rows"], 0)
 
     def test_aggregate_each_native_document_once_and_exclude_cancelled_or_unrelated_documents(self):
         self.conn.executescript("""

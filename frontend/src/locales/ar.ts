@@ -460,6 +460,7 @@ const ar: typeof en = {
   navLabel: "التنقل الرئيسي",
   navPos: "نقطة البيع",
   pos: {
+    terminalTotal: "إجمالي مدفوعات البطاقة حسب جهاز الدفع",
     summary: "ملخص الدفعة · نسخة غير ضريبية",
     register: "صندوق البيع",
     refresh: "تحديث الصندوق",

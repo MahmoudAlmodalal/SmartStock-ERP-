@@ -22,3 +22,8 @@ fail without truncation. Existing CSV permissions remain unchanged.
 Check a synthetic sale, pick and quarantine movement against the CSV and ERPNext
 before relying on the totals. Confirm revoking the export grant denies the next
 document request. The native fixture test is `smartstock.test_stock_documents`.
+
+For company-wide stock viewers, the three configured transfer buffers
+remain in on-hand stock and valuation throughout transit. The report
+marks their units unavailable until release to a shelf. Ordinary assigned
+employees retain their existing shelf scope.

@@ -43,8 +43,12 @@ configuration or cashier. A replacement cashier opens a new shift.
    investigate the device before recording or initiating another payment.
 4. Verify submitted Payment Entries against ERPNext and physical tender
    totals. Printing or reopening a historical result must not charge again.
-5. Count cash and close. A discrepancy records a review flag and the signed
-   difference. Retain the close result for independent review. Expected
+5. Count cash and enter the gross card total from the independent terminal
+   when card sales exist. Send this decimal string as `counted_card` on
+   close. A discrepancy records a review flag and the signed cash and card
+   differences. Closing checks each Payment Entry against the original
+   journal, company, currency and amount. A missing or cancelled entry blocks
+   closing. Retain the close result for independent review. Expected
    cash includes opening float, cash collected and net drawer movements.
    Exclude returns or external reversals from this rehearsal.
 

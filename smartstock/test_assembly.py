@@ -646,6 +646,8 @@ class TestAssemblyToOrder(IntegrationTestCase):
                 assembly_inspections.record({**inspection, "operation_reference": str(uuid4()), "checks": failed})
                 self.assertEqual(code(self, lambda: dispatch_order(shipment)), "assembly_dispatch_inspection")
                 stale = [dict(check, result="pass") for check in failed]
+                second_failure = [dict(check, evidence_reference="FIXTURE-SECOND-FAILURE") for check in failed]
+                assembly_inspections.record({**inspection, "operation_reference": str(uuid4()), "checks": second_failure})
                 self.assertEqual(code(self, lambda: assembly_inspections.record(
                     {**inspection, "checks": stale})), "validation_error")
                 self.assertFalse(assembly_inspections.latest(COMPANY_A, order)["latest"]["passed"])

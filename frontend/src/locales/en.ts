@@ -458,6 +458,7 @@ export default {
   navLabel: "Main navigation",
   navPos: "Point of sale",
   pos: {
+    terminalTotal: "Gross card receipts on terminal",
     summary: "Payment summary · Non-fiscal copy",
     register: "Register",
     refresh: "Refresh register",

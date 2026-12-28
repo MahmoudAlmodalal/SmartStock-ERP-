@@ -113,6 +113,8 @@ def test_open_is_recoverable_and_scope_is_checked_on_every_read_and_replay(stora
 
 def test_movements_and_close_are_counted_once_and_old_shift_cannot_be_reused(storage):
     shift = pos.open_shift(command(opening_float="200"))["shift_id"]
+    with pytest.raises(AccessError):
+        pos.record_movement(command(shift_id=shift, kind="paid_out", reason="Excess", amount="201"))
     request = command(shift_id=shift, kind="paid_in", reason="Float", amount="50.00")
     first = pos.record_movement(request)
     assert first["expected_cash"] == "250.00"
@@ -162,7 +164,7 @@ def dispatched(storage, monkeypatch):
             )
         return storage.get_value(doctype, filters, *args, **kwargs)
 
-    monkeypatch.setattr(pos.frappe, "db", SimpleNamespace(get_value=read))
+    monkeypatch.setattr(pos.frappe, "db", SimpleNamespace(get_value=read, sql=lambda *a: storage.sql(*a)))
     monkeypatch.setattr(
         pos.frappe,
         "get_doc",
@@ -216,7 +218,15 @@ def test_split_checkout_is_idempotent_and_close_excludes_card(dispatched, storag
     assert first["checkouts"][0]["payment_entries"] == ["PE-1", "PE-2"]
     assert first["checkouts"][0]["external_order_id"] == "SO-123"
     assert pos.complete_checkout(request) == first
-    closed = pos.close_shift(command(shift_id=shift, counted_cash="720.00"))
+    close = command(shift_id=shift, counted_cash="720.00", counted_card="100")
+    storage.sql = lambda *args: []
+    with pytest.raises(AccessError):
+        pos.close_shift(close)
+    storage.sql = lambda *args: [
+        (f"PE-{i}", dispatched.name, p["payment_method"], p["amount"], p["operation_reference"])
+        for i, p in enumerate(payments, 1)
+    ]
+    closed = pos.close_shift(close)
     assert not closed["review_required"]
     assert pos.result(COMPANY, REGISTER, request["operation_ref"]) == first
     assert [(p["payment_method"], p["amount"]) for p in payments] == [

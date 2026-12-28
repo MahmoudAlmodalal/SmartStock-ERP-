@@ -66,3 +66,11 @@ def test_pdf_never_returns_truncated_report(scope):
     with pytest.raises(AccessError) as too_large:
         stock_report.stock_report_document(COMPANY_A, "pdf", "de")
     assert too_large.value.status == 413
+
+
+def test_malformed_grant_list_does_not_enable_download(scope):
+    company, site = scope
+    site.conf["smartstock_export_grant_users"] = [ACTOR, None]
+    assert not stock_report.document_export_enabled(company)
+    with pytest.raises(AccessError):
+        stock_report.stock_report_document(COMPANY_A, "xlsx", "de")

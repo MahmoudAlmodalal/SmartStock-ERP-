@@ -24,6 +24,8 @@ async function printSummary(row: PosShift["checkouts"][number]) {
 }
 const opening = ref("");
 const counted = ref("");
+const terminalTotal = ref("");
+const needsTerminalTotal = computed(() => !!shift.value && amount(shift.value.card_sales) !== "0.00");
 const movement = ref("");
 const kind = ref<"paid_in" | "paid_out">("paid_in");
 const reason = ref("");
@@ -48,7 +50,7 @@ const canCharge = computed(() => splitMatches.value && (!hasCard.value || (termi
 watch([cash, card, terminal], () => { confirmed.value = false; }, { flush: "sync" });
 watch(order, () => { basket.value = undefined; }, { flush: "sync" });
 function resetForms() {
-  opening.value = counted.value = movement.value = reason.value = "";
+  opening.value = counted.value = terminalTotal.value = movement.value = reason.value = "";
   order.value = cash.value = card.value = terminal.value = "";
   basket.value = undefined;
   kind.value = "paid_in";
@@ -164,8 +166,11 @@ function record() {
 }
 function closeShift() {
   const value = amount(counted.value);
+  const cardTotal = amount(terminalTotal.value);
+  if (needsTerminalTotal.value && !cardTotal) return;
   if (value && shift.value?.shift_id)
-    submit({ method: "close_pos_shift", shift_id: shift.value.shift_id, counted_cash: value });
+    submit({ method: "close_pos_shift", shift_id: shift.value.shift_id, counted_cash: value,
+      ...(cardTotal && { counted_card: cardTotal }) });
 }
 </script>
 
@@ -214,6 +219,10 @@ function closeShift() {
         <p v-if="shift.status === 'closed'" class="mt-3">
           {{ t("pos.counted") }} <bdi dir="ltr">{{ money(shift.counted_cash!) }}</bdi>
           · {{ t("pos.difference") }} <bdi dir="ltr">{{ money(shift.difference!) }}</bdi>
+        </p>
+        <p v-if="shift.counted_card && shift.card_difference">
+          {{ t("pos.terminalTotal") }} <bdi dir="ltr">{{ money(shift.counted_card) }}</bdi>
+          · {{ t("pos.difference") }} <bdi dir="ltr">{{ money(shift.card_difference) }}</bdi>
         </p>
         <p v-if="shift.review_required" data-test="pos-review" role="alert">{{ t("pos.review") }}</p>
       </div>
@@ -272,7 +281,12 @@ function closeShift() {
             <input class="field" dir="ltr" inputmode="decimal" required data-test="pos-count" v-model="counted" />
           </label>
           <p v-if="amount(counted) && amount(counted) !== shift.expected_cash" role="alert">{{ t("pos.review") }}</p>
-          <button class="action" data-test="pos-close" :disabled="!amount(counted)">{{ t("pos.close") }}</button>
+          <label class="block">{{ t("pos.terminalTotal") }} · {{ current.currency }}
+            <input class="field" dir="ltr" inputmode="decimal" :required="needsTerminalTotal"
+              data-test="pos-terminal-total" v-model="terminalTotal" />
+          </label>
+          <p v-if="amount(terminalTotal) && amount(terminalTotal) !== shift.card_sales" role="alert">{{ t("pos.review") }}</p>
+          <button class="action" data-test="pos-close" :disabled="!amount(counted) || (needsTerminalTotal && !amount(terminalTotal))">{{ t("pos.close") }}</button>
         </form>
       </div>
       <section v-if="shift.checkouts.length" class="panel">

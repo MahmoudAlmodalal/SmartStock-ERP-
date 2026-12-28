@@ -65,6 +65,8 @@ class ParseRequest(unittest.TestCase):
 
 class LiveDecisions(unittest.TestCase):
     def run_check(self, body, members, actor="owner@example.com"):
+        if body.get("requester") == "buyer@example.com":
+            members = [*members, member("buyer@example.com", "Purchaser")]
         access = Row(actor=actor, company_id=COMPANY)
         db = Mock()
         db.get_value.return_value = 1

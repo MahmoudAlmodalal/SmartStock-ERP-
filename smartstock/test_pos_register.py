@@ -73,7 +73,16 @@ class TestRegister(IntegrationTestCase):
             self.assertEqual(
                 [(entry.docstatus, entry.received_amount) for entry in entries], [(1, 200), (1, 800)]
             )
-            closed = pos.close_shift(dict(scope, operation_ref=str(uuid4()), counted_cash="970"))
+            close = dict(scope, operation_ref=str(uuid4()), counted_cash="970", counted_card="198")
+            frappe.db.savepoint("cancelled_terminal")
+            try:
+                frappe.db.set_value("Payment Entry", entries[0].name, "docstatus", 2)
+                with self.assertRaises(AccessError):
+                    pos.close_shift(close)
+            finally:
+                frappe.db.rollback(save_point="cancelled_terminal")
+            closed = pos.close_shift(close)
+            self.assertEqual(closed["card_difference"], "-2.00")
             self.assertEqual(closed["expected_cash"], "980.00")
             self.assertEqual(closed["difference"], "-10.00")
             self.assertTrue(closed["review_required"])

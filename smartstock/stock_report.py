@@ -44,12 +44,22 @@ _STOCK = """
     JOIN `tabBin` b ON b.warehouse = q.name
     JOIN `tabSmartStock Company Product` p ON p.item = b.item_code AND p.company = %(company)s
     WHERE %(all_warehouses)s = 1 AND q.company = %(erp_company)s
-      AND q.warehouse_name = %(quarantine)s AND q.is_group = 0 AND b.actual_qty > 0
+      AND (q.warehouse_name = %(quarantine)s
+           OR q.name IN (%(outbound)s, %(in_transit)s, %(inbound)s))
+      AND q.is_group = 0 AND b.actual_qty > 0
+      AND NOT EXISTS (SELECT 1 FROM `tabSmartStock Location` l WHERE l.erpnext_warehouse = q.name)
 """
 
 
 def _scope(company):
+    config = frappe.conf.get("smartstock_interwarehouse")
+    route = config.get(company.company_id) if isinstance(config, dict) else None
+    def buffer(key):
+        name = route.get(key) if isinstance(route, dict) else None
+        return name if isinstance(name, str) and name else None
+
     return {
+        "outbound": buffer("reserved"), "in_transit": buffer("transit"), "inbound": buffer("received"),
         "company": company.company_id, "erp_company": company.erpnext_company,
         "membership": company.membership, "all_warehouses": int("manage_catalog" in company.capabilities),
         "quarantine": QUARANTINE,
@@ -94,10 +104,13 @@ def _stock_lines(company, limit=None):
 
 
 def document_export_enabled(company):
+    configured = frappe.conf.get("smartstock_export_grant_users")
+    grants = _config_users(frappe.conf, "smartstock_export_grant_users")
     return bool(
         "view_stock" in company.capabilities
         and {"manage_memberships", "manage_non_owner_memberships"}.intersection(company.capabilities)
-        and company.actor in _config_users(frappe.conf, "smartstock_export_grant_users")
+        and isinstance(configured, list) and all(isinstance(user, str) and user in grants for user in configured)
+        and company.actor in grants
     )
 
 

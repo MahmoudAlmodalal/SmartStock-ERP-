@@ -203,7 +203,9 @@ def _opening_stock(export: dict[str, Any]) -> list[dict]:
         movements = frappe.get_all("Stock Ledger Entry", filters=filters,
                                    fields=["item_code", "warehouse", "qty_after_transaction", "stock_value_difference"])
         entries = frappe.get_all("GL Entry", filters=filters, fields=["account", "debit", "credit"])
-        if not opening_ledgers_match(balances, account, movements, entries):
+        from erpnext.stock import get_warehouse_account_map
+        accounts = {name: warehouse.account for name, warehouse in get_warehouse_account_map(company).items()}
+        if not opening_ledgers_match(balances, account, movements, entries, accounts):
             raise MigrationRefused(f"The opening ledger differs from approved balances for company {company_id}.")
         results.append({"company_id": company_id, "stock_reconciliation": document.name, "lines": len(balances),
                         "value": str(total), "stock_ledger_rows": len(movements), "general_ledger_rows": len(entries)})

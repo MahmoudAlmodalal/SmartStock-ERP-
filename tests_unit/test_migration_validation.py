@@ -65,7 +65,12 @@ class OpeningLedgersTest(unittest.TestCase):
         ]
 
     def matched(self):
-        return opening_ledgers_match(self.expected, "Offset", self.movements, self.entries)
+        return opening_ledgers_match(self.expected, "Offset", self.movements, self.entries,
+                                     {"A1": "Stock A", "B1": "Stock B"})
+
+    def test_debit_must_reconcile_to_each_warehouse_account(self):
+        self.entries[0]["account"] = "Stock B"
+        self.assertFalse(self.matched())
 
     def test_exact_native_quantity_value_and_account(self):
         self.assertTrue(self.matched())

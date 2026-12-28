@@ -86,3 +86,10 @@ def test_inactive_branch_blocks_company_wide_approver(policy):
     config["smartstock_branches"][COMPANY][BRANCH]["active"] = False
     assert not api.check_approval(BODY)["allowed"]
     assert not api.list_eligible_approvers(**BODY)["eligible_approvers"]
+
+
+@pytest.mark.parametrize("requester", ["manager ", "SUPERVISOR", "unknown"])
+def test_invalid_requesters_cannot_supply_an_independent_identity(policy, requester):
+    request = dict(BODY, requester=requester)
+    assert not api.check_approval(request)["allowed"]
+    assert not api.list_eligible_approvers(**request)["eligible_approvers"]

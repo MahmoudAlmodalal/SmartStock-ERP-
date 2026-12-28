@@ -262,7 +262,7 @@ def reconcile_opening_stock(expected_rows, observed_rows):
     )
 
 
-def opening_ledgers_match(balances, offset_account, movements, entries):
+def opening_ledgers_match(balances, offset_account, movements, entries, warehouse_accounts):
     """Compare one opening voucher's active native rows with its approved balances.
 
     Stock Reconciliation sets absolute quantities. On a fresh company the
@@ -272,6 +272,7 @@ def opening_ledgers_match(balances, offset_account, movements, entries):
     if not balances or not offset_account or len(movements) != len(balances):
         return False
     pending = dict(balances)
+    expected_debits = Counter()
     total = Decimal(0)
     for row in movements:
         expected = pending.pop((row.get("item_code"), row.get("warehouse")), None)
@@ -282,6 +283,10 @@ def opening_ledgers_match(balances, offset_account, movements, entries):
                 or _decimal(str(row.get("stock_value_difference"))) != qty * rate):
             return False
         total += qty * rate
+        account = warehouse_accounts.get(row["warehouse"])
+        if not account or account == offset_account:
+            return False
+        expected_debits[account] += qty * rate
     debits = credits = Decimal(0)
     for row in entries:
         account = row.get("account")
@@ -294,10 +299,11 @@ def opening_ledgers_match(balances, offset_account, movements, entries):
                 return False
             credits += credit
         else:
-            if debit <= 0 or credit != 0:
+            if debit <= 0 or credit != 0 or account not in expected_debits:
                 return False
+            expected_debits[account] -= debit
             debits += debit
-    return debits == credits == total
+    return debits == credits == total and not any(expected_debits.values())
 
 
 def opening_company_balances(opening_rows):

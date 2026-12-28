@@ -19,6 +19,7 @@ from smartstock.fixture_data import (
     WAREHOUSE_A2,
 )
 from smartstock.orders import _as_erpnext
+from smartstock.stock_report import stock_totals
 from smartstock.restore_fixture import FIXTURE_SITE
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import put_stock
@@ -76,11 +77,13 @@ class TestWarehouseTransfer(IntegrationTestCase):
                     with self.assertRaises(AccessError):
                         api.advance_transfer(_command(saved, "reserve"))
                 with acting_as(ADMINISTRATOR):
+                    original = stock_totals(COMPANY_A)
                     approve = _command(saved, "reserve")
                     saved = api.advance_transfer(approve)
                     self.assertEqual(api.advance_transfer(approve), saved)
                     self.assertEqual(_actual(source), before[0] - 4)
                     self.assertEqual(_actual(route["reserved"]), 4)
+                    self.assertEqual(stock_totals(COMPANY_A)["on_hand"], original["on_hand"])
                 with acting_as(BOTH_RECEIVER):
                     saved = api.advance_transfer(_command(saved, "prepare"))
                     saved = api.advance_transfer(_command(saved, "dispatch"))
@@ -98,6 +101,10 @@ class TestWarehouseTransfer(IntegrationTestCase):
                     with self.assertRaises(AccessError):
                         api.advance_transfer(_command(saved, "receive", quantity=3))
                 with acting_as(ADMINISTRATOR):
+                    held = stock_totals(COMPANY_A)
+                    self.assertEqual(held["on_hand"], original["on_hand"])
+                    self.assertEqual(held["value"], original["value"])
+                    self.assertEqual(float(held["unavailable"]), float(original["unavailable"]) + 4)
                     saved = api.advance_transfer(_command(saved, "clear", reason="Found intact in truck"))
                     self.assertEqual(_actual(route["transit"]), 3)
                 with acting_as(BOTH_RECEIVER):

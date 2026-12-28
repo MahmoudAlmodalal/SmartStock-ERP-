@@ -92,6 +92,21 @@ describe("point of sale", () => {
     expect(find("pos-review")).toBeTruthy();
   });
 
+  it("requires an independent terminal count when card receipts exist", async () => {
+    reply({ ...open, card_sales: "120.00" });
+    await mount();
+    await set("pos-count", "200");
+    expect(find("pos-close").disabled).toBe(true);
+    await set("pos-terminal-total", "117.50");
+    respond({ ...open, card_sales: "120.00", status: "closed", counted_cash: "200.00", difference: "0.00",
+      counted_card: "117.50", card_difference: "-2.50", review_required: true });
+    find("pos-close").click();
+    await settle();
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).counted_card).toBe("117.50");
+    expect(root.textContent).toContain("-2.50 EUR");
+    expect(find("pos-review")).toBeTruthy();
+  });
+
   it("checks the server first and requires a manual retry with the original reference if no entry exists", async () => {
     reply(open);
     await mount();

@@ -165,7 +165,8 @@ def _response(summary, sequence, *, write=False):
         ignore_permissions=True,
         for_update=write,
     ).run(as_dict=True)
-    return dict(summary, checkouts=[json.loads(row.details) for row in rows if row.sequence_no <= sequence])
+    return dict(summary, checkouts=[json.loads(row.details) for row in rows
+                                    if sequence is None or row.sequence_no <= sequence])
 
 
 def _conflict():
@@ -286,6 +287,8 @@ def record_movement(payload):
         )
         summary[move.kind] = str(Decimal(summary[move.kind]) + move.amount)
         change = move.amount if move.kind == "paid_in" else -move.amount
+        if Decimal(summary["expected_cash"]) + change < 0:
+            raise _invalid("amount", "Cash withdrawal exceeds the drawer balance.")
         summary["expected_cash"] = str(Decimal(summary["expected_cash"]) + change)
         return {
             "movement_id": move.movement_id,
@@ -298,8 +301,50 @@ def record_movement(payload):
     return _command(payload, "movement", {"kind", "amount", "reason"}, apply)
 
 
+def _verify_collections(summary, access, currency):
+    """Reconcile every journal tender to a still-submitted native receipt under lock."""
+    expected = {}
+    totals = {"card": Decimal(0), "cash": Decimal(0)}
+    for sale in _response(summary, None, write=True)["checkouts"]:
+        entries = iter(sale["payment_entries"])
+        for key, method in (("card", receivables.TERMINAL), ("cash", "cash")):
+            value = Decimal(sale[key])
+            if not value:
+                continue
+            entry = next(entries, None)
+            if not entry or entry in expected:
+                raise _conflict()
+            totals[key] += value
+            operation = str(uuid5(UUID(sale["operation_ref"]), method))
+            expected[entry] = (sale["order_id"], method, value, operation)
+        if next(entries, None) is not None:
+            raise _conflict()
+    if any(totals[key] != Decimal(summary[key + "_sales"]) for key in totals):
+        raise _conflict()
+    if not expected:
+        return
+    rows = frappe.db.sql("""
+        SELECT p.payment_entry, p.`order`, p.payment_method, p.amount, p.operation_reference
+          FROM `tabSmartStock Customer Payment` p
+          JOIN `tabPayment Entry` e ON e.name = p.payment_entry
+         WHERE p.company = %s AND e.company = %s AND p.currency = %s
+           AND p.payment_entry IN %s AND e.docstatus = 1
+           AND e.received_amount = p.amount AND e.paid_to_account_currency = p.currency
+           AND e.payment_type = 'Receive' AND e.party_type = 'Customer'
+         ORDER BY p.payment_entry FOR UPDATE
+    """, (access.company_id, access.erpnext_company, currency, tuple(expected)))
+    for entry, order, method, value, operation in rows:
+        if expected.pop(entry, None) != (order, method, Decimal(str(value)), operation):
+            raise _conflict()
+    if expected:
+        raise _conflict()
+
+
 def close_shift(payload):
     def apply(summary, access, reg, currency, data):
+        _verify_collections(summary, access, currency)
+        card_sales = Decimal(summary["card_sales"])
+        counted_card = _amount(data, "counted_card") if card_sales or "counted_card" in data else Decimal("0.00")
         rows = frappe.qb.get_query(
             EVENT,
             filters={
@@ -329,11 +374,14 @@ def close_shift(payload):
             status="closed",
             counted_cash=str(closed.counted_cash),
             difference=str(closed.difference),
-            review_required=closed.status == "review_required",
+            counted_card=str(counted_card),
+            card_difference=str(counted_card - card_sales),
+            review_required=closed.status == "review_required" or counted_card != card_sales,
         )
-        return {"counted_cash": summary["counted_cash"], "status": closed.status}
+        return {"counted_cash": summary["counted_cash"], "counted_card": str(counted_card),
+                "status": "review_required" if summary["review_required"] else closed.status}
 
-    return _command(payload, "close", {"counted_cash"}, apply)
+    return _command(payload, "close", {"counted_cash", "counted_card"}, apply)
 
 
 def _not_found():

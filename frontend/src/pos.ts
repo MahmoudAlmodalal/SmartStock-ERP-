@@ -14,6 +14,8 @@ export type PosShift = Scope & {
   opening_float: string;
   expected_cash: string;
   counted_cash: string | null;
+  counted_card?: string;
+  card_difference?: string;
   difference: string | null;
   cash_sales: string;
   card_sales: string;
@@ -30,7 +32,7 @@ export type Action =
       terminal_reference?: string; terminal_confirmed?: true }
   | { method: "open_pos_shift"; opening_float: string }
   | { method: "record_pos_movement"; shift_id: string; kind: "paid_in" | "paid_out"; amount: string; reason: string }
-  | { method: "close_pos_shift"; shift_id: string; counted_cash: string };
+  | { method: "close_pos_shift"; shift_id: string; counted_cash: string; counted_card?: string };
 export type Submission = Action & Scope & { operation_ref: string };
 
 export function amount(input: string): string | null {

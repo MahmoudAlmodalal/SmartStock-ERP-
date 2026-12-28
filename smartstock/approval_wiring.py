@@ -196,6 +196,11 @@ def _delegations(request, now):
 
 def _decisions(request):
     members = {m.user: m for m in _fresh_members(request.company_id, request.branch_id)}
+    requester = members.get(request.requester)
+    if not requester or not requester.usable:
+        for user in members:
+            yield user, Decision(False, "requester_not_active_member")
+        return
     limits = _limits(request.company_id)
     now = datetime.now(timezone.utc)
     grants = _delegations(request, now)

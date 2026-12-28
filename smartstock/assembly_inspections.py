@@ -83,17 +83,21 @@ def record(payload):
     if native and native != [serial]:
         raise AccessError("assembly_inspection_serial", 409, "The label does not match the native finished-device movement.")
 
-    existing = frappe.db.get_value(
+    history = frappe.db.get_values(
         INSPECTION, {"company": access.company_id, "work_order": build.name},
         ["device_serial", "checks_json"], as_dict=True, order_by="creation desc, name desc", for_update=True,
     )
-    if existing and existing.device_serial != serial:
-        raise AccessError("assembly_inspection_serial", 409, "The retest must use the original device label.")
-    if existing and checklist.passes:
+    for existing in history:
+        if existing.device_serial != serial:
+            raise AccessError("assembly_inspection_serial", 409, "The retest must use the original device label.")
+        if not checklist.passes:
+            break
         try:
             latest_checks = parse_pc_checklist(json.loads(existing.checks_json))
         except (TypeError, ValueError):
             raise AccessError("assembly_inspection_state", 409, "This inspection needs review.") from None
+        if latest_checks.passes:
+            break
         try:
             checklist.validate_retest(latest_checks)
         except ChecklistError as exc:
