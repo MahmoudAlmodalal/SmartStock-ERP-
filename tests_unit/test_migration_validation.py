@@ -10,6 +10,7 @@ import conftest  # noqa: F401
 from smartstock.migration_validation import (
     RELEASE_CRITERIA,
     evaluate_release_gate,
+    opening_ledgers_match,
     opening_company_balances,
     reconcile_company_balances,
     reconcile_opening_stock,
@@ -48,6 +49,46 @@ def all_passed(**overrides):
                 for criterion in RELEASE_CRITERIA}
     evidence.update(overrides)
     return evidence
+
+
+class OpeningLedgersTest(unittest.TestCase):
+    def setUp(self):
+        self.expected = {("ram", "A1"): (3, Decimal("21.25")), ("ssd", "B1"): (2, Decimal("7.10"))}
+        self.movements = [
+            dict(item_code="ram", warehouse="A1", qty_after_transaction=3, stock_value_difference=63.75),
+            dict(item_code="ssd", warehouse="B1", qty_after_transaction=2, stock_value_difference=14.2),
+        ]
+        self.entries = [
+            dict(account="Stock A", debit=63.75, credit=0),
+            dict(account="Stock B", debit=14.2, credit=0),
+            dict(account="Offset", debit=0, credit=77.95),
+        ]
+
+    def matched(self):
+        return opening_ledgers_match(self.expected, "Offset", self.movements, self.entries)
+
+    def test_exact_native_quantity_value_and_account(self):
+        self.assertTrue(self.matched())
+        self.movements[0]["warehouse"] = "B1"
+        self.assertFalse(self.matched())
+
+    def test_repeated_stock_line_cannot_collapse_into_one(self):
+        self.movements.append(self.movements[0].copy())
+        self.assertFalse(self.matched())
+
+    def test_matching_total_with_wrong_account_or_wrong_item_values_fails(self):
+        self.entries[-1]["account"] = "Unapproved"
+        self.assertFalse(self.matched())
+        self.entries[-1]["account"] = "Offset"
+        self.movements[0]["stock_value_difference"] = 63.76
+        self.movements[1]["stock_value_difference"] = 14.19
+        self.assertFalse(self.matched())
+
+    def test_unbalanced_or_empty_native_rows_fail(self):
+        self.entries[1]["debit"] = 14.19
+        self.assertFalse(self.matched())
+        self.entries.clear()
+        self.assertFalse(self.matched())
 
 
 class ValidateMigrationTest(unittest.TestCase):

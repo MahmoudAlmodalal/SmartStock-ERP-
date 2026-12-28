@@ -71,6 +71,16 @@ class TestMigration(IntegrationTestCase):
             rehearse(synthetic())
         self.assertEqual(counts(), before)
 
+    def test_string_flags_and_empty_exports_cannot_authorize_import(self):
+        before = counts()
+        for marker in ("false", "0", "true", 2):
+            with self.subTest(marker=marker), patch.dict(frappe.conf, {"smartstock_migration_target": marker}):
+                with self.assertRaisesRegex(MigrationRefused, "not marked"):
+                    rehearse(synthetic())
+        with self.assertRaisesRegex(MigrationRefused, "no_companies"):
+            rehearse({key: [] for key in synthetic()})
+        self.assertEqual(counts(), before)
+
     def test_live_accounting_delivery_must_be_off(self):
         frappe.conf.smartstock_accounting_destination = "x.y"
         self.addCleanup(frappe.conf.pop, "smartstock_accounting_destination", None)
@@ -337,7 +347,24 @@ class TestMigration(IntegrationTestCase):
             posted = ledger_ids()
             self.assertEqual(len(posted["Stock Ledger Entry"]), 2)
             self.assertTrue(posted["GL Entry"])
+            self.assertEqual(opening["stock_ledger_rows"], 2)
+            self.assertEqual(opening["general_ledger_rows"], len(posted["GL Entry"]))
             self.assertEqual(rehearse(e), first)
+
+            # A correct Bin and submitted opening by themselves cannot prove
+            # that the native accounting entry is still intact.
+            offset = frappe.db.get_value("GL Entry", {
+                "voucher_type": "Stock Reconciliation", "voucher_no": opening["stock_reconciliation"],
+                "account": account, "is_cancelled": 0,
+            })
+            self.assertTrue(offset)
+            frappe.db.savepoint("test_missing_offset")
+            try:
+                frappe.db.set_value("GL Entry", offset, "is_cancelled", 1)
+                with self.assertRaisesRegex(MigrationRefused, "opening ledger"):
+                    rehearse(e)
+            finally:
+                frappe.db.rollback(save_point="test_missing_offset")
 
             e["opening_stock"][0]["quantity"] = 4
             e["products"][0]["approved_rate"] = "99.99"

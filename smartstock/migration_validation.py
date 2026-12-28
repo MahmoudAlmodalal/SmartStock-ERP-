@@ -262,6 +262,44 @@ def reconcile_opening_stock(expected_rows, observed_rows):
     )
 
 
+def opening_ledgers_match(balances, offset_account, movements, entries):
+    """Compare one opening voucher's active native rows with its approved balances.
+
+    Stock Reconciliation sets absolute quantities. On a fresh company the
+    full value of those units must also appear as the change in stock value.
+    ERPNext returns native numeric fields as floats or decimals.
+    """
+    if not balances or not offset_account or len(movements) != len(balances):
+        return False
+    pending = dict(balances)
+    total = Decimal(0)
+    for row in movements:
+        expected = pending.pop((row.get("item_code"), row.get("warehouse")), None)
+        if not expected:
+            return False
+        qty, rate = expected
+        if (_decimal(str(row.get("qty_after_transaction"))) != qty
+                or _decimal(str(row.get("stock_value_difference"))) != qty * rate):
+            return False
+        total += qty * rate
+    debits = credits = Decimal(0)
+    for row in entries:
+        account = row.get("account")
+        debit = _decimal(str(row.get("debit")))
+        credit = _decimal(str(row.get("credit")))
+        if not account or debit is None or credit is None:
+            return False
+        if account == offset_account:
+            if credit <= 0 or debit != 0:
+                return False
+            credits += credit
+        else:
+            if debit <= 0 or credit != 0:
+                return False
+            debits += debit
+    return debits == credits == total
+
+
 def opening_company_balances(opening_rows):
     """Approved opening value per company, for the balance-account check."""
     discrepancies = []

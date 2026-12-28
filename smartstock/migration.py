@@ -13,6 +13,7 @@ from typing import Any
 import frappe
 
 from smartstock import amazon_orders, fixtures, migration_rules
+from smartstock.migration_validation import opening_ledgers_match, validate_migration
 from smartstock.catalog import UNIT_UOM
 from smartstock.orders import _as_erpnext
 
@@ -33,7 +34,8 @@ def commit() -> None:
 
 
 def _guard() -> None:
-    if not frappe.conf.get("smartstock_migration_target"):
+    target = frappe.conf.get("smartstock_migration_target")
+    if not (target is True or (type(target) is int and target == 1)):
         raise MigrationRefused("This site is not marked as a migration target (site config smartstock_migration_target).")
     if any(frappe.conf.get(key) for key in ("smartstock_accounting_destination", "smartstock_notification_channel", "smartstock_datev", "smartstock_operations_email")):
         raise MigrationRefused("Accounting and notification delivery must be off on a rehearsal target.")
@@ -196,15 +198,24 @@ def _opening_stock(export: dict[str, Any]) -> list[dict]:
             if not stock or Decimal(str(stock.actual_qty)) != qty or Decimal(str(stock.stock_value)) != qty * rate:
                 raise MigrationRefused(f"Opening stock reconciliation differs for {item} at {shelf}.")
             total += qty * rate
-        results.append({"company_id": company_id, "stock_reconciliation": document.name, "lines": len(balances), "value": str(total)})
+        filters = {"company": company, "voucher_type": "Stock Reconciliation",
+                   "voucher_no": document.name, "is_cancelled": 0}
+        movements = frappe.get_all("Stock Ledger Entry", filters=filters,
+                                   fields=["item_code", "warehouse", "qty_after_transaction", "stock_value_difference"])
+        entries = frappe.get_all("GL Entry", filters=filters, fields=["account", "debit", "credit"])
+        if not opening_ledgers_match(balances, account, movements, entries):
+            raise MigrationRefused(f"The opening ledger differs from approved balances for company {company_id}.")
+        results.append({"company_id": company_id, "stock_reconciliation": document.name, "lines": len(balances),
+                        "value": str(total), "stock_ledger_rows": len(movements), "general_ledger_rows": len(entries)})
     return results
 
 
 def rehearse(export: Any) -> dict[str, Any]:
     _guard()
-    report = migration_rules.preflight(export)
-    if not report["ok"]:
-        raise MigrationRefused(json.dumps({"preflight": report["errors"]}))
+    validation = validate_migration(export)
+    if not validation.ok:
+        raise MigrationRefused(json.dumps({"preflight": validation.errors}))
+    report = {"counts": validation.company_counts, "checksums": validation.checksums}
     frappe.db.savepoint("smartstock_migration")
     try:
         _check_target_company_identities(export)
