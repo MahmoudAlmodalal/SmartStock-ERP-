@@ -16,7 +16,13 @@ const results = [];
 const check = (name, ok) => { results.push([name, ok]); console.log(ok ? "PASS" : "FAIL", name); };
 
 async function open(user, locale = "en", reset = true, beforeNavigation) {
-  if (reset) await scenario({ reset: true });
+  if (reset) {
+    // A fixture reset invalidates every previous session. Close old tabs
+    // before changing identity so their background reads cannot overlap
+    // the new scenario. Multi-user tests explicitly keep reset=false.
+    await Promise.all(browser.contexts().map(context => context.close()));
+    await scenario({ reset: true });
+  }
   await scenario({ user });
   const context = await browser.newContext({ viewport: { width: 900, height: 1100 }, locale });
   const page = await context.newPage();
