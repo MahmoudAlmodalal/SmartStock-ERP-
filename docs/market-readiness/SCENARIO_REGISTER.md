@@ -8,7 +8,14 @@ prerequisites, steps, an expected outcome, evidence, dependencies and a
 priority, and it tracks implementation status separately from verification
 status.
 
-**Every row is `verification_status=untested`.** The captures are simulated
+**The historical register has 740 untested rows.** For a current build, run
+the [candidate evidence report](../release/acceptance-report.md). It joins
+each row with its application and test paths, keeps developer previews
+separate, and tracks results for one commit and image manifest. It also
+lists all 30 business journeys and SS-00 through SS-20, including areas
+absent from the capture inventory.
+
+The captures are simulated
 states at `0237cfc`, which predates the candidate, and the candidate
 endpoints/tests named in the
 [traceability matrix](REQUIREMENTS_TRACEABILITY_MATRIX.csv) are area-level
@@ -26,11 +33,11 @@ whose evidence is only a screenshot triplet.
 | Reconciliation (`REC-*`) | 19 | Open issues #7–#11: 1 parent row for #7 plus one row per acceptance criterion of #8 (5), #9 (4), #10 (5) and #11 (4) |
 | **Total** | **740** | Validated by `tests_unit/test_scenario_register.py` |
 
-The same validator reconciles the companion inventories with the code:
-169 whitelisted methods in `API_INVENTORY.csv` against the
-`smartstock/api/v1.py` AST, and 53 entities in `SCHEMA_INVENTORY.csv`
-against the SmartStock DocType JSONs. Regenerate everything with
-`python3 tools/product_trace.py` from the repository root; the generator
+At `ce65c53` the inventories had 169 whitelisted methods and 53 entities.
+The current validator compares `API_INVENTORY.csv` with method names and
+line numbers in the `smartstock/api/v1.py` AST and `SCHEMA_INVENTORY.csv`
+with DocType names and JSON paths. Regenerate with
+`python3 tools/product_trace.py` from the repository root. The generator
 refuses duplicate scenario IDs and missing candidate paths.
 
 ## Columns
@@ -108,11 +115,8 @@ known. Rows map to #37 (company context and tenant isolation, #8/#9) and
    `RECONCILIATION` table.
 2. Run `python3 tools/product_trace.py`, then
    `python3 -m unittest discover -s tests_unit -p test_scenario_register.py -v`.
-3. When a scenario is executed on the baseline candidate, record the run in
-   `evidence_type`/`evidence_ref` (command or workflow, environment, image
-   digest, redacted result) in the same change that updates
-   `verification_status`. A failed or blocked result is recorded as-is;
-   remediation does not overwrite the original failure.
-4. Any change to the candidate revision invalidates verification recorded
-   against `ce65c53`; establish a new baseline instead of editing statuses
-   in place.
+3. Keep observed results in an immutable private JSON evidence list for
+   each candidate run. The [report](../release/acceptance-report.md) reads
+   that list alongside the CSV, so regenerating the CSV preserves observations.
+4. Save failed and blocked runs separately. Collect fresh evidence after
+   changing the candidate, image or fixtures.

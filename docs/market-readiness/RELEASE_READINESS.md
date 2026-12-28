@@ -1,5 +1,20 @@
 # German retail release assessment
 
+## Candidate review · 28 December 2026
+
+**Production remains on hold.** The [successful CI run for the starting
+revision](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/52109259555)
+at `2f6b3e6` exercised the standard synthetic workflow. It skipped the
+extended probes. Collect fresh evidence on the reviewed candidate image
+using the [SS-00 and SS-20 acceptance report](../release/acceptance-report.md).
+That report separates preview code from application references and lists
+the P0 blockers for the supplied revision. Provider, accountant, device
+and commercial acceptance remain pending. The operator must measure
+the 15-minute recovery point and two-hour recovery time on isolated
+infrastructure and retain evidence for both delivery modes.
+
+## Historical assessment
+
 **17 December 2026 · Hold production deployment and paid launch.** The current working tree includes tested improvements to fulfillment, finance, tenant operations, mobile layouts and release checks. A complete fiscal register, German accounting acceptance and customer deployment evidence remain outstanding. Keep customer writes disabled until the relevant release decisions have been recorded.
 
 ## What can be demonstrated with synthetic data

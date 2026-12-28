@@ -4,6 +4,12 @@ name: ERP-002 smoke
 # No secrets, no registry publish, no deploy. Runs on this branch and on demand.
 on:
   workflow_dispatch:
+    inputs:
+      profile:
+        description: Synthetic probes on fresh sites for this revision
+        type: choice
+        default: standard
+        options: [standard, release, rates, seed, sale, width, mobile]
   pull_request:
     branches: [main]
   push:
@@ -17,7 +23,7 @@ defaults:
     shell: bash
 
 concurrency:
-  group: erp-002-smoke-${{ github.ref }}
+  group: erp-002-smoke-${{ github.ref }}-${{ inputs.profile || 'standard' }}
   cancel-in-progress: true
 
 jobs:
@@ -63,18 +69,24 @@ jobs:
   erpnext-smoke:
     if: github.ref_name != 'dot/smartstock-hardening' || github.event_name != 'push' || contains(github.event.head_commit.message, '[erpnext-ci]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 150
     env:
       RUN_ID: ci
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
+      - name: Select isolated probes
+        id: probes
+        run: python3 tools/ci_probes.py select >> "$GITHUB_OUTPUT"
       - name: Build the pinned image with the frontend
+        id: image
         run: |
           runtime/build | tee /tmp/build.log
       - name: Initialize local settings and certificates (generated, not stored)
+        id: init
         run: runtime/init
       - name: Start the stack
+        id: startup
         run: |
           runtime/compose config --quiet
           runtime/compose up -d --wait
@@ -84,6 +96,7 @@ jobs:
           runtime/setup-tenant-fixtures "$RUN_ID"
           runtime/verify-tenant-fixtures "$RUN_ID"
       - name: Check each site's database and worker queues privately
+        id: dependencies
         timeout-minutes: 3
         run: |
           for tenant in a b; do
@@ -91,6 +104,7 @@ jobs:
               execute smartstock.runtime.verify_dependencies
           done
       - name: Show where assets are served from
+        id: assets
         run: |
           runtime/compose exec -T frontend sh -c 'ls -la /home/frappe/frappe-bench/sites/assets /home/frappe/frappe-bench/assets | head -30; ls /home/frappe/frappe-bench/sites/assets/smartstock/frontend' || true
       - name: Frappe tests (phase 02 to 03, includes test_receipts)
@@ -133,6 +147,7 @@ jobs:
           path: ${{ runner.temp }}/shots-real
           if-no-files-found: ignore
       - name: Backup and restore rehearsal on a second site
+        id: restore
         # A browser failure still fails the job, but it must not hide whether restore works.
         if: ${{ !cancelled() && steps.fixtures.outcome == 'success' && steps.receiving.outcome == 'success' }}
         timeout-minutes: 10
@@ -141,6 +156,7 @@ jobs:
           SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT: ${{ steps.real_browser.outcome == 'success' && '1' || '0' }}
         run: runtime/verify-restore "$RUN_ID" 2>&1 | tee /tmp/verify-restore.log
       - name: Verify synthetic pilot PDF identifiers and amounts
+        id: pdf
         if: ${{ !cancelled() && steps.frappe-tests.outcome == 'success' }}
         run: |
           if ! command -v pdftotext >/dev/null; then
@@ -161,7 +177,8 @@ jobs:
           path: ${{ runner.temp }}/smartstock-pilot-pdfs/*.pdf
           if-no-files-found: ignore
       - name: Prepare the disposable site for the complete synthetic seed
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        id: seed_prepare
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-complete-seed-ci]') && !contains(steps.probes.outputs.markers, '[pilot-native-ci]') && !contains(steps.probes.outputs.markers, '[pilot-width-ci]') }}
         timeout-minutes: 8
         run: |
           site=fixture-perf-ci-a.smartstock.localhost
@@ -175,25 +192,29 @@ jobs:
             printf 'PILOT_SEED_DEADLINE=%s\n' "$(( $(date +%s) + 2400 ))"
           } >> "$GITHUB_ENV"
       - name: Load all 5,000 synthetic catalog products
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        id: seed_catalog
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-complete-seed-ci]') && !contains(steps.probes.outputs.markers, '[pilot-native-ci]') && !contains(steps.probes.outputs.markers, '[pilot-width-ci]') }}
         run: |
           budget=$(( PILOT_SEED_DEADLINE - $(date +%s) ))
           python3 -m smartstock.pilot_seed_campaign --site "$PILOT_SEED_SITE" --order-day "$PILOT_SEED_DAY" \
             --offset 0 --stop-offset 50 --seconds "$budget" --apply
       - name: Post the 275 synthetic stock vouchers
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        id: seed_stock
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-complete-seed-ci]') && !contains(steps.probes.outputs.markers, '[pilot-native-ci]') && !contains(steps.probes.outputs.markers, '[pilot-width-ci]') }}
         run: |
           budget=$(( PILOT_SEED_DEADLINE - $(date +%s) ))
           python3 -m smartstock.pilot_seed_campaign --site "$PILOT_SEED_SITE" --order-day "$PILOT_SEED_DAY" \
             --offset 50 --stop-offset 325 --seconds "$budget" --apply
       - name: Load 100 orders and reconcile the exact complete seed
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        id: seed_orders
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-complete-seed-ci]') && !contains(steps.probes.outputs.markers, '[pilot-native-ci]') && !contains(steps.probes.outputs.markers, '[pilot-width-ci]') }}
         run: |
           budget=$(( PILOT_SEED_DEADLINE - $(date +%s) ))
           python3 -m smartstock.pilot_seed_campaign --site "$PILOT_SEED_SITE" --order-day "$PILOT_SEED_DAY" \
             --offset 325 --seconds "$budget" --apply
       - name: Exercise off-page stock searches after the complete native seed
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && contains(github.event.head_commit.message, '[pilot-complete-reads-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        id: seed_reads
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-complete-seed-ci]') && contains(steps.probes.outputs.markers, '[pilot-complete-reads-ci]') && !contains(steps.probes.outputs.markers, '[pilot-native-ci]') && !contains(steps.probes.outputs.markers, '[pilot-width-ci]') }}
         timeout-minutes: 7
         run: |
           umask 077
@@ -216,13 +237,14 @@ jobs:
           payload=$(python3 -c 'import json,sys; print(json.dumps({"order_day":sys.argv[1]}))' "$PILOT_SEED_DAY")
           runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_seed_campaign.verify_after_reads --kwargs "$payload"
       - uses: actions/upload-artifact@v4
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && contains(github.event.head_commit.message, '[pilot-complete-reads-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-complete-seed-ci]') && contains(steps.probes.outputs.markers, '[pilot-complete-reads-ci]') && !contains(steps.probes.outputs.markers, '[pilot-native-ci]') && !contains(steps.probes.outputs.markers, '[pilot-width-ci]') }}
         with:
           name: pilot-full-fixture-reads-smoke-only
           path: ${{ runner.temp }}/pilot-full-fixture-reads.json
           if-no-files-found: error
       - name: Run and replay a full-width batch on a dedicated fixture
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-width-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') }}
+        id: width
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-width-ci]') && !contains(steps.probes.outputs.markers, '[pilot-native-ci]') }}
         timeout-minutes: 18
         run: |
           site=fixture-perf-ci-a.smartstock.localhost
@@ -238,7 +260,8 @@ jobs:
           runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_width_100_fixture.verify --kwargs "$payload"
           echo "Pilot seed and exact replay elapsed: $((SECONDS - started)) seconds (not browser latency)."
       - name: Verify two-SKU native pilot seed on a dedicated fixture
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') }}
+        id: native
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-native-ci]') }}
         timeout-minutes: 14
         run: |
           runtime/setup-tenant-fixtures perf-ci
@@ -247,12 +270,13 @@ jobs:
           runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
             execute smartstock.pilot_native_fixture_check.verify
       - name: Verify assigned employee preview on an Arabic phone viewport
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-assigned-mobile-ci]') && !contains(github.event.head_commit.message, '[pilot-sale-ci]') && !contains(github.event.head_commit.message, '[pilot-overlap-prep-ci]') }}
+        id: mobile
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-native-ci]') && contains(steps.probes.outputs.markers, '[pilot-assigned-mobile-ci]') && !contains(steps.probes.outputs.markers, '[pilot-sale-ci]') && !contains(steps.probes.outputs.markers, '[pilot-overlap-prep-ci]') }}
         timeout-minutes: 4
         env:
-          PILOT_ASSIGNED_REFERENCE_HANDOFF: ${{ contains(github.event.head_commit.message, '[pilot-assigned-reference-ci]') }}
-          PILOT_ASSIGNED_SUPERVISOR_UI: ${{ contains(github.event.head_commit.message, '[pilot-assigned-supervisor-ui-ci]') }}
-          PILOT_ASSIGNED_RETURN_CHECK: ${{ contains(github.event.head_commit.message, '[pilot-assigned-return-ci]') }}
+          PILOT_ASSIGNED_REFERENCE_HANDOFF: ${{ contains(steps.probes.outputs.markers, '[pilot-assigned-reference-ci]') }}
+          PILOT_ASSIGNED_SUPERVISOR_UI: ${{ contains(steps.probes.outputs.markers, '[pilot-assigned-supervisor-ui-ci]') }}
+          PILOT_ASSIGNED_RETURN_CHECK: ${{ contains(steps.probes.outputs.markers, '[pilot-assigned-return-ci]') }}
         run: |
           site=fixture-perf-ci-a.smartstock.localhost
           runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_assigned_pick_preview 1
@@ -262,18 +286,20 @@ jobs:
           export PILOT_FIXTURE_PASSWORD_FILE="runtime/.local/tenant-fixtures/perf-ci/password"
           node frontend/e2e/assigned-pick-mobile-smoke.mjs
       - name: Prepare independent native orders for a later write overlap probe
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-overlap-prep-ci]') && !contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
+        id: overlap_prepare
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-native-ci]') && contains(steps.probes.outputs.markers, '[pilot-overlap-prep-ci]') && !contains(steps.probes.outputs.markers, '[pilot-sale-ci]') }}
         timeout-minutes: 5
         run: |
           site=fixture-perf-ci-a.smartstock.localhost
           runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_overlap_prep 1
           runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_write_overlap_fixture.prepare
       - name: Verify the synthetic pilot operator roster on the disposable fixture
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-operators-ci]') }}
+        id: operators
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-native-ci]') && contains(steps.probes.outputs.markers, '[pilot-operators-ci]') }}
         timeout-minutes: 7
         env:
-          OPERATOR_READ_SMOKE: ${{ contains(github.event.head_commit.message, '[pilot-operator-reads-ci]') }}
-          OPERATOR_WRITE_SMOKE: ${{ contains(github.event.head_commit.message, '[pilot-overlap-smoke-ci]') && contains(github.event.head_commit.message, '[pilot-overlap-prep-ci]') && !contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
+          OPERATOR_READ_SMOKE: ${{ contains(steps.probes.outputs.markers, '[pilot-operator-reads-ci]') }}
+          OPERATOR_WRITE_SMOKE: ${{ contains(steps.probes.outputs.markers, '[pilot-overlap-smoke-ci]') && contains(steps.probes.outputs.markers, '[pilot-overlap-prep-ci]') && !contains(steps.probes.outputs.markers, '[pilot-sale-ci]') }}
         run: |
           site=fixture-perf-ci-a.smartstock.localhost
           runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_operator_setup 1
@@ -302,25 +328,27 @@ jobs:
             runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_write_overlap_fixture.verify
           fi
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-overlap-smoke-ci]') }}
+        if: ${{ always() && contains(steps.probes.outputs.markers, '[pilot-overlap-smoke-ci]') }}
         with:
           name: pilot-write-overlap-smoke-only
           path: ${{ runner.temp }}/pilot-write-overlap-smoke.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-operators-ci]') && contains(github.event.head_commit.message, '[pilot-operator-reads-ci]') }}
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-native-ci]') && contains(steps.probes.outputs.markers, '[pilot-operators-ci]') && contains(steps.probes.outputs.markers, '[pilot-operator-reads-ci]') }}
         with:
           name: pilot-operator-read-smoke-only
           path: ${{ runner.temp }}/pilot-operator-read-smoke.json
           if-no-files-found: error
       - name: Verify real first pick and dispatch versus replay on the dedicated fixture
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
+        id: sale
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-native-ci]') && contains(steps.probes.outputs.markers, '[pilot-sale-ci]') }}
         timeout-minutes: 5
         run: |
           runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
             execute smartstock.pilot_first_sale_fixture.verify
       - name: Capture read-only search timings on the dedicated pilot fixture
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-browser-ci]') }}
+        id: timing
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-native-ci]') && contains(steps.probes.outputs.markers, '[pilot-browser-ci]') }}
         timeout-minutes: 4
         working-directory: frontend
         env:
@@ -331,35 +359,39 @@ jobs:
           export PILOT_FIXTURE_PORT=$(../runtime/compose port gateway 443 | sed 's/.*://')
           node e2e/pilot-fixture-read-probe.mjs
       - uses: actions/upload-artifact@v4
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-browser-ci]') }}
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[pilot-native-ci]') && contains(steps.probes.outputs.markers, '[pilot-browser-ci]') }}
         with:
           name: pilot-read-timing-smoke-only
           path: ${{ runner.temp }}/pilot-read-smoke.json
           if-no-files-found: error
       - name: Race two authorized put-away requests on a dedicated synthetic site
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[putaway-race-ci]') }}
+        id: putaway_race
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[putaway-race-ci]') }}
         timeout-minutes: 10
         run: |
           runtime/setup-tenant-fixtures putaway-race-ci
           runtime/compose exec -T backend bench --site fixture-putaway-race-ci-a.smartstock.localhost \
             execute smartstock.putaway_concurrency_fixture.verify | tee /tmp/verify-putaway-race.log
       - name: Restore and verify the winning synthetic put-away operation
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[putaway-race-ci]') && contains(github.event.head_commit.message, '[putaway-race-restore-ci]') }}
+        id: putaway_restore
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[putaway-race-ci]') && contains(steps.probes.outputs.markers, '[putaway-race-restore-ci]') }}
         timeout-minutes: 10
         run: |
           runtime/verify-restore putaway-race-ci 2>&1 | tee /tmp/verify-putaway-race-restore.log
           echo "PASS exact winning native put-away transfer matched after isolated restore" | tee -a /tmp/verify-putaway-race-restore.log
       - name: Verify one synthetic receipt can be split across two authorized shelves
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[putaway-race-ci]') && contains(github.event.head_commit.message, '[putaway-race-restore-ci]') && contains(github.event.head_commit.message, '[putaway-split-ci]') }}
+        id: putaway_split
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[putaway-race-ci]') && contains(steps.probes.outputs.markers, '[putaway-race-restore-ci]') && contains(steps.probes.outputs.markers, '[putaway-split-ci]') }}
         timeout-minutes: 5
         run: |
           runtime/compose exec -T backend bench --site fixture-putaway-race-ci-a.smartstock.localhost \
             execute smartstock.putaway_concurrency_fixture.verify_split | tee /tmp/verify-putaway-split.log
       - name: Verify read-only put-away over HTTPS on a dedicated fixture
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[putaway-preview-http-ci]') }}
+        id: putaway_http
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[putaway-preview-http-ci]') }}
         timeout-minutes: 8
         env:
-          PUTAWAY_PANEL_REQUESTED: ${{ contains(github.event.head_commit.message, '[putaway-preview-panel-ci]') }}
+          PUTAWAY_PANEL_REQUESTED: ${{ contains(steps.probes.outputs.markers, '[putaway-preview-panel-ci]') }}
         run: |
           if [ "$PUTAWAY_PANEL_REQUESTED" = true ]; then
             export PUTAWAY_FIXTURE_PANEL_OUT="$RUNNER_TEMP/putaway-fixture-panel"
@@ -397,10 +429,11 @@ jobs:
           cmp "$before" "$after"
           echo "PASS read-only put-away left native stock, receipts, bills and registered transfer unchanged"
       - name: Verify tracked receiving counts through synthetic authenticated HTTPS
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[tracked-counts-https-ci]') }}
+        id: tracked_receiving
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[tracked-counts-https-ci]') }}
         timeout-minutes: 8
         env:
-          TRACKED_COUNTS_PANEL_REQUESTED: ${{ contains(github.event.head_commit.message, '[tracked-counts-panel-ci]') }}
+          TRACKED_COUNTS_PANEL_REQUESTED: ${{ contains(steps.probes.outputs.markers, '[tracked-counts-panel-ci]') }}
         run: |
           if [ "$TRACKED_COUNTS_PANEL_REQUESTED" = true ]; then
             export PUTAWAY_FIXTURE_PANEL_OUT="$RUNNER_TEMP/putaway-fixture-panel"
@@ -435,7 +468,8 @@ jobs:
           cmp "$before" "$after"
           echo "PASS tracked receiving HTTPS left native receipts, invoices, serial cards and stock ledger unchanged"
       - name: Check read-only partial supplier bills in native Catalog
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-catalog-ci]') }}
+        id: bill_catalog
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[partial-bill-catalog-ci]') }}
         timeout-minutes: 8
         run: |
           site=fixture-partial-bill-ui-ci-a.smartstock.localhost
@@ -449,7 +483,7 @@ jobs:
           runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.verify_partial_bill_catalog_browser --kwargs "$args"
       - name: Check native partial bill preview and unchanged fixture state in Catalog
         id: partial_bill_native_preview
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') }}
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[partial-bill-native-preview-ci]') }}
         timeout-minutes: 8
         run: |
           site=fixture-partial-bill-preview-ci-a.smartstock.localhost
@@ -463,7 +497,8 @@ jobs:
           runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.verify_partial_bill_native_preview_browser --kwargs "$args"
           printf 'order=%s\n' "$order" >> "$GITHUB_OUTPUT"
       - name: Verify competing reviewed partial supplier bills on the disposable site
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') && contains(github.event.head_commit.message, '[partial-bill-race-ci]') }}
+        id: bill_race
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[partial-bill-native-preview-ci]') && contains(steps.probes.outputs.markers, '[partial-bill-race-ci]') }}
         timeout-minutes: 5
         env:
           RACE_ORDER: ${{ steps.partial_bill_native_preview.outputs.order }}
@@ -472,7 +507,8 @@ jobs:
           runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
             execute smartstock.fixtures.verify_partial_bill_concurrent_confirmation --kwargs "$args"
       - name: Verify simultaneous exact supplier bill retry on the disposable site
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') && contains(github.event.head_commit.message, '[partial-bill-race-ci]') && contains(github.event.head_commit.message, '[partial-bill-replay-ci]') }}
+        id: bill_replay
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[partial-bill-native-preview-ci]') && contains(steps.probes.outputs.markers, '[partial-bill-race-ci]') && contains(steps.probes.outputs.markers, '[partial-bill-replay-ci]') }}
         timeout-minutes: 5
         env:
           RACE_ORDER: ${{ steps.partial_bill_native_preview.outputs.order }}
@@ -481,7 +517,8 @@ jobs:
           runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
             execute smartstock.fixtures.verify_partial_bill_same_reference_concurrent_retry --kwargs "$args"
       - name: Verify distinct original rates in a combined partial bill preview
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') && contains(github.event.head_commit.message, '[partial-bill-multi-rate-ci]') && !contains(github.event.head_commit.message, '[partial-bill-race-ci]') }}
+        id: bill_rates
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[partial-bill-native-preview-ci]') && contains(steps.probes.outputs.markers, '[partial-bill-multi-rate-ci]') && !contains(steps.probes.outputs.markers, '[partial-bill-race-ci]') }}
         timeout-minutes: 5
         env:
           FIXTURE_ORDER: ${{ steps.partial_bill_native_preview.outputs.order }}
@@ -490,7 +527,8 @@ jobs:
           runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
             execute smartstock.fixtures.verify_native_partial_preview_distinct_lot_rates --kwargs "$args"
       - name: Check differently priced receipt lines in the native Catalog browser
-        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') && contains(github.event.head_commit.message, '[partial-bill-multi-rate-ci]') && contains(github.event.head_commit.message, '[partial-bill-multi-browser-ci]') && !contains(github.event.head_commit.message, '[partial-bill-race-ci]') }}
+        id: bill_browser
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[partial-bill-native-preview-ci]') && contains(steps.probes.outputs.markers, '[partial-bill-multi-rate-ci]') && contains(steps.probes.outputs.markers, '[partial-bill-multi-browser-ci]') && !contains(steps.probes.outputs.markers, '[partial-bill-race-ci]') }}
         timeout-minutes: 5
         env:
           PARTIAL_CATALOG_ORDER: ${{ steps.partial_bill_native_preview.outputs.order }}
@@ -501,6 +539,24 @@ jobs:
           args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1]))}))' "$PARTIAL_CATALOG_ORDER")
           runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
             execute smartstock.fixtures.verify_native_partial_preview_distinct_lot_rates_after_browser --kwargs "$args"
+      - name: Record native outcomes including skipped probes
+        if: always()
+        env:
+          RESULTS: ${{ toJSON(steps) }}
+        run: |
+          python3 tools/ci_probes.py report > "$RUNNER_TEMP/native-checks.json"
+          if [[ "${{ steps.image.outcome }}" == success ]]; then
+            digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$RUNNER_TEMP/native-checks.json")
+            python3 -m tools.release_report --commit "$GITHUB_SHA" --image "$digest" > "$RUNNER_TEMP/acceptance-inventory.json"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-evidence
+          path: |
+            ${{ runner.temp }}/native-checks.json
+            ${{ runner.temp }}/acceptance-inventory.json
+          if-no-files-found: error
       - name: Collect logs on failure
         if: failure()
         run: |
