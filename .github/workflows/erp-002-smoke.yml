@@ -551,6 +551,7 @@ jobs:
           runtime/compose exec -T backend bench --site "$SITE" set-config -p smartstock_pos_fixture 1
           cd frontend
           node e2e/register-real.mjs
+          node e2e/revocation-real.mjs
       - name: Record native outcomes including skipped probes
         if: always()
         env:

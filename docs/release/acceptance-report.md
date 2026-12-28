@@ -78,7 +78,7 @@ The native summary includes skipped probes and does not promote them.
 | width | Replayed full-width posting batch |
 | sale | First pick, dispatch, replay and stock reads |
 | mobile | Assigned employee and supervisor handoff on an Arabic phone viewport |
-| register | Dedicated EUR mixed tender, dropped browser acknowledgement, native payment and independent variance review |
+| register | Dedicated EUR mixed tender, dropped browser acknowledgement, native payment, independent variance review, live cashier revocation and revoked portal download |
 
 Use separate runs because scenarios can change the same initial records.
 Only combine evidence with identical manifest digest and Git revision.

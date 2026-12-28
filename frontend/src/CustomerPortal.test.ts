@@ -154,3 +154,26 @@ describe("customer portal record reads", () => {
     expect(retry()).toBeNull();
   });
 });
+
+it("removes stale customer records and rechecks grants after a denied invoice download", async () => {
+  const grants = vi.spyOn(api, "portalAccounts").mockResolvedValueOnce({ accounts: [account] })
+    .mockResolvedValueOnce({ accounts: [] });
+  vi.spyOn(api, "portalOrders").mockResolvedValue({ ...empty, orders: [{
+    order_id: "order-1", reference: "ORD-1", status: "dispatched", lines: [], return_requests: [],
+    shipments: [{ shipment_id: null, delivery_note: "DN-1", invoice: "INV-1", status: "dispatched" }],
+  }] });
+  vi.spyOn(api, "portalRepairs").mockResolvedValue(repairs);
+  vi.spyOn(api, "portalDocument").mockRejectedValue(new ApiError("portal_not_found", 404, "Access removed"));
+  mount();
+  await settle();
+  const button = (name: string) => [...root.querySelectorAll("button")].find(b => b.textContent?.trim() === t(name))!;
+  button("portalDownloadInvoice").click();
+  await settle();
+  expect(root.textContent).not.toContain("DN-1");
+  expect(root.textContent).not.toContain(account.customer);
+  expect(root.querySelector('[data-test="portal-order"]')).toBeNull();
+  button("retry").click();
+  await settle();
+  expect(grants).toHaveBeenCalledTimes(2);
+  expect(root.textContent).toContain(t("portalNoAccess"));
+});

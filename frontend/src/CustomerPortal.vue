@@ -46,7 +46,7 @@ onBeforeUnmount(() => {
 
 function handleError(e: unknown) {
   const failure = e as ApiError;
-  if (failure.code === "authentication_required") {
+  if (["authentication_required", "permission_denied", "portal_not_found", "company_inactive"].includes(failure.code)) {
     invalidateDocument();
     accounts.value = null;
     accountId.value = "";
@@ -56,8 +56,13 @@ function handleError(e: unknown) {
     acknowledgedReturn.value = null;
     uncertainReturn.value = null;
     failedRecordRead.value = null;
-    signIn.value = true;
-  } else error.value = failure;
+    search.value = applied.value = "";
+    if (failure.code === "authentication_required") {
+      signIn.value = true;
+      return;
+    }
+  }
+  error.value = failure;
 }
 
 async function run(action: () => Promise<void>) {
