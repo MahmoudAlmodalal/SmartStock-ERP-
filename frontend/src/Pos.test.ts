@@ -72,6 +72,30 @@ describe("point of sale", () => {
     expect(root.textContent).toContain("200.00 EUR");
   });
 
+  it("lets Finance recover a lost variance decision without changing the original counts", async () => {
+    fetchMock.mockReset();
+    reply({ registers: [{ ...register, can_review: true }] });
+    reply(idle);
+    await mount();
+    reply({ ...scope, currency: "EUR", pending: [{ close_ref: "close-A", cashier: "other", shift_id: "A",
+      difference: "-10.00", card_difference: "0.00", counted_cash: "870.00", counted_card: "0.00" }] });
+    find("pos-variances").click();
+    await settle();
+    expect(root.textContent).toContain("-10.00 EUR");
+    await set("pos-resolution", "See Finance note 28");
+    fetchMock.mockRejectedValueOnce(new Error("network"));
+    find("pos-resolve").click();
+    await settle();
+    const body = JSON.parse(fetchMock.mock.calls[3][1].body);
+    expect(body).toMatchObject({ ...scope, close_ref: "close-A", resolution: "See Finance note 28" });
+    reply({ ...body, reviewer: "cashier", difference: "-10.00" });
+    find("pos-retry-review").click();
+    await settle();
+    expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual(body);
+    expect(find("pos-resolution")).toBeNull();
+    expect(find("pos-resolution-done")).toBeTruthy();
+  });
+
   it("records the actual movement and reports a €10 shortage for independent review", async () => {
     reply({ ...open, expected_cash: "830.00", cash_sales: "630.00" });
     await mount();

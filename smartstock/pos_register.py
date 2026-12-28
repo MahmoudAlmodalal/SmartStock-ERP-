@@ -24,6 +24,7 @@ from smartstock.access import (
 from smartstock.orders import ORDER, _invalid
 
 EVENT = "SmartStock POS Event"
+REVIEW = "SmartStock POS Review"
 _APPEND = object()
 
 
@@ -78,6 +79,7 @@ def _access(company_id, write=False):
 
 
 def registers(company_id):
+    access = _access(company_id)
     return {
         "registers": [
             {
@@ -85,8 +87,9 @@ def registers(company_id):
                 "branch": reg.branch,
                 "warehouse_id": reg.warehouse,
                 "currency": currency,
+                "can_review": _can_review(access),
             }
-            for reg, currency in _allowed(_access(company_id))
+            for reg, currency in _allowed(access)
         ]
     }
 
@@ -126,6 +129,7 @@ def _event(reg, operation_ref=None, *, write=False):
         filters,
         [
             "register_id",
+            "event_kind",
             "actor",
             "currency",
             "warehouse",
@@ -208,6 +212,8 @@ def _command(payload, kind, fields, apply):
         raise _invalid("request", "Unexpected register fields.")
     access, reg, currency = _scope(payload.get("company_id"), payload.get("register_id"), write=True)
     ref = public_uuid(payload.get("operation_ref"), "operation_ref")
+    if frappe.db.get_value(REVIEW, {"operation_key": f"{reg.company}-{ref}"}, "name", for_update=True):
+        raise AccessError("idempotency_conflict", 409, "Reference used for a register review.")
     digest = hashlib.sha256(json.dumps([kind, payload], sort_keys=True).encode()).hexdigest()
     replay = _event(reg, ref, write=True)
     if replay:
@@ -530,3 +536,81 @@ def complete_checkout(payload):
         },
         apply,
     )
+
+
+def _can_review(access):
+    from smartstock.pos_wiring import parse_pos_supervisors
+
+    supervisors = parse_pos_supervisors(frappe.conf.get("smartstock_pos_supervisors"), access.company_id)
+    return ("approve_operations" in access.capabilities and "manage_invoices" in access.capabilities
+            and access.actor in supervisors)
+
+
+def _review_scope(company_id, register_id, *, write=False):
+    access, reg, currency = _scope(company_id, register_id, write=write)
+    if not _can_review(access):
+        raise AccessError("permission_denied", 403, "Independent register review is not permitted.")
+    return access, reg, currency
+
+
+def _variance(row):
+    summary = json.loads(row.summary)
+    if summary.get("status") != "closed" or summary.get("review_required") is not True:
+        return None
+    return {
+        "close_ref": summary["operation_ref"], "cashier": row.actor, "shift_id": row.shift_id,
+        "difference": summary["difference"], "card_difference": summary.get("card_difference"),
+        "counted_cash": summary["counted_cash"], "counted_card": summary.get("counted_card"),
+    }
+
+
+def pending_variances(company_id, register_id):
+    access, reg, currency = _review_scope(company_id, register_id)
+    rows = frappe.db.sql("""
+        SELECT event.summary, event.actor, event.shift_id
+        FROM `tabSmartStock POS Event` event
+        LEFT JOIN `tabSmartStock POS Review` review ON review.closing_event = event.name
+        WHERE event.company = %s AND event.register_id = %s AND event.warehouse = %s
+          AND event.branch = %s AND event.currency = %s AND event.event_kind = 'close'
+          AND event.actor != %s AND review.name IS NULL
+          AND JSON_EXTRACT(event.summary, '$.review_required') = true
+        ORDER BY event.sequence_no LIMIT 50
+    """, (reg.company, reg.register_id, reg.warehouse, reg.branch, currency, access.actor), as_dict=True)
+    return {"company_id": reg.company, "register_id": register_id, "currency": currency,
+            "pending": [entry for row in rows if (entry := _variance(row))]}
+
+
+def resolve_variance(payload):
+    """An append-only explanation of the variance, never a balancing posting."""
+    if set(payload) != {"company_id", "register_id", "close_ref", "operation_ref", "resolution"}:
+        raise _invalid("request", "Use the original closing reference and a resolution.")
+    access, reg, currency = _review_scope(payload["company_id"], payload["register_id"], write=True)
+    ref = public_uuid(payload["operation_ref"], "operation_ref")
+    close_ref = public_uuid(payload["close_ref"], "close_ref")
+    note = payload["resolution"]
+    if not isinstance(note, str) or not 1 <= len(note.strip()) <= 300 or not note.isprintable():
+        raise _invalid("resolution", "Enter the decision and supporting reference.")
+    close = _event(reg, close_ref, write=True)
+    if (not close or close.register_id != reg.register_id or close.currency != currency
+            or close.warehouse != reg.warehouse or close.branch != reg.branch or close.event_kind != "close"):
+        raise _conflict()
+    if close.actor == access.actor:
+        raise AccessError("permission_denied", 403, "A different operator must review the shift.")
+    variance = _variance(close)
+    if not variance:
+        raise _conflict()
+    fields = {"operation_key": f"{reg.company}-{ref}", "closing_event": f"{reg.company}-{close_ref}",
+              "reviewer": access.actor, "resolution": note.strip()}
+    existing = frappe.db.get_value(REVIEW, {"operation_key": fields["operation_key"]},
+                                   list(fields), as_dict=True, for_update=True)
+    if existing:
+        if any(getattr(existing, key) != value for key, value in fields.items()):
+            raise AccessError("idempotency_conflict", 409, "Different decision for the same reference.")
+    elif (_event(reg, ref, write=True) or frappe.db.get_value(
+            REVIEW, {"closing_event": fields["closing_event"]}, "name", for_update=True)):
+        raise _conflict()
+    else:
+        doc = frappe.get_doc({"doctype": REVIEW, **fields})
+        doc.flags.pos_review = _APPEND
+        doc.insert(ignore_permissions=True)
+    return dict(variance, reviewer=access.actor, operation_ref=ref, resolution=fields["resolution"])

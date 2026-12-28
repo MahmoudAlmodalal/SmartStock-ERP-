@@ -458,6 +458,11 @@ export default {
   navLabel: "Main navigation",
   navPos: "Point of sale",
   pos: {
+    variances: "Review shift differences",
+    reviewed: "Review recorded",
+    noVariances: "No shifts awaiting your review.",
+    resolution: "Decision and supporting reference",
+    resolve: "Record decision",
     terminalTotal: "Gross card receipts on terminal",
     summary: "Payment summary · Non-fiscal copy",
     register: "Register",

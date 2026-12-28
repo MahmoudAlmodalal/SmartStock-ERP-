@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { ApiError } from "./api";
 import { localizeAmount, t } from "./i18n";
 import { newOperationRef } from "./pending";
+import type { Resolution, Variance } from "./pos";
 import { amount, pending, pos, type Action, type Basket, type PosShift, type Register, type Submission } from "./pos";
 
 const props = defineProps<{ companyId: string; login: string; offline?: boolean }>();
@@ -39,6 +40,52 @@ const confirmed = ref(false);
 const saved = ref<Submission | null>(null);
 const canReplay = ref(false);
 const slot = computed(() => "smartstock:pos:" + JSON.stringify([props.companyId, props.login, registerId.value]));
+const reviewSlot = computed(() => slot.value + ":review");
+const variances = ref<Variance[]>();
+const notes = ref<Record<string, string>>({});
+const pendingReview = ref<Resolution>();
+const reviewed = ref("");
+function loadReviews() {
+  return run(async () => {
+    variances.value = undefined;
+    reviewed.value = "";
+    const result = await pos.variances(scope.value);
+    if (result.company_id !== props.companyId || result.register_id !== registerId.value ||
+        result.currency !== current.value?.currency || !Array.isArray(result.pending)) throw new Error();
+    variances.value = result.pending;
+  });
+}
+function resolveReview(ref?: string) {
+  return run(async () => {
+    if (!current.value?.can_review) return;
+    if (ref && !pendingReview.value) {
+      const note = notes.value[ref]?.trim();
+      if (!note) return;
+      const request = { ...scope.value, operation_ref: newOperationRef(), close_ref: ref, resolution: note };
+      sessionStorage.setItem(reviewSlot.value, JSON.stringify(request));
+      pendingReview.value = request;
+    }
+    const body = pendingReview.value;
+    if (!body || body.company_id !== props.companyId || body.register_id !== registerId.value) throw new Error();
+    try {
+      const result = await pos.resolve(body);
+      if (result.operation_ref !== body.operation_ref || result.close_ref !== body.close_ref ||
+          result.reviewer !== props.login || result.resolution !== body.resolution) throw new Error();
+      reviewed.value = body.close_ref;
+      variances.value = variances.value?.filter(row => row.close_ref !== body.close_ref);
+      delete notes.value[body.close_ref];
+    } catch (e) {
+      if (e instanceof ApiError && !e.uncertain && [400, 403, 409].includes(e.status)) {
+        sessionStorage.removeItem(reviewSlot.value);
+        pendingReview.value = undefined;
+        variances.value = undefined;
+      }
+      throw e;
+    }
+    sessionStorage.removeItem(reviewSlot.value);
+    pendingReview.value = undefined;
+  });
+}
 const terminalValid = computed(() => /^[A-Za-z0-9][A-Za-z0-9._/-]{2,63}$/.test(terminal.value) &&
   !/\d{12}/.test(terminal.value.replace(/[._/-]/g, "")));
 const splitMatches = computed(() => {
@@ -82,12 +129,20 @@ function refresh() {
     canReplay.value = false;
     saved.value = null;
     shift.value = undefined;
+    variances.value = undefined;
+    notes.value = {};
+    reviewed.value = "";
+    pendingReview.value = undefined;
     resetForms();
     if (!registers.value.length) {
       registers.value = await pos.registers(props.companyId);
       registerId.value = registers.value[0]?.register_id ?? "";
     }
     if (!current.value) return;
+    if (current.value.can_review) {
+      const value = sessionStorage.getItem(reviewSlot.value);
+      if (value) pendingReview.value = JSON.parse(value);
+    }
     saved.value = pending(slot.value, scope.value);
     if (saved.value) {
       const ref = saved.value.operation_ref;
@@ -189,6 +244,31 @@ function closeShift() {
     </div>
     <p v-if="busy" role="status">{{ t("loading") }}</p>
     <p v-if="error" class="panel" role="alert">{{ t(error) }}</p>
+    <section v-if="current?.can_review" class="panel space-y-3">
+      <button type="button" class="action" data-test="pos-variances" :disabled="busy || offline" @click="loadReviews">
+        {{ t("pos.variances") }}
+      </button>
+      <p v-if="reviewed" role="status" data-test="pos-resolution-done">{{ t("pos.reviewed") }} · <bdi>{{ reviewed }}</bdi></p>
+      <div v-if="pendingReview">
+        <p><bdi>{{ pendingReview.close_ref }}</bdi> · <bdi>{{ pendingReview.resolution }}</bdi></p>
+        <button type="button" class="action" data-test="pos-retry-review" :disabled="busy || offline" @click="resolveReview()">
+          {{ t("pos.replay") }}
+        </button>
+      </div>
+      <p v-if="variances?.length === 0" role="status">{{ t("pos.noVariances") }}</p>
+      <form v-for="row in variances" :key="row.close_ref" class="space-y-2" @submit.prevent="resolveReview(row.close_ref)">
+        <p class="break-all"><bdi>{{ row.cashier }}</bdi> · <bdi>{{ row.shift_id }}</bdi></p>
+        <p>{{ t("pos.counted") }} <bdi>{{ money(row.counted_cash) }}</bdi> · {{ t("pos.difference") }} <bdi>{{ money(row.difference) }}</bdi></p>
+        <p v-if="row.counted_card && row.card_difference">{{ t("pos.terminalTotal") }} <bdi>{{ money(row.counted_card) }}</bdi>
+          · {{ t("pos.difference") }} <bdi>{{ money(row.card_difference) }}</bdi></p>
+        <label class="block">{{ t("pos.resolution") }}
+          <input class="field" v-model.trim="notes[row.close_ref]" data-test="pos-resolution" maxlength="300" required
+            :disabled="busy || offline || !!pendingReview" />
+        </label>
+        <button class="action" data-test="pos-resolve"
+          :disabled="busy || offline || !!pendingReview || !notes[row.close_ref]">{{ t("pos.resolve") }}</button>
+      </form>
+    </section>
     <div v-if="saved" class="panel space-y-2" role="alert">
       <p>{{ t("pos.pending") }} <bdi>{{ saved.operation_ref }}</bdi></p>
       <template v-if="canReplay">

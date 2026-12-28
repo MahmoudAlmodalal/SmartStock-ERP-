@@ -26,7 +26,7 @@ The last column lists the next verification or implementation work.
 | SS-10 #46 | Custody, approval, replacement and invoice workflows | Customer and supplier warranty exceptions, diagnosis-only handover and device acceptance |
 | SS-11 #47 | Linked shipment returns, inspection and credit history | Price-difference exchanges, refund after shift close and post-export correction |
 | SS-12 #48 | Customer and supplier payments, outstanding balances, financial previews | Advance settlement, refund authorization and independent historical cutoffs |
-| SS-13 #49 | [Register collection](pos-register.md) for invoiced orders, split tender, payment recheck and cash and terminal variances | Walk-in item basket, discounts, suspension, voids, refunds, uncertain terminal investigation, discrepancy decisions and fiscal receipts |
+| SS-13 #49 | [Register collection](pos-register.md) for invoiced orders, split tender, payment recheck and independent cash and terminal variance decisions | Walk-in item basket, discounts, suspension, voids, refunds, uncertain terminal investigation and fiscal receipts |
 | SS-14 #50 | [Local synthetic fiscal provider and XML preflight](../market-readiness/FISCAL_REHEARSAL.md), existing DATEV export | Approved TSE and DSFinV-K, actual DATEV test import, schema validation, issuance, transport and specialist acceptance |
 | SS-15 #51 | [CSV, XLSX and PDF stock reports](stock-documents.md) with transfer buffer totals | Historical stock, freight, profitability and ledger tie-out |
 | SS-16 #52 | Portal grants and [post-commit dispatch notifications](monitoring.md) with consent recheck | Recipient-level preferences across events, delivery escalation, marketplace and carrier tests |
@@ -40,8 +40,8 @@ The last column lists the next verification or implementation work.
 1. Build from a clean reviewed checkout. Record the full SHA and manifest
    digest. Use the same immutable image for hosted and customer-installed tests.
 2. On a fresh disposable site run the normal site migration before enabling
-   new features. The schema adds two optional carton fields and the four
-   SmartStock DocTypes POS Event, Putaway, Transfer and Transfer Event.
+   new features. The schema adds two optional carton fields and the five
+   SmartStock DocTypes POS Event, POS Review, Putaway, Transfer and Transfer Event.
    Configure only synthetic users, dedicated holds and empty transfer buffers.
 3. Run the standard workflow and isolated [manual CI profiles](acceptance-report.md#manual-ci-profiles).
    Exercise failure recovery with no outbound deliveries. Validate the

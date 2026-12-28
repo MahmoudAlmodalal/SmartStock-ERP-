@@ -1,7 +1,7 @@
 # Register rehearsal for billed orders (#49)
 
 Use a disposable ERPNext site with synthetic orders only. Migrate the app so
-`SmartStock POS Event` is installed. Configure existing
+`SmartStock POS Event` and `SmartStock POS Review` are installed. Configure existing
 `smartstock_receivables` cash and standalone terminal accounts for the
 company and currency. No external transactions are initiated.
 
@@ -68,7 +68,25 @@ Retry only the identical request and never repeat the terminal transaction.
 Refresh `pos_shift` for current totals. Check payment entries when
 reconciling external reversals or uncertain outcomes.
 
+## Independent variance review
+
+Add the reviewer to the register's operators and to the company list under
+`smartstock_pos_supervisors`. Both invoice management and approval rights
+are required. A cashier cannot resolve their own closing difference.
+Use **Review shift differences** in the register to load up to 50 outstanding
+closes, oldest first. Enter the decision and a supporting reference. Do not
+include customer or card details. Only the reference, reviewer and explanation
+are recorded. The original counted amounts, shift totals and ERPNext payment
+entries remain unchanged. Any accounting adjustment is a separate Finance
+operation.
+
+GET `pos_variances` uses the register scope. POST `resolve_pos_variance` with
+`company_id`, `register_id`, `close_ref`, a new UUID `operation_ref` and
+`resolution`. An uncertain response retains the exact same request in the
+current tab until confirmed. A second decision for the same closing event
+conflicts, including from another tab.
+
 The journal cannot serve as fiscal evidence. Walk-in baskets, cancellations,
-refunds, autonomous terminal resolution, formal discrepancy resolution and
+refunds, autonomous terminal resolution and
 fiscal receipt issuance are outside this collection workflow. Keep commercial
 checkout disabled pending those controls and independent acceptance.

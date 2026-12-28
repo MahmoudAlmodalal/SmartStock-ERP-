@@ -2,12 +2,18 @@ import { ApiError, call } from "./api";
 import { normalizeDecimalInput } from "./decimal-input";
 
 export interface Register {
+  can_review?: boolean;
   register_id: string;
   branch: string;
   warehouse_id: string;
   currency: string;
 }
 type Scope = { company_id: string; register_id: string };
+export type Variance = {
+  close_ref: string; cashier: string; shift_id: string; difference: string;
+  counted_cash: string; card_difference: string | null; counted_card: string | null;
+};
+export type Resolution = Scope & { close_ref: string; operation_ref: string; resolution: string };
 export type PosShift = Scope & {
   shift_id: string | null;
   status: "open" | "closed" | "idle";
@@ -51,6 +57,11 @@ function checked(data: PosShift, scope: Scope, ref?: string) {
 }
 
 export const pos = {
+  variances: (scope: Scope) =>
+    call<Scope & { currency: string; pending: Variance[] }>("GET", "pos_variances", scope, "no-store").then(r => r.data),
+  resolve: (body: Resolution) =>
+    call<Variance & { operation_ref: string; reviewer: string; resolution: string }>(
+      "POST", "resolve_pos_variance", body).then(r => r.data),
   basket: (scope: Scope, order_reference: string) =>
     call<Basket>("GET", "pos_basket", { ...scope, order_reference }, "no-store").then(r => r.data),
   result: (scope: Scope, operation_ref: string) =>

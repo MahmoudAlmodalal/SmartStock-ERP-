@@ -79,6 +79,8 @@ class OperationPermission:
 
 # ((methods, audience, kind, capabilities, sensitive, export_grant), names)
 _OPERATION_GROUPS = (
+    ((('GET',), 'company_member', 'read', ('manage_invoices',), True, False), ('pos_variances',)),
+    ((('POST',), 'company_member', 'write', ('manage_invoices',), True, False), ('resolve_pos_variance',)),
     ((('GET',), 'company_member', 'export', ('manage_memberships', 'manage_non_owner_memberships'), True, True),
      ('stock_report_document',)),
     ((('GET',), 'company_member', 'read', ('manage_invoices', 'record_payments'), True, False),

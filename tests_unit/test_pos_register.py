@@ -49,6 +49,8 @@ class Storage:
         self.assigned = True
 
     def get_value(self, doctype, filters, *args, **kwargs):
+        if doctype == pos.REVIEW:
+            return None
         if doctype == "SmartStock Warehouse":
             return WAREHOUSE
         if doctype == "SmartStock Warehouse Assignment":
@@ -264,3 +266,50 @@ def test_missing_results_are_not_confirmations(storage):
         pos.result(COMPANY, REGISTER, str(uuid4()))
     assert raised.value.code == "pos_result_not_found"
     assert not storage.rows
+
+
+def test_discrepancy_review_is_independent_and_preserves_original_counts(storage, monkeypatch):
+    supervisor = CompanyAccess("manager@example.test", COMPANY, "Example", "m2",
+                              ("manage_invoices", "approve_operations"), "Finance")
+    review_book = []
+    config = CONFIG["smartstock_pos_registers"][COMPANY][REGISTER]
+    monkeypatch.setitem(config, "operators", [CASHIER, supervisor.actor])
+    monkeypatch.setitem(CONFIG, "smartstock_pos_supervisors", {COMPANY: [CASHIER, supervisor.actor]})
+    original = storage.get_value
+    create = storage.get_doc
+
+    def get_value(dt, filters, *a, **kw):
+        if dt == pos.REVIEW:
+            return next((r for r in review_book if all(getattr(r, k) == v for k, v in filters.items())), None)
+        return original(dt, filters, *a, **kw)
+
+    def get_doc(data):
+        if data["doctype"] == pos.REVIEW:
+            return SimpleNamespace(flags=SimpleNamespace(), insert=lambda **kw: review_book.append(SimpleNamespace(**data)))
+        return create(data)
+
+    monkeypatch.setattr(storage, "get_value", get_value)
+    monkeypatch.setattr(pos.frappe, "get_doc", get_doc)
+    shift = pos.open_shift(command(opening_float="880"))
+    close = command(shift_id=shift["shift_id"], counted_cash="870")
+    snapshot = pos.close_shift(close)
+    review = command(close_ref=close["operation_ref"], resolution="Recount verified. See FIN-22.")
+    with pytest.raises(AccessError):
+        pos.resolve_variance(review)
+    # Another shift can open before Finance has reviewed the previous shift.
+    pos.open_shift(command(opening_float="10"))
+    monkeypatch.setattr(pos, "_require_company_access", lambda *a, **k: supervisor)
+    saved = pos.resolve_variance(review)
+    assert saved["reviewer"] == supervisor.actor and saved["cashier"] == CASHIER
+    assert saved["difference"] == "-10.00"
+    assert pos.resolve_variance(review) == saved
+    for changed in [dict(review, resolution="different"), dict(review, operation_ref=str(uuid4()))]:
+        with pytest.raises(AccessError) as conflict:
+            pos.resolve_variance(changed)
+        assert conflict.value.status == 409
+    assert len(review_book) == 1
+    monkeypatch.setitem(CONFIG, "smartstock_pos_supervisors", {})
+    with pytest.raises(AccessError):
+        pos.resolve_variance(review)
+    monkeypatch.setattr(pos, "_require_company_access", lambda *a, **k: ACCESS)
+    assert pos.close_shift(close) == snapshot

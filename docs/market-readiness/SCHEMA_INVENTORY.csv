@@ -26,6 +26,7 @@ SmartStock Order Line,smartstock/smartstock/doctype/smartstock_order_line/smarts
 SmartStock Portal Access,smartstock/smartstock/doctype/smartstock_portal_access/smartstock_portal_access.json,4,SmartStock Company|SmartStock Sales Customer|User,
 SmartStock Portal Return,smartstock/smartstock/doctype/smartstock_portal_return/smartstock_portal_return.json,8,Delivery Note|SmartStock Company|SmartStock Order|SmartStock Sales Customer|SmartStock Shipment|User,
 SmartStock POS Event,smartstock/smartstock/doctype/smartstock_pos_event/smartstock_pos_event.json,13,Currency|SmartStock Company|SmartStock Warehouse|User,operation_key
+SmartStock POS Review,smartstock/smartstock/doctype/smartstock_pos_review/smartstock_pos_review.json,4,SmartStock POS Event|User,operation_key|closing_event
 SmartStock Putaway,smartstock/smartstock/doctype/smartstock_putaway/smartstock_putaway.json,14,Purchase Receipt|SmartStock Company|SmartStock Company Product|SmartStock Location|SmartStock Warehouse|Stock Entry|User|Warehouse,operation_key|stock_entry
 SmartStock Putaway Rehearsal Record,smartstock/smartstock/doctype/smartstock_putaway_rehearsal_record/smartstock_putaway_rehearsal_record.json,14,Purchase Receipt|SmartStock Company|SmartStock Company Product|SmartStock Location|SmartStock Warehouse|Stock Entry|User|Warehouse,operation_key|stock_entry
 SmartStock Receipt,smartstock/smartstock/doctype/smartstock_receipt/smartstock_receipt.json,16,Purchase Order|Purchase Receipt|SmartStock Company|SmartStock Company Product|SmartStock Location|SmartStock Warehouse|Stock Entry,

@@ -8,7 +8,7 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock import pos_register as pos
 from smartstock.access import AccessError
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, WAREHOUSE_A1
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, SINGLE_RECEIVER, WAREHOUSE_A1
 from smartstock.invoice import get_invoice, issue_invoice
 from smartstock.picking import confirm_pick, dispatch_order
 from smartstock.test_receiving import signed_in_as
@@ -88,6 +88,23 @@ class TestRegister(IntegrationTestCase):
             self.assertTrue(closed["review_required"])
             self.assertEqual(pos.result(COMPANY_A, register, payment["operation_ref"]), sale)
             self.assertEqual(frappe.db.count(pos.EVENT, {"register_id": register}), 5)
+            config[COMPANY_A][register]["operators"].append(SINGLE_RECEIVER)
+            frappe.db.set_value("SmartStock Company Membership",
+                                {"user": SINGLE_RECEIVER, "company": COMPANY_A}, "role", "Finance")
+            review = dict(company_id=COMPANY_A, register_id=register, close_ref=close["operation_ref"],
+                          operation_ref=str(uuid4()), resolution="Cash shortage documented in adjustment FIN-42.")
+            with patch.dict(frappe.conf, smartstock_pos_supervisors={COMPANY_A: [ADMINISTRATOR, SINGLE_RECEIVER]}):
+                with self.assertRaises(AccessError):
+                    pos.resolve_variance(review)
+                with patch.object(pos, "_active_actor", return_value={"login": SINGLE_RECEIVER}):
+                    pending = pos.pending_variances(COMPANY_A, register)["pending"]
+                    self.assertEqual([r["close_ref"] for r in pending], [close["operation_ref"]])
+                    decision = pos.resolve_variance(review)
+                    self.assertEqual(decision, pos.resolve_variance(review))
+                    self.assertEqual(decision["reviewer"], SINGLE_RECEIVER)
+                    self.assertEqual(decision["difference"], "-10.00")
+                    self.assertEqual(pos.pending_variances(COMPANY_A, register)["pending"], [])
+                self.assertEqual(pos.close_shift(close), closed)
             with self.assertRaises(frappe.ValidationError):
                 doc = frappe.get_doc(pos.EVENT, f"{COMPANY_A}-{payment['operation_ref']}")
                 doc.summary = "{}"

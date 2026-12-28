@@ -1,0 +1,15 @@
+{
+  "doctype": "DocType",
+  "name": "SmartStock POS Review",
+  "module": "SmartStock",
+  "autoname": "field:operation_key",
+  "engine": "InnoDB",
+  "field_order": ["operation_key", "closing_event", "reviewer", "resolution"],
+  "fields": [
+    {"fieldname":"operation_key","fieldtype":"Data","label":"Company operation key","unique":1,"reqd":1},
+    {"fieldname":"closing_event","fieldtype":"Link","options":"SmartStock POS Event","label":"Closing event","unique":1,"reqd":1},
+    {"fieldname":"reviewer","fieldtype":"Link","options":"User","label":"Reviewer","reqd":1},
+    {"fieldname":"resolution","fieldtype":"Small Text","label":"Resolution","reqd":1}
+  ],
+  "permissions": [{"role":"System Manager","read":1}]
+}

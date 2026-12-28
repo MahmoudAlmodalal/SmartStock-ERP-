@@ -460,6 +460,11 @@ const de: typeof en = {
   navLabel: "Hauptnavigation",
   navPos: "Kassenplatz",
   pos: {
+    variances: "Schichtdifferenzen prüfen",
+    reviewed: "Prüfung erfasst",
+    noVariances: "Keine offenen Schichten zur Prüfung.",
+    resolution: "Entscheidung und Belegreferenz",
+    resolve: "Entscheidung erfassen",
     terminalTotal: "Brutto-Kartenzahlungen laut Terminal",
     summary: "Zahlungsübersicht · Kein Kassenbon",
     register: "Kasse",

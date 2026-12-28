@@ -1163,6 +1163,18 @@ def transfer_result(company_id, operation_ref):
 
 
 @frappe.whitelist(methods=["GET"])
+def pos_variances(company_id: str, register_id: str):
+    from smartstock import pos_register
+    return _guard(lambda: pos_register.pending_variances(company_id, register_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def resolve_pos_variance():
+    from smartstock import pos_register
+    return _guard(lambda: pos_register.resolve_variance(_body()))
+
+
+@frappe.whitelist(methods=["GET"])
 def pos_registers(company_id: str):
     from smartstock import pos_register
     return _guard(lambda: pos_register.registers(company_id))
