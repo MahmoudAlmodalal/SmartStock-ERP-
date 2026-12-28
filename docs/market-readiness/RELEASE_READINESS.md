@@ -2,6 +2,9 @@
 
 ## Candidate review · 28 December 2026
 
+The [P0 implementation review](../release/p0-status.md) lists the current
+scope, activation requirements and remaining work by specification.
+
 **Production remains on hold.** The [successful CI run for the starting
 revision](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/52109259555)
 at `2f6b3e6` exercised the standard synthetic workflow. It skipped the
