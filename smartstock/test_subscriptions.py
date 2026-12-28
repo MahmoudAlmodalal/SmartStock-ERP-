@@ -74,6 +74,23 @@ class TestManagedSubscriptions(IntegrationTestCase):
         self.assertEqual(subscriptions.history(), [first, invoice, payment])
         self.assertEqual(frappe.db.count(subscriptions.EVENT), 3)
 
+    def test_site_limit_also_blocks_reactivation_in_desk(self):
+        warehouse = frappe.get_doc("SmartStock Warehouse", WAREHOUSE_A1)
+        warehouse.active = 0
+        warehouse.save(ignore_permissions=True)
+        used = subscriptions.status()["active_warehouses"]
+        subscriptions.record(enroll(used))
+        warehouse.active = 1
+        with self.assertRaises(AccessError) as denied:
+            warehouse.save(ignore_permissions=True)
+        self.assertEqual(denied.exception.code, "warehouse_expansion_restricted")
+        self.assertEqual(subscriptions.status()["active_warehouses"], used)
+        subscriptions.record(event(1, "change_plan", plan="expanded", warehouse_limit=used + 1, grace_days=14))
+        warehouse.reload()
+        warehouse.active = 1
+        warehouse.save(ignore_permissions=True)
+        self.assertFalse(subscriptions.status()["can_expand"])
+
     def test_http_session_is_not_a_subscription_operator(self):
         # Creating a session can commit the fixture transaction. Exercise the
         # request guard even for the privileged Bench identity, without a login.
