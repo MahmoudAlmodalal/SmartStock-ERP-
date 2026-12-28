@@ -10,6 +10,7 @@ from pathlib import Path
 # deliberately change balances, so concatenating all markers is unsafe.
 PROFILES = {
     "standard": "",
+    "register": "register",
     "release": (
         "pilot-native pilot-operators pilot-operator-reads pilot-overlap-prep pilot-overlap-smoke "
         "putaway-race putaway-race-restore putaway-split putaway-preview-http putaway-preview-panel "

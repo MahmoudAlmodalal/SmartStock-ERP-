@@ -18,7 +18,7 @@ class ReleaseProbes(unittest.TestCase):
             self.assertIn(f"[{probe}-ci]", probes)
         self.assertNotIn("[partial-bill-multi-rate-ci]", probes)
         self.assertNotIn("[pilot-sale-ci]", probes)
-        for profile in ("seed", "sale", "width", "rates", "mobile"):
+        for profile in ("seed", "sale", "width", "rates", "mobile", "register"):
             self.assertTrue(flags("workflow_dispatch", "v1", "", profile))
         with self.assertRaises(ValueError):
             flags("workflow_dispatch", "v1", "", "custom")

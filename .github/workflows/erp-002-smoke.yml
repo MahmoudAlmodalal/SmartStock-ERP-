@@ -9,7 +9,7 @@ on:
         description: Synthetic probes on fresh sites for this revision
         type: choice
         default: standard
-        options: [standard, release, rates, seed, sale, width, mobile]
+        options: [standard, release, rates, seed, sale, width, mobile, register]
   pull_request:
     branches: [main]
   push:
@@ -539,6 +539,18 @@ jobs:
           args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1]))}))' "$PARTIAL_CATALOG_ORDER")
           runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
             execute smartstock.fixtures.verify_native_partial_preview_distinct_lot_rates_after_browser --kwargs "$args"
+      - name: Exercise mixed tender and lost checkout acknowledgement on a dedicated site
+        id: register
+        if: ${{ success() && contains(steps.probes.outputs.markers, '[register-ci]') }}
+        timeout-minutes: 18
+        env:
+          SITE: fixture-pos-ci-a.smartstock.localhost
+          PASSWORD_FILE: ../runtime/.local/tenant-fixtures/pos-ci/password
+        run: |
+          runtime/setup-tenant-fixtures pos-ci
+          runtime/compose exec -T backend bench --site "$SITE" set-config -p smartstock_pos_fixture 1
+          cd frontend
+          node e2e/register-real.mjs
       - name: Record native outcomes including skipped probes
         if: always()
         env:
