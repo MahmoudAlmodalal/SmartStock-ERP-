@@ -10,8 +10,7 @@ In Reports, use the XLSX or PDF button under current stock. These snapshots use
 the stock CSV's query and warehouse and value permissions. The date filter
 below them applies to the period report and ageing download only. The report
 records company name and site time. Stock quantities include assigned shelves
-and, for catalog managers, returns quarantine. Configured transfer buffers are
-outside this shelf report.
+and, for catalog managers, returns quarantine and configured transfer buffers.
 
 `GET smartstock.api.v1.stock_report_document` accepts `company_id`, `format`
 (`xlsx` or `pdf`) and `locale` (`de`, `en` or `ar`). The response includes the

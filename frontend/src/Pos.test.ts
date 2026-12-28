@@ -107,6 +107,24 @@ describe("point of sale", () => {
     expect(find("pos-review")).toBeTruthy();
   });
 
+  it("does not drop a malformed terminal total on a cash-only journal", async () => {
+    reply(open);
+    await mount();
+    await set("pos-count", "200");
+    await set("pos-terminal-total", "1.234,56");
+    expect(find("pos-close").disabled).toBe(true);
+    find("pos-close").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await set("pos-terminal-total", "17");
+    respond({ ...open, status: "closed", counted_cash: "200.00", difference: "0.00",
+      counted_card: "17.00", card_difference: "17.00", review_required: true });
+    find("pos-close").click();
+    await settle();
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).counted_card).toBe("17.00");
+    expect(find("pos-review")).toBeTruthy();
+  });
+
   it("checks the server first and requires a manual retry with the original reference if no entry exists", async () => {
     reply(open);
     await mount();

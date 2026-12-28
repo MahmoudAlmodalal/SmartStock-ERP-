@@ -25,7 +25,8 @@ async function printSummary(row: PosShift["checkouts"][number]) {
 const opening = ref("");
 const counted = ref("");
 const terminalTotal = ref("");
-const needsTerminalTotal = computed(() => !!shift.value && amount(shift.value.card_sales) !== "0.00");
+const needsTerminalTotal = computed(() => terminalTotal.value !== "" ||
+  (!!shift.value && amount(shift.value.card_sales) !== "0.00"));
 const movement = ref("");
 const kind = ref<"paid_in" | "paid_out">("paid_in");
 const reason = ref("");
